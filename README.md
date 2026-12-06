@@ -8,9 +8,9 @@ The primary goal of this OS is to build on the rock solid base of OpenSuse (Slow
 
 Check out the website and download links @ https://rinkydinkyproject.github.io/ImagineOS/ 
 
-## Release Editions
-- **`DVD-USB`** (`ImagineOS-<YYYY.MM.DD-HHMM>-DVD-USB-x86_64.iso`): 100% offline-installable Stage-1 AutoYaST installer with required user creation (no default user on installed systems).
-- **`Live`** (`ImagineOS-<YYYY.MM.DD-HHMM>-Live-x86_64.iso`): Bootable Live KDE Plasma 6 desktop with the Calamares GUI installer.
+## Release Editions (DVD-USB vs. Live)
+- **`DVD-USB`** (`ImagineOS-<YYYY.MM.DD-HHMM>-DVD-USB-x86_64.iso`): **Installer only (no live desktop)** — boots directly into the 100% offline Stage-1 YaST installer for fast, self-contained installation without needing an internet connection.
+- **`Live`** (`ImagineOS-<YYYY.MM.DD-HHMM>-Live-x86_64.iso`): **Live Desktop + Calamares Installer** — boots into a full Live KDE Plasma 6 desktop environment so you can try ImagineOS first, then install to disk using the included **Calamares** GUI installer.
 
 ## Highlights
 - **Desktop & Branding**: KDE Plasma 6 Dark Mode, centered floating Fit-Content panel, custom ImagineOS Start icon, animated 3-frame Plymouth & KDE splash, themed GRUB2-EFI/BIOS bootloader & Btrfs snapshot menu.
@@ -21,6 +21,10 @@ Check out the website and download links @ https://rinkydinkyproject.github.io/I
 - **Apps, Packages & Security**: **Myrlyn** (RPM GUI), **Cockpit Web Console** (`https://localhost:9090`, socket-activated), **Bazaar** (Flatpak Store), **Pure Qt6 GUI System Updater** (no terminal), **AppImagePool** (taskbar AppImage store), **Gear Lever** + **AM / AppMan + AM-GUI** (menu) + native FUSE2/FUSE3 AppImage support, **Proton VPN**, **Tailscale** (+ **Trayscale** GUI), **RustDesk** (open-source remote desktop), **`rttx`** tiling terminal + **Konsole**, **43 3rd party RPM repositories** (Slowroll + Packman Full + Tiers 1–3), and **10 verified Flatpak remotes**.
 
 ## Download ImagineOS
+> **Which ISO should I download?**
+> - Choose **`DVD-USB`** if you want a **direct offline installer only** (boots straight to the YaST installer with no live desktop).
+> - Choose **`Live`** if you want to **boot into a Live KDE Plasma 6 desktop** to test ImagineOS first and install via **Calamares**.
+
 - **Primary Download (Single Full ISO + Torrent)**: Hosted on **Internet Archive (`archive.org`)** — direct 1-click full ISO downloads linked on every release and on the [ImagineOS Website](https://rinkydinkyproject.github.io/ImagineOS/).
 - **Mirror Download (GitHub Releases — Automatic Join & Verify)**: No need to download individual parts manually—use the ImagineOS ISO Downloader to automatically fetch the latest GitHub Release, verify the GPG signature & SHA-256 checksum, reassemble the single `.iso`, and clean up temporary chunks:
 
