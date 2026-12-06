@@ -239,9 +239,13 @@ if [ -s /tmp/imagineos-extras/am-cli.tar.gz ]; then
     fi
     rm -rf "\$AM_TMP"
 fi
-if [ -f /usr/share/cockpit/branding/imagineos/branding.css ] && [ -d /usr/share/cockpit/branding/opensuse ]; then
-    cp -f /usr/share/cockpit/branding/imagineos/branding.css /usr/share/cockpit/branding/opensuse/branding.css
-    cp -f /usr/share/cockpit/branding/imagineos/logo.png /usr/share/cockpit/branding/opensuse/logo.png 2>/dev/null || true
+if [ -d /usr/share/cockpit/branding/imagineos ]; then
+    for bdir in /usr/share/cockpit/branding/opensuse /usr/share/cockpit/branding/suse /usr/share/cockpit/branding/default; do
+        [ -d "\$bdir" ] || continue
+        cp -f /usr/share/cockpit/branding/imagineos/branding.css "\$bdir/branding.css" 2>/dev/null || true
+        cp -f /usr/share/cockpit/branding/imagineos/css-overrides.css "\$bdir/css-overrides.css" 2>/dev/null || true
+        cp -f /usr/share/cockpit/branding/imagineos/logo.png "\$bdir/logo.png" 2>/dev/null || true
+    done
 fi
 if [ -d /tmp/imagineos-extras/extensions/librewolf ]; then
     mkdir -p /usr/share/librewolf/distribution/extensions

@@ -1219,15 +1219,36 @@ if [[ -s "${PROJECT_DIR}/assets/am-gui.png" ]]; then
     cp "${OVERLAY_DIR}/usr/share/icons/hicolor/256x256/apps/am-gui.png" "${OVERLAY_DIR}/usr/share/pixmaps/am-gui.png"
 fi
 
+mkdir -p "${OVERLAY_DIR}/etc/skel/.config/AM-GUI" "${OVERLAY_DIR}/etc/skel/.config/am-gui"
+cat <<'AMGUI_GPU_EOF' > "${OVERLAY_DIR}/etc/skel/.config/AM-GUI/gpu-pref.json"
+{"disableGpu": true}
+AMGUI_GPU_EOF
+cp -f "${OVERLAY_DIR}/etc/skel/.config/AM-GUI/gpu-pref.json" "${OVERLAY_DIR}/etc/skel/.config/am-gui/gpu-pref.json"
+
+cat <<'AMGUI_BIN_EOF' > "${OVERLAY_DIR}/usr/local/bin/imagineos-am-gui"
+#!/usr/bin/env bash
+set -euo pipefail
+# Ensure GPU acceleration stays disabled by default and force a clean app-list refresh on open
+for d in "${HOME}/.config/AM-GUI" "${HOME}/.config/am-gui"; do
+    mkdir -p "$d"
+    [ -f "$d/gpu-pref.json" ] || printf '{"disableGpu": true}
+' > "$d/gpu-pref.json"
+    rm -f "$d/apps-cache.json"
+done
+exec /opt/appimages/AM-GUI.AppImage --no-sandbox --disable-gpu "$@"
+AMGUI_BIN_EOF
+chmod +x "${OVERLAY_DIR}/usr/local/bin/imagineos-am-gui"
+
 cat <<'AMGUI_DESK_EOF' > "${OVERLAY_DIR}/usr/share/applications/am-gui.desktop"
 [Desktop Entry]
 Type=Application
 Name=AM-GUI
 GenericName=AM / AppMan Package Manager
 Comment=Graphical frontend for AM & AppMan portable AppImage database
-Exec=/opt/appimages/AM-GUI.AppImage --no-sandbox %U
+Exec=/usr/local/bin/imagineos-am-gui %U
 Icon=am-gui
 Terminal=false
+StartupWMClass=am-gui
 Categories=System;PackageManager;
 StartupNotify=true
 AMGUI_DESK_EOF
@@ -1237,6 +1258,7 @@ mkdir -p "${OVERLAY_DIR}/etc/cockpit" "${OVERLAY_DIR}/usr/share/cockpit/branding
 cat <<COCKPIT_CONF_EOF > "${OVERLAY_DIR}/etc/cockpit/cockpit.conf"
 [WebService]
 LoginTitle = ${DISTRO_NAME} System Console
+AllowUnencrypted = true
 COCKPIT_CONF_EOF
 
 if [[ -s "${LOGO_PNG:-}" ]]; then
@@ -1250,25 +1272,31 @@ elif [[ -s "${PROJECT_DIR}/assets/logo.png" ]]; then
 fi
 
 cat <<'COCKPIT_CSS_EOF' > "${OVERLAY_DIR}/usr/share/cockpit/branding/${DISTRO_ID}/branding.css"
-/* ImagineOS Cockpit Theme — Purple Accent (#7c3aed) & Dark Mode */
+/* ImagineOS Cockpit Branding — Purple Accent (#7c3aed) & Dark Mode */
 :root,
 html,
 .pf-v5-theme-dark,
 .pf-v6-theme-dark {
     color-scheme: dark;
+    --color-primary: #9333ea !important;
+    --color-primary-active: #7c3aed !important;
+    --color-link: #c084fc !important;
+    --color-link-active: #d8b4fe !important;
     --ct-color-host-accent: #7c3aed !important;
-    --pf-v5-global--primary-color--100: #7c3aed !important;
-    --pf-v5-global--primary-color--200: #9333ea !important;
-    --pf-v5-global--link--Color: #c084fc !important;
-    --pf-v5-global--link--Color--hover: #d8b4fe !important;
-    --pf-v5-global--active-color--100: #7c3aed !important;
-    --pf-v6-global--primary-color--100: #7c3aed !important;
-    --pf-v6-global--primary-color--200: #9333ea !important;
+    --pf-t--global--color--brand--100: #9333ea !important;
+    --pf-t--global--color--brand--200: #7c3aed !important;
+    --pf-t--global--color--brand--300: #6d28d9 !important;
     --pf-t--global--color--brand--default: #7c3aed !important;
     --pf-t--global--color--brand--hover: #9333ea !important;
     --pf-t--global--color--brand--clicked: #6d28d9 !important;
+    --pf-t--global--dark--color--brand--100: #c084fc !important;
+    --pf-t--global--dark--color--brand--200: #9333ea !important;
+    --pf-t--global--dark--color--brand--300: #7c3aed !important;
     --pf-t--global--text--color--link--default: #c084fc !important;
     --pf-t--global--text--color--link--hover: #d8b4fe !important;
+    --pf-t--global--border--color--brand--default: #7c3aed !important;
+    --pf-t--global--border--color--brand--hover: #9333ea !important;
+    --pf-t--global--border--color--brand--clicked: #c084fc !important;
     --pf-t--global--border--color--clicked: #9333ea !important;
 }
 
@@ -1283,6 +1311,15 @@ html,
 #brand::before {
     content: "ImagineOS";
     color: #e9d5ff;
+}
+
+#index-brand {
+    font-weight: bold;
+    color: #e9d5ff;
+}
+
+#index-brand::before {
+    content: "ImagineOS";
 }
 
 body.login-pf {
@@ -1306,6 +1343,144 @@ body.login-pf {
 }
 COCKPIT_CSS_EOF
 
+cat <<'COCKPIT_OVR_EOF' > "${OVERLAY_DIR}/usr/share/cockpit/branding/${DISTRO_ID}/css-overrides.css"
+/* ImagineOS Cockpit Full Application Theme Override — Replaces SUSE Green with ImagineOS Purple + Dark Mode */
+:root,
+html,
+.pf-v5-theme-dark,
+.pf-v6-theme-dark {
+    color-scheme: dark;
+    --ImagineDeep: #161128;
+    --ImagineSurface: #1e1834;
+    --ImaginePurple: #7c3aed;
+    --ImaginePurpleDark: #6d28d9;
+    --ImaginePurpleHover: #9333ea;
+    --ImagineLavender: #c084fc;
+    --ImagineText: #e9d5ff;
+
+    /* Replace login.css & SUSE green tokens completely */
+    --color-primary: var(--ImaginePurpleHover) !important;
+    --color-primary-active: var(--ImaginePurple) !important;
+    --color-link: var(--ImagineLavender) !important;
+    --color-link-active: var(--ImagineText) !important;
+    --ct-color-host-accent: var(--ImaginePurple) !important;
+
+    /* PatternFly v5/v6 global & dark-theme brand tokens */
+    --pf-global--BackgroundColor--dark-100: var(--ImagineDeep) !important;
+    --pf-global--BackgroundColor--light-100: var(--ImaginePurple) !important;
+    --pf-v5-global--primary-color--100: var(--ImaginePurple) !important;
+    --pf-v5-global--primary-color--200: var(--ImaginePurpleHover) !important;
+    --pf-v5-global--link--Color: var(--ImagineLavender) !important;
+    --pf-v5-global--link--Color--hover: var(--ImagineText) !important;
+
+    --pf-t--global--color--brand--100: var(--ImaginePurple) !important;
+    --pf-t--global--color--brand--200: var(--ImaginePurpleDark) !important;
+    --pf-t--global--color--brand--300: var(--ImaginePurpleDark) !important;
+    --pf-t--global--color--brand--default: var(--ImaginePurple) !important;
+    --pf-t--global--color--brand--hover: var(--ImaginePurpleHover) !important;
+    --pf-t--global--color--brand--clicked: var(--ImaginePurpleDark) !important;
+    --pf-t--global--color--brand--accent--default: var(--ImagineLavender) !important;
+    --pf-t--global--color--brand--accent--hover: var(--ImagineText) !important;
+
+    --pf-t--global--dark--color--brand--100: var(--ImagineLavender) !important;
+    --pf-t--global--dark--color--brand--200: var(--ImaginePurpleHover) !important;
+    --pf-t--global--dark--color--brand--300: var(--ImaginePurple) !important;
+
+    --pf-t--global--text--color--brand--default: var(--ImagineLavender) !important;
+    --pf-t--global--text--color--link--100: var(--ImagineLavender) !important;
+    --pf-t--global--text--color--link--200: var(--ImaginePurpleHover) !important;
+    --pf-t--global--text--color--link--300: var(--ImaginePurple) !important;
+    --pf-t--global--text--color--link--default: var(--ImagineLavender) !important;
+    --pf-t--global--text--color--link--hover: var(--ImagineText) !important;
+
+    --pf-t--global--border--color--brand--default: var(--ImaginePurple) !important;
+    --pf-t--global--border--color--brand--hover: var(--ImaginePurpleHover) !important;
+    --pf-t--global--border--color--brand--clicked: var(--ImagineLavender) !important;
+    --pf-t--global--border--color--clicked: var(--ImaginePurpleHover) !important;
+
+    --pf-t--global--icon--color--brand--default: var(--ImagineLavender) !important;
+    --pf-t--global--background--color--primary--default: #181426;
+    --pf-t--global--background--color--secondary--default: #120f1e;
+}
+
+/* Sidebar, Host Selector, Top Bar & Navigation */
+.sidebar,
+#hosts-sel,
+#topnav,
+#sidebar-toggle,
+.pf-v6-c-page__sidebar,
+.pf-v6-c-masthead {
+    background-color: var(--ImagineDeep) !important;
+}
+
+.page {
+    background: linear-gradient(to bottom, var(--ImaginePurple), var(--ImaginePurple) 3px, transparent 3px) !important;
+}
+
+#nav-system .pf-v6-c-nav,
+#hosts-sel .pf-v6-c-menu-toggle,
+#topnav .pf-v6-c-menu-toggle,
+#sidebar-toggle .ct-nav-toggle {
+    --pf-t--global--text--color--regular: var(--ImagineText);
+    --pf-t--global--text--color--subtle: #c4b5fd;
+    --pf-v6-c-nav__link--m-current--Color: #ffffff;
+    --pf-v6-c-nav__link--m-current--BackgroundColor: rgba(124, 58, 237, 0.28);
+    --pf-v6-c-nav__link--hover--Color: var(--ImagineText);
+    --pf-v6-c-nav__link--hover--BackgroundColor: rgba(124, 58, 237, 0.16);
+    --pf-v6-c-menu-toggle--m-plain--Color: var(--ImagineText);
+    --pf-t--global--icon--color--regular: #c4b5fd;
+}
+
+#nav-system .pf-v6-c-nav__link.pf-m-current::after,
+#nav-system .pf-v6-c-nav__link.pf-m-current {
+    border-inline-start-color: var(--ImagineLavender) !important;
+}
+
+#topnav .pf-v6-c-menu-toggle:is(:hover, :focus),
+#topnav .pf-v6-c-menu-toggle:is(:hover, :focus) .pf-v6-c-icon__content {
+    --pf-v6-c-menu-toggle--Color: #ffffff;
+    --pf-v6-c-icon__content--Color: var(--ImagineLavender);
+    background-color: rgba(124, 58, 237, 0.24) !important;
+}
+
+#super-user-indicator .pf-v6-c-button.ct-unlocked {
+    --pf-v6-c-button--Color: var(--ImagineLavender) !important;
+}
+
+/* Primary Buttons, Switches, Toggles, Focus Rings & Usage Bars */
+.pf-v6-c-button.pf-m-primary,
+.pf-v5-c-button.pf-m-primary {
+    --pf-v6-c-button--m-primary--BackgroundColor: var(--ImaginePurple) !important;
+    --pf-v6-c-button--m-primary--hover--BackgroundColor: var(--ImaginePurpleHover) !important;
+    background-color: var(--ImaginePurple) !important;
+    border-color: var(--ImaginePurpleHover) !important;
+}
+
+.pf-v6-c-button.pf-m-primary:hover,
+.pf-v5-c-button.pf-m-primary:hover {
+    background-color: var(--ImaginePurpleHover) !important;
+}
+
+.pf-v6-c-switch__input:checked ~ .pf-v6-c-switch__toggle,
+.pf-v5-c-switch__input:checked ~ .pf-v5-c-switch__toggle {
+    background-color: var(--ImaginePurple) !important;
+}
+
+.usage-bar {
+    --bg-color: var(--ImaginePurple) !important;
+}
+
+:focus-visible,
+.form-control:focus {
+    outline-color: var(--ImagineLavender) !important;
+    border-color: var(--ImagineLavender) !important;
+}
+
+.pf-v6-c-form-control > select > option {
+    background-color: var(--ImagineDeep);
+}
+COCKPIT_OVR_EOF
+
 cat <<'COCKPIT_BIN_EOF' > "${OVERLAY_DIR}/usr/local/bin/imagineos-cockpit"
 #!/usr/bin/env bash
 set -euo pipefail
@@ -1315,7 +1490,7 @@ if ! systemctl is-active --quiet cockpit.socket 2>/dev/null; then
     sleep 0.5
 fi
 
-URL="https://localhost:9090"
+URL="http://localhost:9090"
 PROFILE_DIR="${HOME}/.local/share/imagineos-cockpit-pwa"
 mkdir -p "${PROFILE_DIR}"
 
@@ -1331,7 +1506,6 @@ if [[ -n "${HELIUM_BIN}" ]]; then
         --user-data-dir="${PROFILE_DIR}" \
         --force-dark-mode \
         --enable-features=WebUIDarkMode \
-        --ignore-certificate-errors \
         --no-first-run \
         --no-default-browser-check \
         "$@"
