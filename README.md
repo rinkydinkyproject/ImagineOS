@@ -10,8 +10,9 @@ The primary goal of this OS is to build on the rock solid base of OpenSuse (Slow
 ## Highlights
 - **Desktop & Branding**: KDE Plasma 6 Dark Mode (`#7c3aed` dark-purple accent), centered floating Fit-Content panel, custom ImagineOS Start icon, animated 3-frame Plymouth & KDE splash, themed GRUB2-EFI/BIOS bootloader & Btrfs snapshot menu.
 - **Browsers (Pre-installed Extensions)**: **LibreWolf** (default) and **Helium Browser**, both pre-configured with **uBlock Origin**, **Bitwarden**, and **SponsorBlock**.
-- **Productivity & Creative**: **Euro-Office**, **BentoPDF** (100% offline local desktop app), **ArtCraft Launcher** (AppImage), and **DaVinci Resolve Flatpak** meta-installer.
-- **Gaming Stack**: **Steam**, **Lutris**, **MangoHud** (32/64-bit), **Goverlay**, **GameMode**, **Wine-Staging**, **Winetricks**, **ProtonUp-Qt** + native **`protonup-rs`**, 32/64-bit Mesa Vulkan.
+- **Productivity & Creative**: **Euro-Office**, **BentoPDF** (100% offline local desktop app), **ArtCraft Launcher** (AppImage), and **DaVinci Resolve Flatpak** meta-installer *(note: DaVinci Resolve menu icons appear as placeholders ONLY until DaVinci Resolve itself is installed via the bundled Flatpak installer)*.
+- **Gaming Stack**: **Steam**, **Lutris (`0.5.23+`)**, **MangoHud** (32/64-bit), **Goverlay**, **GameMode**, **Wine-Staging**, **Winetricks**, **ProtonUp-Qt** + native **`protonup-rs`**, 32/64-bit Mesa Vulkan.
+- **Performance & Hardware-Aware Tuning**: `zstd` ZRAM swap (`zram-generator`), desktop/gaming sysctls (`vm.swappiness=10`, `vm.max_map_count=2147483642`, `kernel.split_lock_mitigate=0`, BBR + FQ networking, raised inotify limits), NVMe/SSD/HDD I/O scheduler udev rules, `irqbalance`, `fstrim.timer`, and automatic hardware-conditional kernel parameters (AMD Ryzen desktop stability & `amd_pstate=active`, AMD GPU overdrive unlock, NVIDIA Wayland KMS/fbdev, low-latency USB audio & NVMe—without affecting Intel/laptop sleep or VMs).
 - **Apps, Packages & Security**: **Myrlyn** (RPM GUI), **Bazaar** (Flatpak Store), **Pure Qt6 GUI System Updater** (no terminal), **Gear Lever** + native FUSE2/FUSE3 AppImage support, **Proton VPN**, **`rttx`** tiling terminal + **Konsole**, **43 pre-trusted RPM repositories** (Slowroll + Packman Full + Tiers 1–3), and **10 verified Flatpak remotes**.
 
 ## Verifying & Reassembling GitHub Release ISOs
@@ -45,3 +46,39 @@ certutil -hashfile ImagineOS-DVD-USB-x86_64.iso SHA256
 # Build, verify, sign, and publish a GitHub Release
 ./publish-release.sh --target both
 ```
+
+## Notes
+- **DaVinci Resolve Icons**: ImagineOS pre-bundles the DaVinci Resolve Flatpak meta-installer (`com.blackmagic.Resolve`). Menu icons for DaVinci Resolve appear as placeholders **only** until you launch the installer and complete the DaVinci Resolve installation.
+
+## Credits & Upstream Projects
+ImagineOS builds on the incredible work of these open-source projects and communities:
+
+| Project | Category | Website / Repository |
+|---|---|---|
+| **openSUSE Tumbleweed-Slowroll** | Base Distribution | https://en.opensuse.org/Portal:Slowroll |
+| **KDE Plasma 6** | Desktop Environment | https://kde.org/plasma-desktop/ |
+| **Packman** | Multimedia & Codecs | https://packman.links2linux.de/ |
+| **LibreWolf** | Privacy Web Browser | https://librewolf.net/ · https://codeberg.org/librewolf |
+| **Helium Browser** | Privacy Chromium Browser | https://helium.computer/ · https://github.com/imputnet/helium-linux |
+| **uBlock Origin** | Content Blocker | https://github.com/gorhill/uBlock |
+| **Bitwarden** | Password Manager | https://bitwarden.com/ · https://github.com/bitwarden/clients |
+| **SponsorBlock** | YouTube Sponsor Skipper | https://sponsor.ajay.app/ · https://github.com/ajayyy/SponsorBlock |
+| **Euro-Office** | Office Suite | https://github.com/Euro-Office/DesktopEditors |
+| **BentoPDF** | Offline PDF Toolkit | https://github.com/alam00000/bentopdf |
+| **ArtCraft Launcher** | Creative Suite Launcher | https://getartcraft.com/ · https://github.com/storytold/craft-launcher |
+| **DaVinci Resolve Flatpak** | Video Editor Meta-Installer | https://github.com/night199uk/resolve-flatpak |
+| **Myrlyn** | openSUSE Qt6 Package Manager | https://github.com/shundhammer/myrlyn |
+| **Bazaar** | Flatpak App Store | https://github.com/kolunmi/bazaar |
+| **Gear Lever** | AppImage Manager | https://github.com/mijorus/gearlever |
+| **Proton VPN** | VPN Client | https://protonvpn.com/ · https://github.com/ProtonVPN/proton-vpn-gtk-app |
+| **rttx** | Rust/GTK4 Tiling Terminal | https://github.com/IllyaYalovyy/rttx |
+| **Lutris** | Open Gaming Platform | https://lutris.net/ · https://github.com/lutris/lutris |
+| **ProtonUp-Qt** | Compatibility Tool Manager | https://github.com/DavidoTek/ProtonUp-Qt |
+| **protonup-rs** | Rust Compatibility Tool CLI | https://github.com/auyer/protonup-rs |
+| **MangoHud & Goverlay** | Gaming HUD & Config GUI | https://github.com/flightlessmango/MangoHud · https://github.com/benjamimgois/goverlay |
+| **Feral GameMode** | Gaming Performance Daemon | https://github.com/FeralInteractive/gamemode |
+| **Wine & Winetricks** | Windows Compatibility Layer | https://www.winehq.org/ · https://github.com/Winetricks/winetricks |
+| **Calamares** | Live System Installer | https://calamares.io/ · https://github.com/calamares/calamares |
+| **KIWI NG & mksusecd** | ISO Build Tooling | https://github.com/OSInside/kiwi · https://github.com/openSUSE/mksusecd |
+| **Flathub & Flatpak-remotes** | Flatpak Ecosystem | https://flathub.org/ · https://github.com/boredsquirrel/Flatpak-remotes |
+

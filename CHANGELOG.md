@@ -17,6 +17,10 @@ All notable changes to ImagineOS are documented in this file.
 - **Automated GitHub Releases**: Added `publish-release.sh`, GPG-signed `SHA256SUMS.txt.asc`, scheduled `systemd` timer, and self-hosted GitHub Actions workflow producing `DVD-USB` and `Live` builds.
 
 ### Fixed
+- **Euro-Office**: Added missing `libgthread-2_0-0` (plus full `DesktopEditors`/`libcef` X11/CUPS/ALSA runtime libraries) so Euro-Office launches immediately out of the box.
+- **ArtCraft Launcher**: Added VM-aware launcher wrapper (`/usr/local/bin/imagineos-artcraft`) using `WGPU_BACKEND=gl` + `LIBGL_ALWAYS_SOFTWARE=1` inside VMs (eliminates black screen on VirtualBox VMSVGA Wayland) while keeping full hardware GPU acceleration on bare metal, and prevented duplicate user `.desktop` entries.
+- **Lutris (`0.5.23`)**: Raised `games-tools` priority to `75` (above `slowroll-update` `80`) so the latest supported **Lutris `0.5.23`** is bundled offline and kept current on updates instead of outdated `0.5.22`.
+- **Performance & Hardware-Aware Tuning**: Added `zstd` ZRAM swap (`zram-generator`), desktop/gaming sysctls (`vm.swappiness=10`, `vm.max_map_count=2147483642`, `kernel.split_lock_mitigate=0`, BBR+FQ, high inotify limits), NVMe/SSD/HDD I/O scheduler udev rules, `irqbalance`, `fstrim.timer`, and automatic hardware-conditional kernel parameters (AMD Ryzen desktop stability & `amd_pstate=active`, AMD GPU overdrive, NVIDIA Wayland KMS/fbdev, low-latency USB audio & NVMe).
 - Required user creation during DVD installation via AutoYaST `<ask-list>` (removed default user from DVD installs; kept only on Live CD) and disabled `<debug>` trace popups in validation scripts.
 - Fixed `"Desktop does not exist"` wallpaper error via `xdg-user-dirs` and pre-created `/etc/skel/{Desktop,Documents,Downloads,Music,Pictures,Videos}`.
 - Stripped expired 2022 PGP key block from GitHub CLI repo key (`gh-cli.key`).

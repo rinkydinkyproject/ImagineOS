@@ -482,6 +482,9 @@ mkdir -p "${OVERLAY_DIR}/usr/share/pixmaps" \
          "${OVERLAY_DIR}/etc/librewolf/policies" \
          "${OVERLAY_DIR}/etc/chromium/policies/managed" \
          "${OVERLAY_DIR}/usr/share/chromium/extensions" \
+         "${OVERLAY_DIR}/etc/sysctl.d" \
+         "${OVERLAY_DIR}/etc/systemd" \
+         "${OVERLAY_DIR}/etc/udev/rules.d" \
          "${OVERLAY_DIR}/etc/xdg/autostart" \
          "${OVERLAY_DIR}/etc/pki/imagineos-gpg" \
          "${OVERLAY_DIR}/etc/sudoers.d"
@@ -1137,18 +1140,151 @@ if [[ -s "${PROJECT_DIR}/assets/artcraft-launcher.png" ]]; then
     cp "${OVERLAY_DIR}/usr/share/icons/hicolor/256x256/apps/artcraft-launcher.png" "${OVERLAY_DIR}/usr/share/pixmaps/artcraft-launcher.png"
 fi
 
+cat <<'ARTCRAFT_BIN_EOF' > "${OVERLAY_DIR}/usr/local/bin/imagineos-artcraft"
+#!/usr/bin/env bash
+# Prevent duplicate user-level desktop entry (already integrated system-wide)
+export ARTCRAFT_LAUNCHER_NO_DESKTOP_INTEGRATION=1
+
+# Inside VMs (VirtualBox VMSVGA / QEMU), wgpu Wayland/hardware swapchains render black;
+# fall back to crisp Mesa software OpenGL while leaving bare-metal GPUs at full hardware speed.
+if systemd-detect-virt -q 2>/dev/null; then
+    export WGPU_BACKEND="${WGPU_BACKEND:-gl}"
+    export LIBGL_ALWAYS_SOFTWARE="${LIBGL_ALWAYS_SOFTWARE:-1}"
+fi
+
+exec /opt/appimages/ArtCraft-Launcher.AppImage "$@"
+ARTCRAFT_BIN_EOF
+chmod +x "${OVERLAY_DIR}/usr/local/bin/imagineos-artcraft"
+
 cat <<'ARTCRAFT_DESK_EOF' > "${OVERLAY_DIR}/usr/share/applications/artcraft-launcher.desktop"
 [Desktop Entry]
 Type=Application
 Name=ArtCraft Launcher
 GenericName=Craft App Suite Manager
 Comment=Launch and manage the ArtCraft creative application suite (AppImage)
-Exec=/opt/appimages/ArtCraft-Launcher.AppImage %U
+Exec=/usr/local/bin/imagineos-artcraft %U
 Icon=artcraft-launcher
 Terminal=false
+StartupWMClass=ai.storyteller.artcraft-launcher
 Categories=Graphics;Utility;
 StartupNotify=true
 ARTCRAFT_DESK_EOF
+
+# Universal Desktop & Gaming Performance Tuning (Safe on AMD, Intel, NVIDIA, Laptops & VMs)
+cat <<'SYSCTL_EOF' > "${OVERLAY_DIR}/etc/sysctl.d/99-imagineos-tuning.conf"
+# ImagineOS Desktop & Gaming Responsiveness Tuning
+vm.swappiness = 10
+vm.vfs_cache_pressure = 100
+vm.max_map_count = 2147483642
+fs.inotify.max_user_watches = 4194304
+fs.inotify.max_user_instances = 4096
+fs.inotify.max_queued_events = 65536
+kernel.split_lock_mitigate = 0
+net.core.default_qdisc = fq
+net.ipv4.tcp_congestion_control = bbr
+SYSCTL_EOF
+
+cat <<'ZRAM_EOF' > "${OVERLAY_DIR}/etc/systemd/zram-generator.conf"
+[zram0]
+zram-size = min(ram / 2, 16384)
+compression-algorithm = zstd
+swap-priority = 100
+ZRAM_EOF
+
+cat <<'IOSCHED_EOF' > "${OVERLAY_DIR}/etc/udev/rules.d/60-imagineos-iosched.rules"
+# Optimal storage I/O schedulers: none for NVMe, mq-deadline for SATA SSDs, bfq for HDDs
+ACTION=="add|change", KERNEL=="nvme[0-9]n[0-9]", ATTR{queue/scheduler}="none"
+ACTION=="add|change", KERNEL=="sd[a-z]|mmcblk[0-9]*", ATTR{queue/rotational}=="0", ATTR{queue/scheduler}="mq-deadline"
+ACTION=="add|change", KERNEL=="sd[a-z]", ATTR{queue/rotational}=="1", ATTR{queue/scheduler}="bfq"
+IOSCHED_EOF
+
+# Hardware-Aware Kernel Parameter Optimizer (applies AMD/NVIDIA/Desktop-specific fixes ONLY on matching hardware!)
+cat <<'HWTUNE_EOF' > "${OVERLAY_DIR}/usr/local/sbin/imagineos-hardware-tuning.sh"
+#!/usr/bin/env bash
+set -uo pipefail
+
+GRUB_FILE="/etc/default/grub"
+[ -f "$GRUB_FILE" ] || exit 0
+
+EXTRA_PARAMS=("nowatchdog")
+
+IS_VM=0
+if systemd-detect-virt -q 2>/dev/null; then
+    IS_VM=1
+fi
+
+if [ "$IS_VM" -eq 0 ]; then
+    # Universal bare-metal low-latency NVMe & USB audio/input responsiveness
+    EXTRA_PARAMS+=(
+        "nvme_core.default_ps_max_latency_us=0"
+        "usbcore.autosuspend=-1"
+        "snd_usb_audio.lowlatency=0"
+        "snd_usb_audio.implicit_fb=1"
+    )
+
+    # Detect portable/laptop chassis (DMI chassis_type: 8,9,10,11,14,30,31,32) so laptops retain full sleep/battery life
+    CHASSIS="$(cat /sys/class/dmi/id/chassis_type 2>/dev/null || echo 3)"
+    IS_LAPTOP=0
+    case "$CHASSIS" in
+        8|9|10|11|14|30|31|32) IS_LAPTOP=1 ;;
+    esac
+
+    # AMD CPU detection
+    if grep -qi "AuthenticAMD" /proc/cpuinfo 2>/dev/null; then
+        EXTRA_PARAMS+=("amd_pstate=active")
+        if [ "$IS_LAPTOP" -eq 0 ]; then
+            # Desktop AMD Ryzen stability fixes (prevents PCIe ASPM/port PM/C-state freezes & sensor lockouts)
+            EXTRA_PARAMS+=(
+                "pcie_port_pm=off"
+                "pcie_aspm=off"
+                "acpi_enforce_resources=lax"
+                "processor.max_cstate=1"
+            )
+        fi
+    fi
+
+    # GPU vendor detection via lspci
+    if command -v lspci >/dev/null 2>&1; then
+        GPU_LINES="$(lspci -nn 2>/dev/null | grep -iE 'VGA|3D|Display' || true)"
+        if grep -qi '\[1002:' <<< "$GPU_LINES"; then
+            # AMD GPU: unlock full overdrive/fan/power management
+            EXTRA_PARAMS+=("amdgpu.ppfeaturemask=0xffffffff")
+        fi
+        if grep -qi '\[10de:' <<< "$GPU_LINES"; then
+            # NVIDIA GPU: Wayland KMS & Plymouth framebuffer support
+            EXTRA_PARAMS+=("nvidia-drm.modeset=1" "nvidia-drm.fbdev=1")
+        fi
+    fi
+fi
+
+# Safely append any missing parameters to GRUB_CMDLINE_LINUX_DEFAULT (idempotent)
+CHANGED=0
+CURRENT_LINE="$(grep '^GRUB_CMDLINE_LINUX_DEFAULT=' "$GRUB_FILE" | tail -n 1 || true)"
+for param in "${EXTRA_PARAMS[@]}"; do
+    key="${param%%=*}"
+    if ! grep -qw "$key" <<< "$CURRENT_LINE"; then
+        CURRENT_LINE="$(python3 - "$CURRENT_LINE" "$param" <<'PYGRUB'
+import sys
+line, param = sys.argv[1], sys.argv[2]
+if line.endswith('"'):
+    print(line[:-1].rstrip() + " " + param + '"')
+elif line.endswith("'"):
+    print(line[:-1].rstrip() + " " + param + "'")
+else:
+    print(line + " " + param)
+PYGRUB
+)"
+        CHANGED=1
+    fi
+done
+
+if [ "$CHANGED" -eq 1 ] && [ -n "$CURRENT_LINE" ]; then
+    sed -i '/^GRUB_CMDLINE_LINUX_DEFAULT=/d' "$GRUB_FILE"
+    printf '%s\n' "$CURRENT_LINE" >> "$GRUB_FILE"
+    grub2-mkconfig -o /boot/grub2/grub.cfg || true
+fi
+HWTUNE_EOF
+chmod +x "${OVERLAY_DIR}/usr/local/sbin/imagineos-hardware-tuning.sh"
 
 # Pre-installed Browser Extensions Policies (ZERO user interaction!)
 # 1. LibreWolf: full privacy defaults + uBlock Origin, Bitwarden & SponsorBlock (also offline .xpi in distribution/extensions/)
@@ -1392,8 +1528,8 @@ EOF
 
 # --- Core Slowroll & Base ImagineOS Repos (Priorities 70-99) ---
 write_repo "packman-slowroll"   "Packman Full Repository (Slowroll)"         "https://ftp.gwdg.de/pub/linux/misc/packman/suse/openSUSE_Slowroll/" 70 "packman.key"
+write_repo "games-tools"        "openSUSE Games Tools (Slowroll)"            "https://download.opensuse.org/repositories/games:/tools/openSUSE_Slowroll/" 75 "games-tools.key"
 write_repo "slowroll-update"    "openSUSE Slowroll Update"                   "http://download.opensuse.org/update/slowroll/repo/oss/"             80 "slowroll-update.key"
-write_repo "games-tools"        "openSUSE Games Tools (Slowroll)"            "https://download.opensuse.org/repositories/games:/tools/openSUSE_Slowroll/" 85 "games-tools.key"
 write_repo "librewolf"          "LibreWolf Official Repository"              "https://rpm.librewolf.net/"                                         85 "librewolf.key"
 write_repo "games"              "openSUSE Games (Slowroll)"                  "https://download.opensuse.org/repositories/games/openSUSE_Slowroll/" 90 "games.key"
 write_repo "emulators"          "openSUSE Emulators (Slowroll)"              "https://download.opensuse.org/repositories/Emulators/openSUSE_Slowroll/" 90 "emulators.key"
@@ -2261,6 +2397,7 @@ cat <<INNER_EOF > "${CAL_MOD}/shellprocess_post_install.conf"
 dontChroot: false
 timeout: 120
 script:
+    - "/usr/local/sbin/imagineos-hardware-tuning.sh || true"
     - "grub2-mkconfig -o /boot/grub2/grub.cfg || true"
     - "touch /.autorelabel"
 INNER_EOF

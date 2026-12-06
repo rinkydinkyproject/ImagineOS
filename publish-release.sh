@@ -321,8 +321,9 @@ ${ISO_TABLE}
 - **Browsers (Pre-installed Extensions, Zero Setup)**:
   - **LibreWolf** (default) with **uBlock Origin**, **Bitwarden**, and **SponsorBlock** pre-installed offline & auto-updating.
   - **Helium Browser** with built-in Manifest V2 **uBlock Origin** plus pre-installed **Bitwarden** and **SponsorBlock**.
-- **Productivity & Creative**: **Euro-Office**, **BentoPDF** (100% offline local desktop app), **ArtCraft Launcher** (AppImage), and **DaVinci Resolve Flatpak** meta-installer.
-- **Gaming Stack**: **Steam**, **Lutris**, **MangoHud** (32/64-bit), **Goverlay**, **GameMode**, **Wine-Staging**, **Winetricks**, **ProtonUp-Qt** + native **\`protonup-rs\`**, 32/64-bit Mesa Vulkan.
+- **Productivity & Creative**: **Euro-Office**, **BentoPDF** (100% offline local desktop app), **ArtCraft Launcher** (AppImage), and **DaVinci Resolve Flatpak** meta-installer *(note: DaVinci Resolve menu icons appear as placeholders ONLY until DaVinci Resolve is installed via the bundled Flatpak installer)*.
+- **Gaming Stack**: **Steam**, **Lutris (\`0.5.23+\`)**, **MangoHud** (32/64-bit), **Goverlay**, **GameMode**, **Wine-Staging**, **Winetricks**, **ProtonUp-Qt** + native **\`protonup-rs\`**, 32/64-bit Mesa Vulkan.
+- **Performance & Hardware-Aware Tuning**: \`zstd\` ZRAM swap, gaming/desktop sysctls (\`vm.swappiness=10\`, \`vm.max_map_count=2147483642\`, \`kernel.split_lock_mitigate=0\`, BBR+FQ), NVMe/SSD/HDD I/O schedulers, \`irqbalance\`, \`fstrim.timer\`, and automatic hardware-conditional AMD/NVIDIA/bare-metal kernel tuning.
 - **System, Apps & Security**: Pure Qt6 **GUI System Updater** (no terminal), **Myrlyn** (RPM GUI), **Bazaar** (Flatpak Store), **Gear Lever** + native FUSE2/FUSE3 **AppImage** support, official **Proton VPN** + OpenVPN/WireGuard, **\`rttx\`** tiling terminal + **Konsole**.
 - **Software Ecosystem**: **43 pre-trusted RPM repositories** (Slowroll, Packman Full, Tiers 1–3 with conflict-free priorities & pre-imported GPG keys) and **10 verified Flatpak remotes**.
 

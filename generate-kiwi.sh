@@ -87,7 +87,7 @@ cat <<XML_EOF > "${KIWI_DIR}/config.xml"
     </repository>
 
     <!-- 3. openSUSE Games Tools, Games, Emulators, Multimedia Apps & OpenH264 -->
-    <repository type="rpm-md" alias="games-tools" imageinclude="true" priority="85">
+    <repository type="rpm-md" alias="games-tools" imageinclude="true" priority="75">
         <source path="https://download.opensuse.org/repositories/games:/tools/openSUSE_Slowroll/"/>
     </repository>
     <repository type="rpm-md" alias="games" imageinclude="true" priority="90">
@@ -269,6 +269,8 @@ chmod 644 /usr/lib/os-release
 echo "${LIVE_HOSTNAME}" > /etc/hostname
 systemctl set-default graphical.target
 systemctl enable NetworkManager.service
+systemctl enable irqbalance.service 2>/dev/null || true
+systemctl enable fstrim.timer 2>/dev/null || true
 systemctl enable --force sddm.service
 
 LIVE_U="\${LIVE_USER:-${LIVE_USER}}"

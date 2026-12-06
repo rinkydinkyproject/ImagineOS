@@ -131,7 +131,7 @@ exit 0
   <bootloader>
     <loader_type>grub2-efi</loader_type>
     <global>
-      <append>splash splash=silent quiet loglevel=0 systemd.show_status=false rd.udev.log_level=3 vt.global_cursor_default=0 security=${KERNEL_SECURITY} mitigations=auto ${KERNEL_VT_ARGS}</append>
+      <append>splash splash=silent quiet nowatchdog loglevel=0 systemd.show_status=false rd.udev.log_level=3 vt.global_cursor_default=0 security=${KERNEL_SECURITY} mitigations=auto ${KERNEL_VT_ARGS}</append>
       <distributor>${DISTRO_NAME} ${DISTRO_VERSION}</distributor>
       <gfxbackground>/boot/grub2/themes/${DISTRO_ID}/background.png</gfxbackground>
       <gfxmode>1920x1080,auto</gfxmode>
@@ -407,9 +407,11 @@ fi
 update-desktop-database /usr/share/applications 2>/dev/null || true
 gtk-update-icon-cache -f /usr/share/icons/hicolor 2>/dev/null || true
 
-# 7. Enable graphical target, NetworkManager, and native openSUSE display-manager-legacy -> SDDM
+# 7. Enable graphical target, NetworkManager, performance timers/daemons, and native openSUSE display-manager-legacy -> SDDM
 systemctl set-default graphical.target || true
 systemctl enable NetworkManager.service || true
+systemctl enable irqbalance.service 2>/dev/null || true
+systemctl enable fstrim.timer 2>/dev/null || true
 systemctl enable --force display-manager-legacy.service || true
 systemctl disable kdump.service 2>/dev/null || true
 if [ -x /usr/lib/X11/displaymanagers/sddm ]; then
@@ -448,12 +450,17 @@ if [ -f /etc/default/grub ]; then
     fi
     if ! grep -q "systemd.show_status=false" /etc/default/grub; then
         sed -i '/^GRUB_CMDLINE_LINUX_DEFAULT=/d' /etc/default/grub
-        echo 'GRUB_CMDLINE_LINUX_DEFAULT="splash splash=silent quiet loglevel=0 systemd.show_status=false rd.udev.log_level=3 vt.global_cursor_default=0 security=${KERNEL_SECURITY} mitigations=auto ${KERNEL_VT_ARGS}"' >> /etc/default/grub
+        echo 'GRUB_CMDLINE_LINUX_DEFAULT="splash splash=silent quiet nowatchdog loglevel=0 systemd.show_status=false rd.udev.log_level=3 vt.global_cursor_default=0 security=${KERNEL_SECURITY} mitigations=auto ${KERNEL_VT_ARGS}"' >> /etc/default/grub
         NEED_MKCFG=1
     fi
     if [ "\$NEED_MKCFG" = "1" ] || ! grep -q "${DISTRO_VERSION}" /boot/grub2/grub.cfg 2>/dev/null; then
         grub2-mkconfig -o /boot/grub2/grub.cfg || true
     fi
+fi
+
+# Apply hardware-aware kernel tuning (AMD/NVIDIA/Bare-Metal/Laptop/VM detection)
+if [ -x /usr/local/sbin/imagineos-hardware-tuning.sh ]; then
+    /usr/local/sbin/imagineos-hardware-tuning.sh || true
 fi
 
 # Ensure GRUB Btrfs snapshot menu entries show ${DISTRO_NAME} instead of openSUSE
