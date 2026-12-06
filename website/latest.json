@@ -1,9 +1,9 @@
 {
-  "version": "2026.12.06-0250",
-  "tag": "v2026.12.06-0250",
-  "published_at": "2026-12-06T12:25:42Z",
+  "version": "2026.12.06-0525",
+  "tag": "v2026.12.06-0525",
+  "published_at": "2026-12-06T14:28:11Z",
   "gpg_fingerprint": "FEFA9A9042355E9AB9BB905D8DAFB2A4F8CAE008",
-  "github_release_url": "https://github.com/rinkydinkyproject/ImagineOS/releases/tag/v2026.12.06-0250",
-  "archive_item_url": "https://archive.org/details/imagineos-2026-12-06-0250",
-  "editions": { "dvd_usb": {"filename": "ImagineOS-2026.12.06-0250-DVD-USB-x86_64.iso", "size": "6.7G", "sha256": "fb453ce4aaff348c0b87efb3f9f55d9bc145bcc66fd4349541e6d1bf1abf9090", "archive_url": "https://archive.org/download/imagineos-2026-12-06-0250/ImagineOS-2026.12.06-0250-DVD-USB-x86_64.iso"},"live": {"filename": "ImagineOS-2026.12.06-0250-Live-x86_64.iso", "size": "5.5G", "sha256": "1ff9e82e631b9a6e14b1433d52ab513720467f638f533368766f8a3f69c3a6bb", "archive_url": "https://archive.org/download/imagineos-2026-12-06-0250/ImagineOS-2026.12.06-0250-Live-x86_64.iso"} }
+  "github_release_url": "https://github.com/rinkydinkyproject/ImagineOS/releases/tag/v2026.12.06-0525",
+  "archive_item_url": "https://archive.org/details/imagineos-2026-12-06-0525",
+  "editions": { "dvd_usb": {"filename": "ImagineOS-2026.12.06-0525-DVD-USB-x86_64.iso", "size": "6.7G", "sha256": "d768ad2d32ba06ebe83c8444e8816e104a77392f66d696fbc24790b3d11882d0", "archive_url": "https://archive.org/download/imagineos-2026-12-06-0525/ImagineOS-2026.12.06-0525-DVD-USB-x86_64.iso"},"live": {"filename": "ImagineOS-2026.12.06-0525-Live-x86_64.iso", "size": "5.5G", "sha256": "42df30c5cce3296c99cd6ea03d3acca9c4ec26abc7a7e11072423cb3b69ba96c", "archive_url": "https://archive.org/download/imagineos-2026-12-06-0525/ImagineOS-2026.12.06-0525-Live-x86_64.iso"} }
 }
