@@ -107,3 +107,11 @@ ImagineOS builds on the incredible work of these open-source projects and commun
 | **KIWI NG & mksusecd** | ISO Build Tooling | https://github.com/OSInside/kiwi · https://github.com/openSUSE/mksusecd |
 | **Flathub & Flatpak-remotes** | Flatpak Ecosystem | https://flathub.org/ · https://github.com/boredsquirrel/Flatpak-remotes |
 
+## Support / Donations
+Donations are welcome and help cover the time and effort put into ImagineOS—buys a beer or a cup of coffee (depending on which I'm feeling and the time of day). **This project will remain free for all regardless.**
+
+| Platform | Handle / Link | Scan QR |
+|---|---|---|
+| **Cash App** | [`$rinkydinkyproject`](https://cash.app/$rinkydinkyproject) | <img src="website/images/qr-cashapp.png" alt="Cash App $rinkydinkyproject QR Code" width="120" /> |
+| **PayPal** | [`@tonyserrata`](https://paypal.me/tonyserrata) | <img src="website/images/qr-paypal.png" alt="PayPal @tonyserrata QR Code" width="120" /> |
+| **Venmo** | [`@AntonioSerrata`](https://venmo.com/u/AntonioSerrata) | <img src="website/images/qr-venmo.png" alt="Venmo @AntonioSerrata QR Code" width="120" /> |
