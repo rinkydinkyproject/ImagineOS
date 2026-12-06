@@ -15,7 +15,7 @@ Check out the website and download links @ https://rinkydinkyproject.github.io/I
 ## Highlights
 - **Desktop & Branding**: KDE Plasma 6 Dark Mode, centered floating Fit-Content panel, custom ImagineOS Start icon, animated 3-frame Plymouth & KDE splash, themed GRUB2-EFI/BIOS bootloader & Btrfs snapshot menu.
 - **Browsers (Pre-installed Extensions)**: **LibreWolf** (default) and **Helium Browser**, both pre-configured with **uBlock Origin**, **Bitwarden**, and **SponsorBlock**.
-- **Productivity & Creative**: **Euro-Office**, **BentoPDF** (100% offline local desktop app), **ArtCraft Launcher** (AppImage), and **DaVinci Resolve Flatpak** meta-installer *(note: DaVinci Resolve menu icons appear as placeholders ONLY until DaVinci Resolve itself is installed via the bundled Flatpak installer)*.
+- **Productivity & Creative**: **Euro-Office**, **BentoPDF** (100% offline local desktop app), **ArtCraft Launcher** (AppImage), **Strawberry** (audio player), **VLC** (video player with full Packman codecs), and **DaVinci Resolve Flatpak** meta-installer *(note: DaVinci Resolve menu icons appear as placeholders ONLY until DaVinci Resolve itself is installed via the bundled Flatpak installer)*.
 - **Gaming Stack**: **Steam**, **Lutris (`0.5.23+`)**, **MangoHud** (32/64-bit), **Goverlay**, **GameMode**, **Wine-Staging**, **Winetricks**, **ProtonUp-Qt** + native **`protonup-rs`**, 32/64-bit Mesa Vulkan.
 - **Performance & Hardware-Aware Tuning**: `zstd` ZRAM swap (`zram-generator`), desktop/gaming sysctls (`vm.swappiness=10`, `vm.max_map_count=2147483642`, `kernel.split_lock_mitigate=0`, BBR + FQ networking, raised inotify limits), NVMe/SSD/HDD I/O scheduler udev rules, `irqbalance`, `fstrim.timer`, and automatic hardware-conditional kernel parameters (AMD Ryzen desktop stability & `amd_pstate=active`, AMD GPU overdrive unlock, NVIDIA Wayland KMS/fbdev, low-latency USB audio & NVMe—without affecting Intel/laptop sleep or VMs).
 - **Apps, Packages & Security**: **Myrlyn** (RPM GUI), **Cockpit Web Console** (`https://localhost:9090`, socket-activated), **Bazaar** (Flatpak Store), **Pure Qt6 GUI System Updater** (no terminal), **AppImagePool** (taskbar AppImage store), **Gear Lever** + **AM / AppMan + AM-GUI** (menu) + native FUSE2/FUSE3 AppImage support, **Proton VPN**, **Tailscale** (+ **Trayscale** GUI), **RustDesk** (open-source remote desktop), **`rttx`** tiling terminal + **Konsole**, **43 3rd party RPM repositories** (Slowroll + Packman Full + Tiers 1–3), and **10 verified Flatpak remotes**.
@@ -93,6 +93,8 @@ ImagineOS builds on the incredible work of these open-source projects and commun
 | **Bitwarden** | Password Manager | https://bitwarden.com/ · https://github.com/bitwarden/clients |
 | **SponsorBlock** | YouTube Sponsor Skipper | https://sponsor.ajay.app/ · https://github.com/ajayyy/SponsorBlock |
 | **Euro-Office** | Office Suite | https://github.com/Euro-Office/DesktopEditors |
+| **Strawberry** | Audio Player & Music Library | https://www.strawberrymusicplayer.org/ · https://github.com/strawberrymusicplayer/strawberry |
+| **VLC Media Player** | Cross-Format Video & Media Player | https://www.videolan.org/vlc/ |
 | **BentoPDF** | Offline PDF Toolkit | https://github.com/alam00000/bentopdf |
 | **ArtCraft Launcher** | Creative Suite Launcher | https://getartcraft.com/ · https://github.com/storytold/craft-launcher |
 | **DaVinci Resolve Flatpak** | Video Editor Meta-Installer | https://github.com/night199uk/resolve-flatpak |

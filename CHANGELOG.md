@@ -4,6 +4,10 @@ All notable changes to ImagineOS are documented in this file.
 
 ## [2026.12.05] — Feature-Complete Desktop, Extensions, GUI Updater & Release Automation
 ### Added
+- **Strawberry Audio Player & VLC Media Player**: Pre-installed native **Strawberry** music player and **VLC** with Packman `vlc-codecs` for full audio/video playback out of the box.
+- **Cockpit Helium PWA + Purple Dark Theme**: Launches **Cockpit Web Console** as a standalone Helium Progressive Web App (`--app=https://localhost:9090 --force-dark-mode`), pinned in Application Menu & Kickoff Favorites, themed with ImagineOS purple accents (`#7c3aed` replacing openSUSE green) and dark mode.
+- **Themed Terminals (Konsole & `rttx`)**: Added matching ImagineOS purple-accented dark color schemes and shell prompt for both **Konsole** (`ImagineOS.colorscheme`) and **`rttx`** (`imagineos.json` scheme + `preferences.json`).
+- **Fixed AM-GUI Conflict**: Installed rootless **AppMan** cleanly as `/usr/local/bin/appman` only (removing the duplicate `/usr/local/bin/am` symlink that triggered AM-GUI's dual-PM conflict error) and pre-seeded `Applications/appman/modules` + `~/.local/bin` in `PATH`.
 - **Cockpit Web Console**: Pre-installed full openSUSE Slowroll Cockpit suite (`cockpit`, `cockpit-snapshots` for Snapper Btrfs, `cockpit-files`, `cockpit-storaged`, `cockpit-networkmanager`, `cockpit-bootloader`, `cockpit-repos`, `cockpit-packages`, `cockpit-selinux`) with on-demand `cockpit.socket` activation (`https://localhost:9090`) and Application Menu launcher.
 - **Pre-installed Browser Extensions (Zero User Interaction)**:
   - LibreWolf: offline `.xpi` + policy pre-installation of **uBlock Origin**, **Bitwarden**, and **SponsorBlock**.

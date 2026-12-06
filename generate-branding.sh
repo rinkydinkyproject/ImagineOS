@@ -1232,20 +1232,114 @@ Categories=System;PackageManager;
 StartupNotify=true
 AMGUI_DESK_EOF
 
-# Cockpit Web Console Branding & Application Menu Launcher (socket-activated at https://localhost:9090)
-mkdir -p "${OVERLAY_DIR}/etc/cockpit"
+# Cockpit Web Console Branding (ImagineOS Purple + Dark Mode) & Helium Progressive Web App Launcher
+mkdir -p "${OVERLAY_DIR}/etc/cockpit" "${OVERLAY_DIR}/usr/share/cockpit/branding/${DISTRO_ID}"
 cat <<COCKPIT_CONF_EOF > "${OVERLAY_DIR}/etc/cockpit/cockpit.conf"
 [WebService]
 LoginTitle = ${DISTRO_NAME} System Console
 COCKPIT_CONF_EOF
 
+if [[ -s "${LOGO_PNG:-}" ]]; then
+    cp -f "${LOGO_PNG}" "${OVERLAY_DIR}/usr/share/cockpit/branding/${DISTRO_ID}/logo.png"
+    cp -f "${LOGO_PNG}" "${OVERLAY_DIR}/usr/share/cockpit/branding/${DISTRO_ID}/apple-touch-icon.png"
+    cp -f "${LOGO_PNG}" "${OVERLAY_DIR}/usr/share/cockpit/branding/${DISTRO_ID}/favicon.ico"
+elif [[ -s "${PROJECT_DIR}/assets/logo.png" ]]; then
+    cp -f "${PROJECT_DIR}/assets/logo.png" "${OVERLAY_DIR}/usr/share/cockpit/branding/${DISTRO_ID}/logo.png"
+    cp -f "${PROJECT_DIR}/assets/logo.png" "${OVERLAY_DIR}/usr/share/cockpit/branding/${DISTRO_ID}/apple-touch-icon.png"
+    cp -f "${PROJECT_DIR}/assets/logo.png" "${OVERLAY_DIR}/usr/share/cockpit/branding/${DISTRO_ID}/favicon.ico"
+fi
+
+cat <<'COCKPIT_CSS_EOF' > "${OVERLAY_DIR}/usr/share/cockpit/branding/${DISTRO_ID}/branding.css"
+/* ImagineOS Cockpit Theme — Purple Accent (#7c3aed) & Dark Mode */
+:root,
+html,
+.pf-v5-theme-dark,
+.pf-v6-theme-dark {
+    color-scheme: dark;
+    --ct-color-host-accent: #7c3aed !important;
+    --pf-v5-global--primary-color--100: #7c3aed !important;
+    --pf-v5-global--primary-color--200: #9333ea !important;
+    --pf-v5-global--link--Color: #c084fc !important;
+    --pf-v5-global--link--Color--hover: #d8b4fe !important;
+    --pf-v5-global--active-color--100: #7c3aed !important;
+    --pf-v6-global--primary-color--100: #7c3aed !important;
+    --pf-v6-global--primary-color--200: #9333ea !important;
+    --pf-t--global--color--brand--default: #7c3aed !important;
+    --pf-t--global--color--brand--hover: #9333ea !important;
+    --pf-t--global--color--brand--clicked: #6d28d9 !important;
+    --pf-t--global--text--color--link--default: #c084fc !important;
+    --pf-t--global--text--color--link--hover: #d8b4fe !important;
+    --pf-t--global--border--color--clicked: #9333ea !important;
+}
+
+#badge {
+    inline-size: 5em;
+    block-size: 5em;
+    background-image: url("logo.png");
+    background-size: contain;
+    background-repeat: no-repeat;
+}
+
+#brand::before {
+    content: "ImagineOS";
+    color: #e9d5ff;
+}
+
+body.login-pf {
+    background-color: #11111b !important;
+    background-image:
+        radial-gradient(circle at 75% 35%, rgba(124, 58, 237, 0.34), transparent 55%),
+        radial-gradient(circle at 20% 80%, rgba(147, 51, 234, 0.24), transparent 50%) !important;
+}
+
+.login-pf .btn-primary,
+.pf-v5-c-button.pf-m-primary,
+.pf-v6-c-button.pf-m-primary {
+    background-color: #7c3aed !important;
+    border-color: #9333ea !important;
+}
+
+.login-pf .btn-primary:hover,
+.pf-v5-c-button.pf-m-primary:hover,
+.pf-v6-c-button.pf-m-primary:hover {
+    background-color: #9333ea !important;
+}
+COCKPIT_CSS_EOF
+
 cat <<'COCKPIT_BIN_EOF' > "${OVERLAY_DIR}/usr/local/bin/imagineos-cockpit"
 #!/usr/bin/env bash
 set -euo pipefail
+
 if ! systemctl is-active --quiet cockpit.socket 2>/dev/null; then
     pkexec systemctl enable --now cockpit.socket 2>/dev/null || true
+    sleep 0.5
 fi
-exec xdg-open "https://localhost:9090"
+
+URL="https://localhost:9090"
+PROFILE_DIR="${HOME}/.local/share/imagineos-cockpit-pwa"
+mkdir -p "${PROFILE_DIR}"
+
+HELIUM_BIN="$(command -v helium || true)"
+if [[ -z "${HELIUM_BIN}" && -x /opt/helium/helium ]]; then
+    HELIUM_BIN="/opt/helium/helium"
+fi
+
+if [[ -n "${HELIUM_BIN}" ]]; then
+    exec "${HELIUM_BIN}" \
+        --app="${URL}" \
+        --class="imagineos-cockpit" \
+        --user-data-dir="${PROFILE_DIR}" \
+        --force-dark-mode \
+        --enable-features=WebUIDarkMode \
+        --ignore-certificate-errors \
+        --no-first-run \
+        --no-default-browser-check \
+        "$@"
+elif command -v librewolf >/dev/null 2>&1; then
+    exec librewolf --new-window "${URL}"
+else
+    exec xdg-open "${URL}"
+fi
 COCKPIT_BIN_EOF
 chmod +x "${OVERLAY_DIR}/usr/local/bin/imagineos-cockpit"
 
@@ -1254,13 +1348,227 @@ cat <<'COCKPIT_DESK_EOF' > "${OVERLAY_DIR}/usr/share/applications/imagineos-cock
 Type=Application
 Name=Cockpit Web Console
 GenericName=System Administration Console
-Comment=Manage services, storage, Btrfs snapshots, networking, and repos in your browser (https://localhost:9090)
+Comment=Manage services, storage, Btrfs snapshots, networking, and repos in a standalone Helium web app
 Exec=/usr/local/bin/imagineos-cockpit
 Icon=utilities-system-monitor
 Terminal=false
+StartupWMClass=imagineos-cockpit
 Categories=System;Settings;Monitor;
 StartupNotify=true
 COCKPIT_DESK_EOF
+
+# ImagineOS Purple-Accented Dark Themes for Konsole, rttx, and Interactive Bash Shells
+mkdir -p "${OVERLAY_DIR}/usr/share/konsole" \
+         "${OVERLAY_DIR}/usr/share/rttx/schemes" \
+         "${OVERLAY_DIR}/etc/skel/.config/rttx/schemes" \
+         "${OVERLAY_DIR}/etc/profile.d"
+
+cat <<'KONSOLE_CS_EOF' > "${OVERLAY_DIR}/usr/share/konsole/ImagineOS.colorscheme"
+[Background]
+Color=22,17,40
+
+[BackgroundFaint]
+Color=17,13,31
+
+[BackgroundIntense]
+Color=33,24,59
+
+[Color0]
+Color=30,24,52
+
+[Color0Faint]
+Color=22,17,40
+
+[Color0Intense]
+Color=110,96,148
+
+[Color1]
+Color=243,139,168
+
+[Color1Faint]
+Color=210,115,145
+
+[Color1Intense]
+Color=255,160,188
+
+[Color2]
+Color=166,227,161
+
+[Color2Faint]
+Color=135,195,130
+
+[Color2Intense]
+Color=186,242,182
+
+[Color3]
+Color=249,226,175
+
+[Color3Faint]
+Color=215,192,145
+
+[Color3Intense]
+Color=255,238,195
+
+[Color4]
+Color=137,180,250
+
+[Color4Faint]
+Color=110,150,220
+
+[Color4Intense]
+Color=165,198,255
+
+[Color5]
+Color=192,132,252
+
+[Color5Faint]
+Color=147,51,234
+
+[Color5Intense]
+Color=216,180,254
+
+[Color6]
+Color=148,226,213
+
+[Color6Faint]
+Color=118,195,182
+
+[Color6Intense]
+Color=174,240,229
+
+[Color7]
+Color=230,225,245
+
+[Color7Faint]
+Color=180,172,208
+
+[Color7Intense]
+Color=250,245,255
+
+[Foreground]
+Color=230,225,245
+
+[ForegroundFaint]
+Color=180,172,208
+
+[ForegroundIntense]
+Color=216,180,254
+
+[General]
+Anchor=0.5,0.5
+Blur=true
+ColorRandomization=false
+Description=ImagineOS Purple Dark
+FillStyle=Tile
+Opacity=0.96
+Wallpaper=
+WallpaperFlipType=NoFlip
+WallpaperOpacity=1
+KONSOLE_CS_EOF
+
+cat <<'KONSOLE_PROF_EOF' > "${OVERLAY_DIR}/usr/share/konsole/ImagineOS.profile"
+[Appearance]
+ColorScheme=ImagineOS
+Font=Hack,11,-1,5,50,0,0,0,0,0
+
+[General]
+Name=ImagineOS
+Parent=FALLBACK/
+
+[Scrolling]
+HistorySize=20000
+KONSOLE_PROF_EOF
+
+cat <<'KONSOLERC_EOF' > "${OVERLAY_DIR}/etc/skel/.config/konsolerc"
+[Desktop Entry]
+DefaultProfile=ImagineOS.profile
+
+[MainWindow]
+MenuBar=Disabled
+KONSOLERC_EOF
+
+cat <<'RTTX_SCHEME_EOF' > "${OVERLAY_DIR}/usr/share/rttx/schemes/imagineos.json"
+{
+  "name": "ImagineOS",
+  "comment": "ImagineOS deep midnight purple terminal theme with vivid lavender accents",
+  "use-theme-colors": false,
+  "foreground-color": "#E6E1F5",
+  "background-color": "#161128",
+  "use-cursor-color": true,
+  "cursor-foreground-color": "#11111B",
+  "cursor-background-color": "#C084FC",
+  "use-highlight-color": true,
+  "highlight-foreground-color": "#FFFFFF",
+  "highlight-background-color": "#7C3AED",
+  "use-bold-color": true,
+  "bold-color": "#D8B4FE",
+  "palette": [
+    "#1E1834",
+    "#F38BA8",
+    "#A6E3A1",
+    "#F9E2AF",
+    "#89B4FA",
+    "#C084FC",
+    "#94E2D5",
+    "#E6E1F5",
+    "#6E6094",
+    "#FFA0BC",
+    "#BAF2B6",
+    "#FFEEC3",
+    "#A5C6FF",
+    "#D8B4FE",
+    "#AEF0E5",
+    "#FAF5FF"
+  ]
+}
+RTTX_SCHEME_EOF
+cp -f "${OVERLAY_DIR}/usr/share/rttx/schemes/imagineos.json" "${OVERLAY_DIR}/etc/skel/.config/rttx/schemes/imagineos.json"
+
+cat <<'RTTX_PREF_EOF' > "${OVERLAY_DIR}/etc/skel/.config/rttx/preferences.json"
+{
+  "schema": "rttx.client.preferences",
+  "version": 1,
+  "app_version": "1.1.6",
+  "written_at": "2026-12-06T00:00:00Z",
+  "data": {
+    "font": "Hack 11",
+    "terminal_theme_mode": "dark",
+    "light_color_scheme": "Rttx Daybreak",
+    "dark_color_scheme": "ImagineOS",
+    "scrollback_lines": 20000,
+    "show_headerbar": true,
+    "scroll_on_keystroke": true,
+    "scroll_on_output": false,
+    "audible_bell": false,
+    "visual_bell": false,
+    "smart_clipboard": true,
+    "trim_trailing_whitespace_on_copy": true,
+    "default_session_folder": "current-session",
+    "auto_start_daemon": true,
+    "reconnect_delay_secs": 5,
+    "paste_guard": true,
+    "paste_guard_threshold": 300
+  }
+}
+RTTX_PREF_EOF
+
+cat <<'PROMPT_EOF' > "${OVERLAY_DIR}/etc/profile.d/imagineos-prompt.sh"
+# Ensure ~/.local/bin is in PATH (for AppMan & user tools)
+case ":${PATH}:" in
+    *":${HOME}/.local/bin:"*) ;;
+    *) export PATH="${HOME}/.local/bin:${PATH}" ;;
+esac
+
+# Purple-accented prompt for interactive bash shells (Konsole, rttx, TTY)
+if [ -n "${BASH_VERSION:-}" ] && [[ $- == *i* ]]; then
+    if [ "${EUID:-$(id -u)}" -eq 0 ]; then
+        PS1='\[\e[1;31m\]\u@\h\[\e[0m\]:\[\e[38;5;141m\]\w\[\e[0m\]# '
+    else
+        PS1='\[\e[1;35m\]\u@\h\[\e[0m\]:\[\e[38;5;141m\]\w\[\e[0m\]\$ '
+    fi
+fi
+PROMPT_EOF
+chmod 644 "${OVERLAY_DIR}/etc/profile.d/imagineos-prompt.sh"
 
 # Universal Desktop & Gaming Performance Tuning (Safe on AMD, Intel, NVIDIA, Laptops & VMs)
 cat <<'SYSCTL_EOF' > "${OVERLAY_DIR}/etc/sysctl.d/99-imagineos-tuning.conf"
@@ -1899,6 +2207,7 @@ kickoff.writeConfig("favorites", [
     "euro-office-euro-office.desktop",
     "bentopdf.desktop",
     "myrlyn-sudo.desktop",
+    "imagineos-cockpit.desktop",
     "io.github.kolunmi.Bazaar.desktop",
     "io.github.prateekmedia.appimagepool.desktop",
     "imagineos-updater.desktop",

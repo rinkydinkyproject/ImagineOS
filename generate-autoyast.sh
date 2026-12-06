@@ -386,12 +386,31 @@ if [ -s "\$AMGUI_APP" ]; then
 fi
 AM_TAR="\${STAGE_DIR}/extras/am-cli.tar.gz"
 if [ -s "\$AM_TAR" ]; then
-    rm -rf /opt/am
-    mkdir -p /opt/am
-    tar -xzf "\$AM_TAR" --strip-components=1 -C /opt/am || true
-    chmod +x /opt/am/APP-MANAGER /opt/am/modules/*.am 2>/dev/null || true
-    ln -sf /opt/am/APP-MANAGER /usr/local/bin/am
-    ln -sf /opt/am/APP-MANAGER /usr/local/bin/appman
+    # Install AppMan ONLY (rootless) as a real file so AM-GUI detects appman cleanly with zero AM+AppMan conflict
+    rm -rf /opt/am /usr/local/bin/am /usr/local/bin/appman
+    AM_TMP="\$(mktemp -d)"
+    tar -xzf "\$AM_TAR" --strip-components=1 -C "\$AM_TMP" || true
+    if [ -s "\$AM_TMP/APP-MANAGER" ]; then
+        install -Dm755 "\$AM_TMP/APP-MANAGER" /usr/local/bin/appman
+        mkdir -p /etc/skel/Applications/appman/modules
+        cp -a "\$AM_TMP/modules/." /etc/skel/Applications/appman/modules/ 2>/dev/null || true
+        chmod +x /etc/skel/Applications/appman/modules/*.am 2>/dev/null || true
+        for uhome in /home/*; do
+            [ -d "\$uhome" ] || continue
+            uname="\$(basename "\$uhome")"
+            mkdir -p "\$uhome/Applications/appman/modules" "\$uhome/.config/appman"
+            cp -a /etc/skel/Applications/appman/modules/. "\$uhome/Applications/appman/modules/" 2>/dev/null || true
+            [ -f "\$uhome/.config/appman/appman-config" ] || echo "Applications" > "\$uhome/.config/appman/appman-config"
+            chown -R "\$uname:\$uname" "\$uhome/Applications" "\$uhome/.config/appman" 2>/dev/null || true
+        done
+    fi
+    rm -rf "\$AM_TMP"
+fi
+
+# Apply ImagineOS purple branding over default openSUSE Cockpit branding fallback
+if [ -f /usr/share/cockpit/branding/imagineos/branding.css ] && [ -d /usr/share/cockpit/branding/opensuse ]; then
+    cp -f /usr/share/cockpit/branding/imagineos/branding.css /usr/share/cockpit/branding/opensuse/branding.css
+    cp -f /usr/share/cockpit/branding/imagineos/logo.png /usr/share/cockpit/branding/opensuse/logo.png 2>/dev/null || true
 fi
 
 # 5f. Install pre-downloaded browser extensions (uBlock Origin, Bitwarden, SponsorBlock) offline

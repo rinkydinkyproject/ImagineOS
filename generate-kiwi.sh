@@ -228,11 +228,20 @@ if [ -s /tmp/imagineos-extras/am-gui.AppImage ]; then
     install -Dm755 /tmp/imagineos-extras/am-gui.AppImage /opt/appimages/AM-GUI.AppImage
 fi
 if [ -s /tmp/imagineos-extras/am-cli.tar.gz ]; then
-    rm -rf /opt/am && mkdir -p /opt/am
-    tar -xzf /tmp/imagineos-extras/am-cli.tar.gz --strip-components=1 -C /opt/am || true
-    chmod +x /opt/am/APP-MANAGER /opt/am/modules/*.am 2>/dev/null || true
-    ln -sf /opt/am/APP-MANAGER /usr/local/bin/am
-    ln -sf /opt/am/APP-MANAGER /usr/local/bin/appman
+    rm -rf /opt/am /usr/local/bin/am /usr/local/bin/appman
+    AM_TMP="$(mktemp -d)"
+    tar -xzf /tmp/imagineos-extras/am-cli.tar.gz --strip-components=1 -C "$AM_TMP" || true
+    if [ -s "$AM_TMP/APP-MANAGER" ]; then
+        install -Dm755 "$AM_TMP/APP-MANAGER" /usr/local/bin/appman
+        mkdir -p /etc/skel/Applications/appman/modules
+        cp -a "$AM_TMP/modules/." /etc/skel/Applications/appman/modules/ 2>/dev/null || true
+        chmod +x /etc/skel/Applications/appman/modules/*.am 2>/dev/null || true
+    fi
+    rm -rf "$AM_TMP"
+fi
+if [ -f /usr/share/cockpit/branding/imagineos/branding.css ] && [ -d /usr/share/cockpit/branding/opensuse ]; then
+    cp -f /usr/share/cockpit/branding/imagineos/branding.css /usr/share/cockpit/branding/opensuse/branding.css
+    cp -f /usr/share/cockpit/branding/imagineos/logo.png /usr/share/cockpit/branding/opensuse/logo.png 2>/dev/null || true
 fi
 if [ -d /tmp/imagineos-extras/extensions/librewolf ]; then
     mkdir -p /usr/share/librewolf/distribution/extensions
