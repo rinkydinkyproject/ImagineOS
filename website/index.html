@@ -1,0 +1,319 @@
+<!DOCTYPE HTML>
+<!--
+	Hyperspace by HTML5 UP
+	html5up.net | @ajlkn
+	Free for personal and commercial use under the CCA 3.0 license (html5up.net/license)
+-->
+<html lang="en">
+	<head>
+		<title>ImagineOS — Gaming &amp; Productivity Linux</title>
+		<meta charset="utf-8" />
+		<meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=no" />
+		<meta name="description" content="ImagineOS — Gaming & Productivity Linux built on openSUSE Tumbleweed-Slowroll and KDE Plasma 6." />
+		<link rel="icon" type="image/png" href="images/logo.png" />
+		<link rel="stylesheet" href="assets/css/main.css" />
+		<link rel="stylesheet" href="assets/css/imagineos.css" />
+		<noscript><link rel="stylesheet" href="assets/css/noscript.css" /></noscript>
+	</head>
+	<body class="is-preload">
+
+		<!-- Sidebar -->
+		<section id="sidebar">
+			<div class="inner">
+				<nav>
+					<ul>
+						<li><a href="#intro">Welcome</a></li>
+						<li><a href="#features">Highlights</a></li>
+						<li><a href="#ecosystem">Ecosystem</a></li>
+						<li><a href="#download">Download</a></li>
+						<li><a href="#credits">Credits</a></li>
+					</ul>
+				</nav>
+			</div>
+		</section>
+
+		<!-- Wrapper -->
+		<div id="wrapper">
+
+			<!-- Intro -->
+			<section id="intro" class="wrapper style1 fullscreen fade-up">
+				<div class="inner">
+					<div class="hero-brand">
+						<img src="images/logo.png" alt="ImagineOS Logo" />
+						<div>
+							<h1>ImagineOS</h1>
+							<p class="hero-tagline">Gaming &amp; Productivity Linux · openSUSE Slowroll + KDE Plasma 6</p>
+						</div>
+					</div>
+					<p>
+						Built on the rock-solid rolling cadence of <strong>openSUSE Tumbleweed-Slowroll</strong> with an up-to-date Linux kernel,
+						a cohesive dark-purple <strong>KDE Plasma 6</strong> Wayland desktop, pre-trusted repositories, and curated gaming,
+						privacy, and creative apps ready from the moment you boot.
+					</p>
+					<ul class="actions">
+						<li><a href="#download" class="button primary scrolly">Download ImagineOS</a></li>
+						<li><a href="#features" class="button scrolly">Explore Features</a></li>
+						<li><a href="https://github.com/rinkydinkyproject/ImagineOS" class="button" target="_blank" rel="noopener">GitHub Repo</a></li>
+					</ul>
+				</div>
+			</section>
+
+			<!-- One: Spotlights -->
+			<section id="features" class="wrapper style2 spotlights">
+				<section>
+					<a href="#download" class="image"><img src="images/wallpaper.png" alt="ImagineOS Dark Purple KDE Plasma 6 Desktop" data-position="center center" /></a>
+					<div class="content">
+						<div class="inner">
+							<h2>End-to-End Dark Purple Identity</h2>
+							<p>
+								Consistent visual polish from GRUB2 and Btrfs snapshot menus through our animated 3-frame Plymouth boot splash,
+								SDDM login, animated KDE Plasma 6 splash, cosmic nebula wallpaper, custom ImagineOS Start icon, and centered
+								Fit-Content floating panel.
+							</p>
+							<ul class="actions">
+								<li><a href="#download" class="button scrolly">Get the ISO</a></li>
+							</ul>
+						</div>
+					</div>
+				</section>
+				<section>
+					<a href="#ecosystem" class="image"><img src="images/logo.png" alt="Productivity & Privacy Suite" data-position="center center" style="object-fit: contain; padding: 2.5rem; background: radial-gradient(circle, #2d1654, #11111b);" /></a>
+					<div class="content">
+						<div class="inner">
+							<h2>Privacy Browsers, Productivity &amp; Creative Tools</h2>
+							<p>
+								Ships with <strong>LibreWolf</strong> and <strong>Helium Browser</strong> pre-configured out of the box with
+								<strong>uBlock Origin</strong>, <strong>Bitwarden</strong>, and <strong>SponsorBlock</strong>. Includes
+								<strong>Euro-Office</strong>, offline <strong>BentoPDF</strong>, <strong>ArtCraft Launcher</strong>,
+								and the bundled <strong>DaVinci Resolve Flatpak</strong> meta-installer
+								<em>(note: DaVinci Resolve menu icons appear as placeholders only until DaVinci Resolve is installed via its shortcut)</em>.
+							</p>
+						</div>
+					</div>
+				</section>
+				<section>
+					<a href="#ecosystem" class="image"><img src="images/wallpaper.png" alt="Gaming & Hardware-Aware Performance" data-position="top center" /></a>
+					<div class="content">
+						<div class="inner">
+							<h2>Gaming-Ready &amp; Hardware-Aware Performance</h2>
+							<p>
+								Pre-loaded with <strong>Steam</strong>, latest <strong>Lutris (0.5.23+)</strong>, <strong>MangoHud</strong> (32/64-bit),
+								<strong>Goverlay</strong>, <strong>GameMode</strong>, <strong>Wine-Staging</strong>, <strong>Winetricks</strong>,
+								<strong>ProtonUp-Qt</strong>, and native <strong>protonup-rs</strong>. Tuned with <code>zstd</code> ZRAM, low-latency
+								gaming sysctls, NVMe/SSD I/O schedulers, and automatic hardware-conditional AMD/NVIDIA kernel parameters.
+							</p>
+						</div>
+					</div>
+				</section>
+			</section>
+
+			<!-- Two: Ecosystem Grid -->
+			<section id="ecosystem" class="wrapper style3 fade-up">
+				<div class="inner">
+					<h2>Desktop-First Software Ecosystem</h2>
+					<p>Maximum package availability across RPM, Flatpak, and AppImage—managed cleanly through native GUIs with zero terminal friction.</p>
+					<div class="features">
+						<section>
+							<span class="icon solid major fa-box-open"></span>
+							<h3>43 Pre-Trusted RPM Repos + Myrlyn</h3>
+							<p>Core Slowroll, Full Packman, NVIDIA, Gaming, Creative, Hardware, and Vendor repos pre-configured with conflict-free priorities and pre-imported GPG keys—zero key popups in Myrlyn.</p>
+						</section>
+						<section>
+							<span class="icon solid major fa-store"></span>
+							<h3>10 Flatpak Remotes + Bazaar</h3>
+							<p>Curated, verified Flatpak remotes (strictly excluding outdated-signature repos) paired with the fast Bazaar Flatpak App Store pinned right on the panel.</p>
+						</section>
+						<section>
+							<span class="icon solid major fa-cube"></span>
+							<h3>Full AppImage Support</h3>
+							<p>Native FUSE2 &amp; FUSE3 runtimes, <strong>AppImagePool</strong> pinned to the taskbar, <strong>Gear Lever</strong> for drag-and-drop integration, plus <strong>AM / AppMan + AM-GUI</strong> in the menu.</p>
+						</section>
+						<section>
+							<span class="icon solid major fa-sync-alt"></span>
+							<h3>Pure Qt6 GUI System Updater</h3>
+							<p>Native dark-purple Qt6 System Updater backed by Polkit checks and updates both System RPMs and Flatpak apps with a live progress bar—no terminal windows required.</p>
+						</section>
+						<section>
+							<span class="icon solid major fa-shield-alt"></span>
+							<h3>Proton VPN, Tailscale &amp; RustDesk</h3>
+							<p>Official native <strong>Proton VPN</strong> client (OpenVPN &amp; WireGuard), <strong>Tailscale</strong> + <strong>Trayscale</strong> GUI, and open-source <strong>RustDesk</strong> remote desktop included out of the box.</p>
+						</section>
+						<section>
+							<span class="icon solid major fa-terminal"></span>
+							<h3>rttx Tiling Terminal &amp; Konsole</h3>
+							<p>Includes <strong>rttx</strong> (Rust/GTK4 tiling terminal that persists sessions and layouts across reboots) alongside KDE Konsole.</p>
+						</section>
+					</div>
+				</div>
+			</section>
+
+			<!-- Three: Download -->
+			<section id="download" class="wrapper style1 fade-up">
+				<div class="inner">
+					<h2>Download ImagineOS</h2>
+					<p id="release-banner">Loading latest verified release metadata…</p>
+
+					<div class="dl-grid">
+						<!-- Primary: Archive.org -->
+						<div class="dl-card">
+							<span class="dl-badge">Primary · Single Full ISO (Archive.org)</span>
+							<h3>Direct Unsplit ISO Downloads</h3>
+							<p>Fast single-file ISO downloads hosted on Internet Archive with automatic BitTorrent mirroring and GPG-signed checksums.</p>
+							<ul class="actions stacked">
+								<li><a id="btn-dvd-primary" href="https://github.com/rinkydinkyproject/ImagineOS/releases" class="button primary fit" target="_blank" rel="noopener">Download DVD-USB Offline Installer</a></li>
+								<li><a id="btn-live-primary" href="https://github.com/rinkydinkyproject/ImagineOS/releases" class="button fit" target="_blank" rel="noopener">Download Live + Calamares ISO</a></li>
+							</ul>
+							<p class="meta-note" id="archive-meta">
+								Includes required personal user creation on DVD-USB installs (default live user exists only on Live media).
+							</p>
+						</div>
+
+						<!-- Mirror: GitHub Releases + 1-Line Downloaders -->
+						<div class="dl-card">
+							<span class="dl-badge mirror">Mirror · GitHub Releases (Auto-Join)</span>
+							<h3>1-Command Automatic Downloader</h3>
+							<p>Automatically fetches the latest GitHub Release, verifies GPG + SHA-256, joins the ISO, and cleans up chunks.</p>
+
+							<label><strong>Linux / macOS</strong></label>
+							<div class="cmd-box">
+								<code id="cmd-linux">curl -fsSL https://raw.githubusercontent.com/rinkydinkyproject/ImagineOS/main/tools/download-imagineos.sh | bash</code>
+								<button class="button small copy-btn" type="button" onclick="copyCmd('cmd-linux', this)">Copy</button>
+							</div>
+
+							<label><strong>Windows 10 / 11 (PowerShell)</strong></label>
+							<div class="cmd-box">
+								<code id="cmd-win">irm https://raw.githubusercontent.com/rinkydinkyproject/ImagineOS/main/tools/download-imagineos.ps1 | iex</code>
+								<button class="button small copy-btn" type="button" onclick="copyCmd('cmd-win', this)">Copy</button>
+							</div>
+
+							<ul class="actions">
+								<li><a id="btn-gh-release" href="https://github.com/rinkydinkyproject/ImagineOS/releases" class="button small" target="_blank" rel="noopener">GitHub Releases</a></li>
+								<li><a href="https://raw.githubusercontent.com/rinkydinkyproject/ImagineOS/main/tools/imagineos-downloader.py" class="button small" target="_blank" rel="noopener">GUI Downloader (.py)</a></li>
+							</ul>
+						</div>
+					</div>
+
+					<p class="meta-note">
+						<strong>Release Signing Key Fingerprint:</strong>
+						<code id="gpg-fpr">FEFA 9A90 4235 5E9A B9BB 905D 8DAF B2A4 F8CA E008</code> ·
+						<a href="https://raw.githubusercontent.com/rinkydinkyproject/ImagineOS/main/assets/IMAGINEOS-RELEASE-KEY.asc" target="_blank" rel="noopener">Download Public Key (.asc)</a>
+					</p>
+				</div>
+			</section>
+
+			<!-- Four: Credits -->
+			<section id="credits" class="wrapper style1-alt fade-up">
+				<div class="inner">
+					<h2>Credits &amp; Upstream Projects</h2>
+					<p>ImagineOS stands on the shoulders of these open-source projects and communities:</p>
+					<ul class="credits-list">
+						<li><a href="https://en.opensuse.org/Portal:Slowroll" target="_blank" rel="noopener">openSUSE Slowroll</a> — Base OS</li>
+						<li><a href="https://kde.org/plasma-desktop/" target="_blank" rel="noopener">KDE Plasma 6</a> — Desktop</li>
+						<li><a href="https://packman.links2linux.de/" target="_blank" rel="noopener">Packman</a> — Codecs &amp; Media</li>
+						<li><a href="https://librewolf.net/" target="_blank" rel="noopener">LibreWolf</a> — Privacy Browser</li>
+						<li><a href="https://github.com/imputnet/helium-linux" target="_blank" rel="noopener">Helium Browser</a> — Chromium Fork</li>
+						<li><a href="https://github.com/gorhill/uBlock" target="_blank" rel="noopener">uBlock Origin</a> — Ad Blocker</li>
+						<li><a href="https://bitwarden.com/" target="_blank" rel="noopener">Bitwarden</a> — Password Manager</li>
+						<li><a href="https://sponsor.ajay.app/" target="_blank" rel="noopener">SponsorBlock</a> — Sponsor Skipper</li>
+						<li><a href="https://github.com/Euro-Office/DesktopEditors" target="_blank" rel="noopener">Euro-Office</a> — Office Suite</li>
+						<li><a href="https://github.com/alam00000/bentopdf" target="_blank" rel="noopener">BentoPDF</a> — Offline PDF Toolkit</li>
+						<li><a href="https://github.com/storytold/craft-launcher" target="_blank" rel="noopener">ArtCraft Launcher</a> — Creative Suite</li>
+						<li><a href="https://github.com/night199uk/resolve-flatpak" target="_blank" rel="noopener">DaVinci Resolve Flatpak</a> — Video Editor</li>
+						<li><a href="https://github.com/shundhammer/myrlyn" target="_blank" rel="noopener">Myrlyn</a> — RPM Manager</li>
+						<li><a href="https://github.com/kolunmi/bazaar" target="_blank" rel="noopener">Bazaar</a> — Flatpak Store</li>
+						<li><a href="https://github.com/prateekmedia/appimagepool" target="_blank" rel="noopener">AppImagePool</a> — AppImage Store</li>
+						<li><a href="https://github.com/mijorus/gearlever" target="_blank" rel="noopener">Gear Lever</a> — AppImage Manager</li>
+						<li><a href="https://github.com/ivan-hc/AM" target="_blank" rel="noopener">AM / AppMan</a> &amp; <a href="https://github.com/Shikakiben/AM-GUI" target="_blank" rel="noopener">AM-GUI</a></li>
+						<li><a href="https://protonvpn.com/" target="_blank" rel="noopener">Proton VPN</a> — Privacy VPN</li>
+						<li><a href="https://tailscale.com/" target="_blank" rel="noopener">Tailscale</a> &amp; <a href="https://github.com/DeedleFake/trayscale" target="_blank" rel="noopener">Trayscale</a></li>
+						<li><a href="https://rustdesk.com/" target="_blank" rel="noopener">RustDesk</a> — Remote Desktop</li>
+						<li><a href="https://github.com/IllyaYalovyy/rttx" target="_blank" rel="noopener">rttx</a> — Tiling Terminal</li>
+						<li><a href="https://lutris.net/" target="_blank" rel="noopener">Lutris</a> — Gaming Platform</li>
+						<li><a href="https://github.com/DavidoTek/ProtonUp-Qt" target="_blank" rel="noopener">ProtonUp-Qt</a> &amp; <a href="https://github.com/auyer/protonup-rs" target="_blank" rel="noopener">protonup-rs</a></li>
+						<li><a href="https://github.com/flightlessmango/MangoHud" target="_blank" rel="noopener">MangoHud</a> &amp; <a href="https://github.com/benjamimgois/goverlay" target="_blank" rel="noopener">Goverlay</a></li>
+						<li><a href="https://github.com/FeralInteractive/gamemode" target="_blank" rel="noopener">Feral GameMode</a> &amp; <a href="https://www.winehq.org/" target="_blank" rel="noopener">Wine</a></li>
+						<li><a href="https://calamares.io/" target="_blank" rel="noopener">Calamares</a>, <a href="https://github.com/OSInside/kiwi" target="_blank" rel="noopener">KIWI NG</a> &amp; <a href="https://github.com/openSUSE/mksusecd" target="_blank" rel="noopener">mksusecd</a></li>
+					</ul>
+				</div>
+			</section>
+
+		</div>
+
+		<!-- Footer -->
+		<footer id="footer" class="wrapper style1-alt">
+			<div class="inner">
+				<ul class="menu">
+					<li>&copy; ImagineOS Project (<a href="https://github.com/rinkydinkyproject/ImagineOS" target="_blank" rel="noopener">rinkydinkyproject</a>).</li>
+					<li>Design: <a href="https://html5up.net/hyperspace" target="_blank" rel="noopener">HTML5 UP (Hyperspace)</a> licensed under <a href="https://creativecommons.org/licenses/by/3.0/" target="_blank" rel="noopener">CCA 3.0</a>.</li>
+				</ul>
+			</div>
+		</footer>
+
+		<!-- Scripts -->
+		<script src="assets/js/jquery.min.js"></script>
+		<script src="assets/js/jquery.scrollex.min.js"></script>
+		<script src="assets/js/jquery.scrolly.min.js"></script>
+		<script src="assets/js/browser.min.js"></script>
+		<script src="assets/js/breakpoints.min.js"></script>
+		<script src="assets/js/util.js"></script>
+		<script src="assets/js/main.js"></script>
+		<script>
+			function copyCmd(id, btn) {
+				const text = document.getElementById(id).textContent;
+				navigator.clipboard.writeText(text).then(() => {
+					const old = btn.textContent;
+					btn.textContent = "Copied!";
+					setTimeout(() => { btn.textContent = old; }, 1600);
+				});
+			}
+
+			(async function loadReleaseMetadata() {
+				const banner = document.getElementById("release-banner");
+				const btnDvd = document.getElementById("btn-dvd-primary");
+				const btnLive = document.getElementById("btn-live-primary");
+				const btnGh = document.getElementById("btn-gh-release");
+				const meta = document.getElementById("archive-meta");
+
+				try {
+					const res = await fetch("latest.json", { cache: "no-store" });
+					if (res.ok) {
+						const data = await res.json();
+						if (data && data.version && data.version !== "pending") {
+							banner.innerHTML = `Latest verified build: <strong>ImagineOS ${data.version}</strong> · Primary downloads hosted on <strong>Internet Archive</strong> with <strong>GitHub Releases</strong> as mirror.`;
+							if (data.github_release_url) btnGh.href = data.github_release_url;
+							if (data.editions && data.editions.dvd_usb) {
+								const d = data.editions.dvd_usb;
+								btnDvd.href = d.archive_url || data.github_release_url;
+								btnDvd.textContent = `Download DVD-USB (${d.size})`;
+							}
+							if (data.editions && data.editions.live) {
+								const l = data.editions.live;
+								btnLive.href = l.archive_url || data.github_release_url;
+								btnLive.textContent = `Download Live + Calamares (${l.size})`;
+							}
+							if (data.archive_item_url) {
+								meta.innerHTML = `Archive.org item &amp; BitTorrent: <a href="${data.archive_item_url}" target="_blank" rel="noopener">${data.archive_item_url}</a>`;
+							}
+							return;
+						}
+					}
+				} catch (_) {}
+
+				// Fallback: live GitHub Releases API
+				try {
+					const gh = await fetch("https://api.github.com/repos/rinkydinkyproject/ImagineOS/releases/latest");
+					if (gh.ok) {
+						const rel = await gh.json();
+						banner.innerHTML = `Latest GitHub Release: <strong>${rel.name || rel.tag_name}</strong> — use the Archive.org primary links or 1-command GitHub mirror downloaders below.`;
+						btnDvd.href = rel.html_url;
+						btnLive.href = rel.html_url;
+						btnGh.href = rel.html_url;
+						return;
+					}
+				} catch (_) {}
+
+				banner.innerHTML = `Official releases are published automatically to <strong>Internet Archive</strong> (Primary) and <strong>GitHub Releases</strong> (Mirror). Check back once the first release completes or build locally from GitHub.`;
+			})();
+		</script>
+	</body>
+</html>
