@@ -66,7 +66,7 @@ cat <<XML_EOF > "${KIWI_DIR}/config.xml"
     <users>
         <user password="\$6\$rounds=65536\$saltsalt\$3vP5.k/O.I2U7/X.W5s2O1g9.p6V3U4e/i7h1N1a8A2z9m0B6d/0k6K2w5J8p/A4T.m8Y2Z1"
               home="/root" name="root" groups="root"/>
-        <user password="" pwdformat="plain" home="/home/${LIVE_USER}" name="${LIVE_USER}"
+        <user password="${LIVE_PASSWORD:-imagineos}" pwdformat="plain" home="/home/${LIVE_USER}" name="${LIVE_USER}"
               groups="users,wheel,video,audio" realname="${LIVE_USER_REALNAME}"/>
     </users>
 
@@ -299,6 +299,8 @@ systemctl enable fstrim.timer 2>/dev/null || true
 systemctl enable --force sddm.service
 
 LIVE_U="\${LIVE_USER:-${LIVE_USER}}"
+echo "\${LIVE_U}:${LIVE_PASSWORD:-imagineos}" | chpasswd || true
+echo "root:${LIVE_PASSWORD:-imagineos}" | chpasswd || true
 if getent group gamemode >/dev/null 2>&1; then
     usermod -aG gamemode "\$LIVE_U" || true
 fi
