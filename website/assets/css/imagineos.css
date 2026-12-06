@@ -165,7 +165,7 @@ body {
 
 .credits-list {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
   gap: 0.65rem 1.25rem;
   list-style: none;
   padding: 0;
@@ -197,7 +197,7 @@ body {
 
 .donate-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
   gap: 1.5rem;
   margin-top: 1.5rem;
 }
@@ -230,4 +230,16 @@ body {
   padding: 6px;
   border: 2px solid rgba(192, 132, 252, 0.45);
   box-shadow: 0 6px 20px rgba(124, 58, 237, 0.25);
+}
+
+.liberapay-widget {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  min-height: 2.6rem;
+  margin-top: 0.25rem;
+}
+
+.liberapay-widget a {
+  border-bottom: none;
 }

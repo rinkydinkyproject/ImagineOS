@@ -115,3 +115,4 @@ Donations are welcome and help cover the time and effort put into ImagineOS—bu
 | **Cash App** | [`$rinkydinkyproject`](https://cash.app/$rinkydinkyproject) | <img src="website/images/qr-cashapp.png" alt="Cash App $rinkydinkyproject QR Code" width="120" /> |
 | **PayPal** | [`@tonyserrata`](https://paypal.me/tonyserrata) | <img src="website/images/qr-paypal.png" alt="PayPal @tonyserrata QR Code" width="120" /> |
 | **Venmo** | [`@AntonioSerrata`](https://venmo.com/u/AntonioSerrata) | <img src="website/images/qr-venmo.png" alt="Venmo @AntonioSerrata QR Code" width="120" /> |
+| **Liberapay** *(International)* | [<img alt="Donate using Liberapay" src="https://liberapay.com/assets/widgets/donate.svg">](https://liberapay.com/rinkydinkyproject/donate) | <img src="website/images/qr-liberapay.png" alt="Liberapay rinkydinkyproject QR Code" width="120" /> |
