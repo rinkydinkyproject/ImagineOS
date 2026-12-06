@@ -328,7 +328,7 @@ if [[ "$ARCHIVE_ORG_ENABLED" -eq 1 && "$DRY_RUN" -eq 0 && -x "$IA_BIN" ]]; then
         done
         if "$IA_BIN" upload "$ARCHIVE_ITEM" "${IA_FILES[@]}" \
             --metadata="mediatype:software" \
-            --metadata="collection:opensource_media" \
+            --metadata="collection:open_source_software" \
             --metadata="title:ImagineOS ${RELEASE_VER} (openSUSE Slowroll + KDE Plasma 6)" \
             --metadata="creator:ImagineOS Project (rinkydinkyproject)" \
             --metadata="subject:ImagineOS;Linux;openSUSE;Slowroll;KDE Plasma;Gaming Linux" \
@@ -500,6 +500,7 @@ JSON_EOF
     if git -C "$PROJECT_DIR" status --porcelain website/latest.json | grep -q .; then
         git -C "$PROJECT_DIR" add website/latest.json
         git -C "$PROJECT_DIR" commit -m "Update website latest.json for ImagineOS ${RELEASE_VER}" || true
+        git -C "$PROJECT_DIR" pull --rebase origin main || true
         git -C "$PROJECT_DIR" push origin main || true
     fi
 fi

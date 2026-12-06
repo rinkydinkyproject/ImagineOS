@@ -259,8 +259,10 @@ terminal-box: "terminal_box_*.png"
 INNER_EOF
 
 cp -a "${GRUB_BOOT_DIR}/." "$GRUB_USR_DIR/"
-ln -sfn "${DISTRO_ID}" "${OVERLAY_DIR}/boot/grub2/themes/openSUSE"
-ln -sfn "${DISTRO_ID}" "${OVERLAY_DIR}/usr/share/grub2/themes/openSUSE"
+rm -rf "${OVERLAY_DIR}/boot/grub2/themes/openSUSE" "${OVERLAY_DIR}/usr/share/grub2/themes/openSUSE"
+mkdir -p "${OVERLAY_DIR}/boot/grub2/themes/openSUSE" "${OVERLAY_DIR}/usr/share/grub2/themes/openSUSE"
+cp -a "${GRUB_BOOT_DIR}/." "${OVERLAY_DIR}/boot/grub2/themes/openSUSE/"
+cp -a "${GRUB_BOOT_DIR}/." "${OVERLAY_DIR}/usr/share/grub2/themes/openSUSE/"
 
 mkdir -p "${OVERLAY_DIR}/etc/default"
 cat <<INNER_EOF > "${OVERLAY_DIR}/etc/default/grub"
