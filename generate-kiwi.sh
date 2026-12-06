@@ -224,6 +224,16 @@ fi
 if [ -s /tmp/imagineos-extras/artcraft-launcher.AppImage ]; then
     install -Dm755 /tmp/imagineos-extras/artcraft-launcher.AppImage /opt/appimages/ArtCraft-Launcher.AppImage
 fi
+if [ -s /tmp/imagineos-extras/am-gui.AppImage ]; then
+    install -Dm755 /tmp/imagineos-extras/am-gui.AppImage /opt/appimages/AM-GUI.AppImage
+fi
+if [ -s /tmp/imagineos-extras/am-cli.tar.gz ]; then
+    rm -rf /opt/am && mkdir -p /opt/am
+    tar -xzf /tmp/imagineos-extras/am-cli.tar.gz --strip-components=1 -C /opt/am || true
+    chmod +x /opt/am/APP-MANAGER /opt/am/modules/*.am 2>/dev/null || true
+    ln -sf /opt/am/APP-MANAGER /usr/local/bin/am
+    ln -sf /opt/am/APP-MANAGER /usr/local/bin/appman
+fi
 if [ -d /tmp/imagineos-extras/extensions/librewolf ]; then
     mkdir -p /usr/share/librewolf/distribution/extensions
     cp -f /tmp/imagineos-extras/extensions/librewolf/*.xpi /usr/share/librewolf/distribution/extensions/ 2>/dev/null || true

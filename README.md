@@ -1,10 +1,7 @@
 # ImagineOS
 
-**Gaming & Productivity Linux** based on **openSUSE Tumbleweed-Slowroll** and **KDE Plasma 6** (Wayland), Featuring Euro-Office and the Artcraft launcher (you install the apps within as that's your choice which you will use) as well as various gaming utilities for gamers. Davinci-flatpak is also provided (user downloads the version via the included download/installer tool via the Davinci menu shortcut). The goal is a more Desktop-User friendly environment as well as access to the various 3rd party repos for slowroll (included by default), Librewolf & Helium are the browsers included, BentoPDF is also installed as the default PDF tool (tho Euro-Office has it's own as well). Flatpak and Appimage support are included (Bazaar for Flatpak apps) Myrlyn is installed for package management (similar to YaST for those familiar). Cockpit support coming in a release very soon. For those who like to use a tiling terminal, rttx has been included (which saves sessions and layouts across reboots). For the browsers, Ublock and Sponsorblock have been included. ProtonVPN (since it has a free tier VPN), is also pre-installed for anyone who wishes to use a VPN rather than some potentially sketchy free option. 
+**Gaming & Productivity Linux** based on **openSUSE Tumbleweed-Slowroll** and **KDE Plasma 6** (Wayland), Featuring Euro-Office and the Artcraft launcher as well as various gaming utilities for gamers. Davinci-flatpak is also provided (user downloads the version via the included download/installer tool via the Davinci menu shortcut). The goal is a more Desktop-User friendly environment as well as access to the various 3rd party repos for slowroll (included by default), Librewolf & Helium are the browsers included, BentoPDF is also installed as the default PDF tool (tho Euro-Office has it's own as well). Flatpak and Appimage support are included (Bazaar for Flatpak apps) Myrlyn is installed for package management (similar to YaST for those familiar). Cockpit support coming in a release very soon. For those who like to use a tiling terminal, rttx has been included (which saves sessions and layouts across reboots). For the browsers, Ublock and Sponsorblock have been included. ProtonVPN (since it has a free tier VPN), is also pre-installed for anyone who wishes to use a VPN rather than some potentially sketchy free option. 
 The primary goal of this OS is to build on the rock solid base of OpenSuse (Slowroll) while maintaining a rolling cadance, without too much of the bleeding edge. The kernel itself however does stay pretty up to date vs the rest of the slowroll system. This helps keep up with the latest hardware changes and such. 
-
-Near future goals is to add more photography centric options to compliment the existing ones included. 
-Tailscale support & Rustdesk are also included as alternative remote desktop and VPN options. 
 
 ## Release Editions
 - **`DVD-USB`** (`ImagineOS-<YYYY.MM.DD-HHMM>-DVD-USB-x86_64.iso`): 100% offline-installable Stage-1 AutoYaST installer with required user creation (no default user on installed systems).
@@ -16,10 +13,11 @@ Tailscale support & Rustdesk are also included as alternative remote desktop and
 - **Productivity & Creative**: **Euro-Office**, **BentoPDF** (100% offline local desktop app), **ArtCraft Launcher** (AppImage), and **DaVinci Resolve Flatpak** meta-installer *(note: DaVinci Resolve menu icons appear as placeholders ONLY until DaVinci Resolve itself is installed via the bundled Flatpak installer)*.
 - **Gaming Stack**: **Steam**, **Lutris (`0.5.23+`)**, **MangoHud** (32/64-bit), **Goverlay**, **GameMode**, **Wine-Staging**, **Winetricks**, **ProtonUp-Qt** + native **`protonup-rs`**, 32/64-bit Mesa Vulkan.
 - **Performance & Hardware-Aware Tuning**: `zstd` ZRAM swap (`zram-generator`), desktop/gaming sysctls (`vm.swappiness=10`, `vm.max_map_count=2147483642`, `kernel.split_lock_mitigate=0`, BBR + FQ networking, raised inotify limits), NVMe/SSD/HDD I/O scheduler udev rules, `irqbalance`, `fstrim.timer`, and automatic hardware-conditional kernel parameters (AMD Ryzen desktop stability & `amd_pstate=active`, AMD GPU overdrive unlock, NVIDIA Wayland KMS/fbdev, low-latency USB audio & NVMe—without affecting Intel/laptop sleep or VMs).
-- **Apps, Packages & Security**: **Myrlyn** (RPM GUI), **Bazaar** (Flatpak Store), **Pure Qt6 GUI System Updater** (no terminal), **Gear Lever** + native FUSE2/FUSE3 AppImage support, **Proton VPN**, **Tailscale** (+ **Trayscale** GUI), **RustDesk** (open-source remote desktop), **`rttx`** tiling terminal + **Konsole**, **43 pre-trusted RPM repositories** (Slowroll + Packman Full + Tiers 1–3), and **10 verified Flatpak remotes**.
+- **Apps, Packages & Security**: **Myrlyn** (RPM GUI), **Bazaar** (Flatpak Store), **Pure Qt6 GUI System Updater** (no terminal), **AppImagePool** (taskbar AppImage store), **Gear Lever** + **AM / AppMan + AM-GUI** (menu) + native FUSE2/FUSE3 AppImage support, **Proton VPN**, **Tailscale** (+ **Trayscale** GUI), **RustDesk** (open-source remote desktop), **`rttx`** tiling terminal + **Konsole**, **43 pre-trusted RPM repositories** (Slowroll + Packman Full + Tiers 1–3), and **10 verified Flatpak remotes**.
 
-## Easy 1-Command ISO Download (Automatic Join & Verify)
-No need to download individual parts manually—use the ImagineOS ISO Downloader to automatically fetch the latest release, verify the GPG signature & SHA-256 checksum, reassemble the single `.iso`, and clean up temporary chunks:
+## Download ImagineOS
+- **Primary Download (Single Full ISO + Torrent)**: Hosted on **Internet Archive (`archive.org`)** — direct 1-click full ISO downloads linked on every release and on the [ImagineOS Website](https://rinkydinkyproject.github.io/ImagineOS/).
+- **Mirror Download (GitHub Releases — Automatic Join & Verify)**: No need to download individual parts manually—use the ImagineOS ISO Downloader to automatically fetch the latest GitHub Release, verify the GPG signature & SHA-256 checksum, reassemble the single `.iso`, and clean up temporary chunks:
 
 ### Linux / macOS (1-Line Terminal)
 ```bash
@@ -91,7 +89,10 @@ ImagineOS builds on the incredible work of these open-source projects and commun
 | **DaVinci Resolve Flatpak** | Video Editor Meta-Installer | https://github.com/night199uk/resolve-flatpak |
 | **Myrlyn** | openSUSE Qt6 Package Manager | https://github.com/shundhammer/myrlyn |
 | **Bazaar** | Flatpak App Store | https://github.com/kolunmi/bazaar |
+| **AppImagePool** | AppImage App Store | https://github.com/prateekmedia/appimagepool |
 | **Gear Lever** | AppImage Manager | https://github.com/mijorus/gearlever |
+| **AM / AppMan & AM-GUI** | AppImage Database & GUI | https://github.com/ivan-hc/AM · https://github.com/Shikakiben/AM-GUI |
+| **HTML5 UP (Hyperspace)** | Website Template (CCA 3.0) | https://html5up.net/hyperspace |
 | **Proton VPN** | VPN Client | https://protonvpn.com/ · https://github.com/ProtonVPN/proton-vpn-gtk-app |
 | **Tailscale & Trayscale** | Mesh VPN & System Tray GUI | https://tailscale.com/ · https://github.com/tailscale/tailscale · https://github.com/DeedleFake/trayscale |
 | **RustDesk** | Open-Source Remote Desktop | https://rustdesk.com/ · https://github.com/rustdesk/rustdesk |

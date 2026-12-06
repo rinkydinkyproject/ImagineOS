@@ -136,6 +136,12 @@ fi
 if [[ -s "${PROJECT_DIR}/cache/artcraft-launcher.AppImage" ]]; then
     cp "${PROJECT_DIR}/cache/artcraft-launcher.AppImage" "${ISO_OVERLAY}/imagineos-extras/artcraft-launcher.AppImage"
 fi
+if [[ -s "${PROJECT_DIR}/cache/am-gui.AppImage" ]]; then
+    cp "${PROJECT_DIR}/cache/am-gui.AppImage" "${ISO_OVERLAY}/imagineos-extras/am-gui.AppImage"
+fi
+if [[ -s "${PROJECT_DIR}/cache/am-cli.tar.gz" ]]; then
+    cp "${PROJECT_DIR}/cache/am-cli.tar.gz" "${ISO_OVERLAY}/imagineos-extras/am-cli.tar.gz"
+fi
 if [[ -s "${PROJECT_DIR}/cache/rpms/rttx.rpm" ]]; then
     cp "${PROJECT_DIR}/cache/rpms/rttx.rpm" "${ISO_OVERLAY}/imagineos-extras/rttx.rpm"
 fi

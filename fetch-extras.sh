@@ -98,6 +98,27 @@ else
     echo "[*] Using cached ArtCraft Launcher AppImage: ${ARTCRAFT_APPIMG}"
 fi
 
+# Pre-fetch AM-GUI AppImage (Shikakiben/AM-GUI) & AM/AppMan CLI (ivan-hc/AM)
+AMGUI_APPIMG="${CACHE_DIR}/am-gui.AppImage"
+if [[ "$REFRESH" -eq 1 || ! -s "$AMGUI_APPIMG" ]]; then
+    AMGUI_URL="$(resolve_github_asset "Shikakiben/AM-GUI" 'x86_64\.AppImage$' "https://github.com/Shikakiben/AM-GUI/releases/download/1.0.2%402026-10-10_1791651228/AM-GUI-1.0.2-anylinux-x86_64.AppImage")"
+    echo "[*] Downloading AM-GUI AppImage: ${AMGUI_URL}"
+    curl -fL --retry 3 -o "${AMGUI_APPIMG}.tmp" "$AMGUI_URL"
+    chmod +x "${AMGUI_APPIMG}.tmp"
+    mv "${AMGUI_APPIMG}.tmp" "$AMGUI_APPIMG"
+else
+    echo "[*] Using cached AM-GUI AppImage: ${AMGUI_APPIMG}"
+fi
+
+AM_CLI_TAR="${CACHE_DIR}/am-cli.tar.gz"
+if [[ "$REFRESH" -eq 1 || ! -s "$AM_CLI_TAR" ]]; then
+    echo "[*] Downloading AM / AppMan CLI bundle (ivan-hc/AM)..."
+    curl -fL --retry 3 -o "${AM_CLI_TAR}.tmp" "https://github.com/ivan-hc/AM/archive/refs/heads/main.tar.gz"
+    mv "${AM_CLI_TAR}.tmp" "$AM_CLI_TAR"
+else
+    echo "[*] Using cached AM / AppMan CLI bundle: ${AM_CLI_TAR}"
+fi
+
 # Pre-fetch rttx tiling terminal emulator RPM (IllyaYalovyy/rttx)
 RTTX_RPM="${RPM_CACHE}/rttx.rpm"
 if [[ "$REFRESH" -eq 1 || ! -s "$RTTX_RPM" ]]; then
@@ -175,6 +196,27 @@ if [[ -s "$ARTCRAFT_APPIMG" && ( "$REFRESH" -eq 1 || ! -s "$ARTCRAFT_ICON" ) ]];
         cp -f "$FOUND_AC_ICON" "$ARTCRAFT_ICON"
     fi
     rm -rf "$AC_TMP"
+fi
+
+AIP_ICON="${PROJECT_DIR}/assets/appimagepool.png"
+if [[ "$REFRESH" -eq 1 || ! -s "$AIP_ICON" ]]; then
+    echo "[*] Fetching AppImagePool icon..."
+    curl -fsSL --retry 3 -o "${AIP_ICON}.tmp" "https://dl.flathub.org/media/io/github/prateekmedia.appimagepool/d4f5b376747061df72140daffd9d1b8c/icons/128x128/io.github.prateekmedia.appimagepool.png" \
+        && mv "${AIP_ICON}.tmp" "$AIP_ICON" || rm -f "${AIP_ICON}.tmp"
+fi
+
+AMGUI_ICON="${PROJECT_DIR}/assets/am-gui.png"
+if [[ -s "$AMGUI_APPIMG" && ( "$REFRESH" -eq 1 || ! -s "$AMGUI_ICON" ) ]]; then
+    AMG_TMP="$(mktemp -d)"
+    (cd "$AMG_TMP" && "$AMGUI_APPIMG" --appimage-extract "*.png" >/dev/null 2>&1 || true)
+    FOUND_AMG_ICON="$(find "$AMG_TMP/squashfs-root" -maxdepth 4 -name "*.png" 2>/dev/null | head -n 1 || true)"
+    if [[ -n "$FOUND_AMG_ICON" && -s "$FOUND_AMG_ICON" ]]; then
+        cp -f "$FOUND_AMG_ICON" "$AMGUI_ICON"
+    else
+        curl -fsSL --retry 3 -o "${AMGUI_ICON}.tmp" "https://raw.githubusercontent.com/ivan-hc/AM/main/logo.png" \
+            && mv "${AMGUI_ICON}.tmp" "$AMGUI_ICON" || rm -f "${AMGUI_ICON}.tmp"
+    fi
+    rm -rf "$AMG_TMP"
 fi
 
 # Pre-fetch GPG signing keys for ALL configured zypper repos (pre-trusted offline via rpm --import)

@@ -21,10 +21,13 @@ GPG_HOME="${GPG_HOME:-$HOME/.gnupg-imagineos-release}"
 GPG_SIGNER="${GPG_SIGNER:-releases@imagineos.net}"
 STATE_DIR="${STATE_DIR:-$HOME/.imagineos-release-state}"
 SPLIT_CHUNK_SIZE="${SPLIT_CHUNK_SIZE:-1900M}"
-# Optional full unsplit ISO mirror (e.g., SourceForge rsync over SSH):
-#   SOURCEFORGE_DEST="user@frs.sourceforge.net:/home/frs/project/imagineos"
-#   MIRROR_BASE_URL="https://sourceforge.net/projects/imagineos/files"
-#   MIRROR_MODE="keep3"   # "keep3" keeps up to 3 versions per edition (6 ISOs); "latest" overwrites latest filenames
+# Primary full-ISO CDN: Internet Archive (archive.org) — 100% free, unlimited storage, single unsplit ISOs + BitTorrent!
+# Configure once on build host with: ~/.local/bin/ia configure
+IA_BIN="${IA_BIN:-$(command -v ia 2>/dev/null || echo "$HOME/.local/bin/ia")}"
+ARCHIVE_ORG_ENABLED="${ARCHIVE_ORG_ENABLED:-1}"
+ARCHIVE_ITEM_PREFIX="${ARCHIVE_ITEM_PREFIX:-imagineos}"
+
+# Optional secondary mirror (e.g., SourceForge rsync over SSH):
 SOURCEFORGE_DEST="${SOURCEFORGE_DEST:-}"
 MIRROR_BASE_URL="${MIRROR_BASE_URL:-}"
 MIRROR_MODE="${MIRROR_MODE:-keep3}"
@@ -309,14 +312,72 @@ if [[ -f "${PROJECT_DIR}/CHANGELOG.md" ]]; then
     CHANGELOG_TOP="$(awk '/^## \[/{if(seen) exit; seen=1} seen{print}' "${PROJECT_DIR}/CHANGELOG.md")"
 fi
 
-# Generate comprehensive Release Notes (ISO README + Changelog + Verification instructions)
+# Upload full unsplit ISO(s) + checksums + GPG signature to Internet Archive (Primary Download CDN)
+ARCHIVE_ITEM="${ARCHIVE_ITEM_PREFIX}-${RELEASE_VER//./-}"
+ARCHIVE_PAGE_URL="https://archive.org/details/${ARCHIVE_ITEM}"
+ARCHIVE_UPLOADED=0
+ARCHIVE_LINKS_MD=""
+ARCHIVE_JSON_ENTRIES=""
+
+if [[ "$ARCHIVE_ORG_ENABLED" -eq 1 && "$DRY_RUN" -eq 0 && -x "$IA_BIN" ]]; then
+    if [[ -f "$HOME/.config/internetarchive/ia.ini" || -f "$HOME/.ia" || ( -n "${IAS3_ACCESS_KEY:-}" && -n "${IAS3_SECRET_KEY:-}" ) ]]; then
+        echo "[*] Uploading full unsplit ISO(s) to Internet Archive (${ARCHIVE_PAGE_URL})..."
+        IA_FILES=("$SUMS_FILE" "${STAGE_DIR}/SHA256SUMS.txt.asc" "${STAGE_DIR}/IMAGINEOS-RELEASE-KEY.asc")
+        for iso in "${ISOS[@]}"; do
+            IA_FILES+=("$iso")
+        done
+        if "$IA_BIN" upload "$ARCHIVE_ITEM" "${IA_FILES[@]}" \
+            --metadata="mediatype:software" \
+            --metadata="collection:opensource_media" \
+            --metadata="title:ImagineOS ${RELEASE_VER} (openSUSE Slowroll + KDE Plasma 6)" \
+            --metadata="creator:ImagineOS Project (rinkydinkyproject)" \
+            --metadata="subject:ImagineOS;Linux;openSUSE;Slowroll;KDE Plasma;Gaming Linux" \
+            --metadata="description:Official ImagineOS ${RELEASE_VER} verified DVD-USB and Live ISO images with GPG-signed SHA256SUMS." \
+            --retries 5; then
+            ARCHIVE_UPLOADED=1
+            echo "[+] Internet Archive upload complete: ${ARCHIVE_PAGE_URL}"
+        else
+            echo "[!] Warning: Internet Archive upload failed; continuing with GitHub Releases mirror." >&2
+        fi
+    else
+        echo "[*] Internet Archive CLI not configured yet (run '~/.local/bin/ia configure' once to enable primary Archive.org uploads)."
+    fi
+fi
+
+for iso in "${ISOS[@]}"; do
+    base="$(basename "$iso")"
+    [[ "$base" == *-DVD-x86_64.iso ]] && base="${base/-DVD-x86_64.iso/-DVD-USB-x86_64.iso}"
+    size_h="$(du -h "$iso" | awk '{print $1}')"
+    full_sha="$(sha256sum "$iso" | awk '{print $1}')"
+    edition_label="DVD-USB Offline Installer"
+    edition_key="dvd_usb"
+    if [[ "$base" == *"-Live-"* ]]; then
+        edition_label="Live Desktop + Calamares Installer"
+        edition_key="live"
+    fi
+    dl_url="https://archive.org/download/${ARCHIVE_ITEM}/${base}"
+    if [[ "$ARCHIVE_UPLOADED" -eq 1 ]]; then
+        ARCHIVE_LINKS_MD+="- **${edition_label}** (${size_h}): [Direct ISO Download (Archive.org)](${dl_url}) · [Item Page & Torrent](${ARCHIVE_PAGE_URL})"$'\n'
+    fi
+    ARCHIVE_JSON_ENTRIES+="\"${edition_key}\": {\"filename\": \"${base}\", \"size\": \"${size_h}\", \"sha256\": \"${full_sha}\", \"archive_url\": \"$([ "$ARCHIVE_UPLOADED" -eq 1 ] && echo "$dl_url" || echo "")\"},"
+done
+
+PRIMARY_DL_SECTION=""
+if [[ "$ARCHIVE_UPLOADED" -eq 1 ]]; then
+    PRIMARY_DL_SECTION="## Primary Download — Full Single ISO (Internet Archive CDN)
+Direct 1-click full ISO downloads (no splitting required, plus auto-generated BitTorrent):
+${ARCHIVE_LINKS_MD}
+"
+fi
+
+# Generate comprehensive Release Notes (Primary Archive.org + GitHub Mirror + Changelog + Verification)
 NOTES_FILE="${STAGE_DIR}/RELEASE_NOTES.md"
 cat <<NOTES_EOF > "$NOTES_FILE"
 # ImagineOS ${RELEASE_VER}
 
 **Gaming & Productivity Linux** built on **openSUSE Tumbleweed-Slowroll** and **KDE Plasma 6 (Wayland)** with an end-to-end dark-purple ImagineOS theme.
 
-## Included ISO Builds
+${PRIMARY_DL_SECTION}## Included ISO Builds
 | Edition | ISO Filename | Size | Full ISO SHA-256 |
 |---|---|---|---|
 ${ISO_TABLE}
@@ -331,7 +392,7 @@ ${ISO_TABLE}
 - **Productivity & Creative**: **Euro-Office**, **BentoPDF** (100% offline local desktop app), **ArtCraft Launcher** (AppImage), and **DaVinci Resolve Flatpak** meta-installer *(note: DaVinci Resolve menu icons appear as placeholders ONLY until DaVinci Resolve is installed via the bundled Flatpak installer)*.
 - **Gaming Stack**: **Steam**, **Lutris (\`0.5.23+\`)**, **MangoHud** (32/64-bit), **Goverlay**, **GameMode**, **Wine-Staging**, **Winetricks**, **ProtonUp-Qt** + native **\`protonup-rs\`**, 32/64-bit Mesa Vulkan.
 - **Performance & Hardware-Aware Tuning**: \`zstd\` ZRAM swap, gaming/desktop sysctls (\`vm.swappiness=10\`, \`vm.max_map_count=2147483642\`, \`kernel.split_lock_mitigate=0\`, BBR+FQ), NVMe/SSD/HDD I/O schedulers, \`irqbalance\`, \`fstrim.timer\`, and automatic hardware-conditional AMD/NVIDIA/bare-metal kernel tuning.
-- **System, Apps & Security**: Pure Qt6 **GUI System Updater** (no terminal), **Myrlyn** (RPM GUI), **Bazaar** (Flatpak Store), **Gear Lever** + native FUSE2/FUSE3 **AppImage** support, official **Proton VPN** + OpenVPN/WireGuard, **Tailscale** (+ **Trayscale** GUI), **RustDesk** remote desktop, **\`rttx\`** tiling terminal + **Konsole**.
+- **System, Apps & Security**: Pure Qt6 **GUI System Updater** (no terminal), **Myrlyn** (RPM GUI), **Bazaar** (Flatpak Store), **AppImagePool** (taskbar AppImage store), **Gear Lever** + **AM / AppMan + AM-GUI** + native FUSE2/FUSE3 AppImage support, official **Proton VPN** + OpenVPN/WireGuard, **Tailscale** (+ **Trayscale** GUI), **RustDesk** remote desktop, **\`rttx\`** tiling terminal + **Konsole**.
 - **Software Ecosystem**: **43 pre-trusted RPM repositories** (Slowroll, Packman Full, Tiers 1–3 with conflict-free priorities & pre-imported GPG keys) and **10 verified Flatpak remotes**.
 
 ## Changelog
@@ -340,8 +401,8 @@ ${CHANGELOG_TOP}
 ### Commits in This Release
 ${GIT_LOG}
 
-## Easy 1-Command Download (Recommended — Auto-Join & Verify)
-No need to download split parts manually:
+## Mirror Download — GitHub Releases (1-Command Auto-Join & Verify)
+Use the automatic ImagineOS ISO Downloader to download from GitHub Releases, verify GPG + SHA-256, and reassemble into a single ISO with one command:
 
 - **Linux / macOS**:
   \`\`\`bash
@@ -422,6 +483,26 @@ gh release create "$RELEASE_TAG" \
     --title "ImagineOS ${RELEASE_VER}" \
     --notes-file "$NOTES_FILE" \
     "${ASSETS[@]}"
+
+# Update website/latest.json so Netlify & GitHub Pages Download buttons auto-update live!
+if [[ -d "${PROJECT_DIR}/website" ]]; then
+    cat <<JSON_EOF > "${PROJECT_DIR}/website/latest.json"
+{
+  "version": "${RELEASE_VER}",
+  "tag": "${RELEASE_TAG}",
+  "published_at": "$(date -u +%Y-%m-%dT%H:%M:%SZ)",
+  "gpg_fingerprint": "${GPG_FPR}",
+  "github_release_url": "https://github.com/${GITHUB_REPO}/releases/tag/${RELEASE_TAG}",
+  "archive_item_url": "$([ "$ARCHIVE_UPLOADED" -eq 1 ] && echo "$ARCHIVE_PAGE_URL" || echo "")",
+  "editions": { ${ARCHIVE_JSON_ENTRIES%,} }
+}
+JSON_EOF
+    if git -C "$PROJECT_DIR" status --porcelain website/latest.json | grep -q .; then
+        git -C "$PROJECT_DIR" add website/latest.json
+        git -C "$PROJECT_DIR" commit -m "Update website latest.json for ImagineOS ${RELEASE_VER}" || true
+        git -C "$PROJECT_DIR" push origin main || true
+    fi
+fi
 
 # Record state ONLY after GitHub Release upload succeeds
 printf '%s\n' "$NEW_FINGERPRINT" > "${STATE_DIR}/last_published.fingerprint"

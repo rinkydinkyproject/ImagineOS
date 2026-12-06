@@ -373,11 +373,25 @@ if [ -s "\$BENTO_ZIP" ]; then
     chmod -R a+rX /opt/bentopdf
 fi
 
-# 5e. Install ArtCraft Launcher AppImage into /opt/appimages 100% offline
+# 5e. Install ArtCraft Launcher, AM-GUI AppImages & AM/AppMan CLI 100% offline
 ARTCRAFT_APP="\${STAGE_DIR}/extras/artcraft-launcher.AppImage"
 if [ -s "\$ARTCRAFT_APP" ]; then
     mkdir -p /opt/appimages
     install -Dm755 "\$ARTCRAFT_APP" /opt/appimages/ArtCraft-Launcher.AppImage
+fi
+AMGUI_APP="\${STAGE_DIR}/extras/am-gui.AppImage"
+if [ -s "\$AMGUI_APP" ]; then
+    mkdir -p /opt/appimages
+    install -Dm755 "\$AMGUI_APP" /opt/appimages/AM-GUI.AppImage
+fi
+AM_TAR="\${STAGE_DIR}/extras/am-cli.tar.gz"
+if [ -s "\$AM_TAR" ]; then
+    rm -rf /opt/am
+    mkdir -p /opt/am
+    tar -xzf "\$AM_TAR" --strip-components=1 -C /opt/am || true
+    chmod +x /opt/am/APP-MANAGER /opt/am/modules/*.am 2>/dev/null || true
+    ln -sf /opt/am/APP-MANAGER /usr/local/bin/am
+    ln -sf /opt/am/APP-MANAGER /usr/local/bin/appman
 fi
 
 # 5f. Install pre-downloaded browser extensions (uBlock Origin, Bitwarden, SponsorBlock) offline

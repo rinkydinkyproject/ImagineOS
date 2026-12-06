@@ -18,7 +18,7 @@ STAGED_EXTRAS="${PROJECT_DIR}/kiwi-desc/root/tmp/imagineos-extras"
 mkdir -p "$STAGED_EXTRAS"
 cp -f "${PROJECT_DIR}/cache/rpms/euro-office.rpm" "${STAGED_EXTRAS}/euro-office.rpm"
 cp -f "${PROJECT_DIR}/cache/helium-linux.tar.xz" "${STAGED_EXTRAS}/helium-linux.tar.xz"
-for extra in davinci-resolve.flatpak bentopdf-dist.zip artcraft-launcher.AppImage; do
+for extra in davinci-resolve.flatpak bentopdf-dist.zip artcraft-launcher.AppImage am-gui.AppImage am-cli.tar.gz; do
     if [[ -s "${PROJECT_DIR}/cache/${extra}" ]]; then
         cp -f "${PROJECT_DIR}/cache/${extra}" "${STAGED_EXTRAS}/${extra}"
     fi

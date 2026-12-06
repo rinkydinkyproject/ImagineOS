@@ -1170,6 +1170,66 @@ Categories=Graphics;Utility;
 StartupNotify=true
 ARTCRAFT_DESK_EOF
 
+# AppImagePool AppImage Store smart launcher & icon (pinned to taskbar/panel!)
+if [[ -s "${PROJECT_DIR}/assets/appimagepool.png" ]]; then
+    cp "${PROJECT_DIR}/assets/appimagepool.png" "${OVERLAY_DIR}/usr/share/icons/hicolor/128x128/apps/io.github.prateekmedia.appimagepool.png"
+    cp "${PROJECT_DIR}/assets/appimagepool.png" "${OVERLAY_DIR}/usr/share/pixmaps/io.github.prateekmedia.appimagepool.png"
+fi
+cat <<'AIP_BIN_EOF' > "${OVERLAY_DIR}/usr/local/bin/imagineos-appimagepool"
+#!/usr/bin/env bash
+if flatpak info io.github.prateekmedia.appimagepool >/dev/null 2>&1; then
+    exec flatpak run io.github.prateekmedia.appimagepool "$@"
+fi
+exec konsole --title "Installing AppImagePool" -e bash -c '
+    echo "Installing AppImagePool from Flathub..."
+    flatpak remote-add --if-not-exists --user flathub https://dl.flathub.org/repo/flathub.flatpakrepo || true
+    if flatpak install --user -y flathub io.github.prateekmedia.appimagepool; then
+        nohup flatpak run io.github.prateekmedia.appimagepool >/dev/null 2>&1 &
+        sleep 1
+    else
+        echo "Could not install AppImagePool right now. Please check your internet connection and try again."
+        read -rp "Press Enter to close..."
+    fi
+'
+AIP_BIN_EOF
+chmod +x "${OVERLAY_DIR}/usr/local/bin/imagineos-appimagepool"
+
+cat <<'AIP_DESK_EOF' > "${OVERLAY_DIR}/usr/share/applications/io.github.prateekmedia.appimagepool.desktop"
+[Desktop Entry]
+Type=Application
+Name=AppImagePool
+GenericName=AppImage Store
+Comment=Browse, download, and manage AppImage applications
+Exec=/usr/local/bin/imagineos-appimagepool
+Icon=io.github.prateekmedia.appimagepool
+Terminal=false
+Categories=System;PackageManager;
+StartupNotify=true
+AIP_DESK_EOF
+
+# AM-GUI (Application Menu ONLY — not pinned to taskbar/panel)
+if [[ -s "${PROJECT_DIR}/assets/am-gui.png" ]]; then
+    if [[ -n "$IM_CMD" ]]; then
+        "$IM_CMD" "${PROJECT_DIR}/assets/am-gui.png" -resize 256x256 "PNG32:${OVERLAY_DIR}/usr/share/icons/hicolor/256x256/apps/am-gui.png"
+    else
+        cp "${PROJECT_DIR}/assets/am-gui.png" "${OVERLAY_DIR}/usr/share/icons/hicolor/256x256/apps/am-gui.png"
+    fi
+    cp "${OVERLAY_DIR}/usr/share/icons/hicolor/256x256/apps/am-gui.png" "${OVERLAY_DIR}/usr/share/pixmaps/am-gui.png"
+fi
+
+cat <<'AMGUI_DESK_EOF' > "${OVERLAY_DIR}/usr/share/applications/am-gui.desktop"
+[Desktop Entry]
+Type=Application
+Name=AM-GUI
+GenericName=AM / AppMan Package Manager
+Comment=Graphical frontend for AM & AppMan portable AppImage database
+Exec=/opt/appimages/AM-GUI.AppImage --no-sandbox %U
+Icon=am-gui
+Terminal=false
+Categories=System;PackageManager;
+StartupNotify=true
+AMGUI_DESK_EOF
+
 # Universal Desktop & Gaming Performance Tuning (Safe on AMD, Intel, NVIDIA, Laptops & VMs)
 cat <<'SYSCTL_EOF' > "${OVERLAY_DIR}/etc/sysctl.d/99-imagineos-tuning.conf"
 # ImagineOS Desktop & Gaming Responsiveness Tuning
@@ -1463,6 +1523,7 @@ flatpak remote-add --system --if-not-exists webkit-sdk https://software.igalia.c
 flatpak install --system -y --noninteractive flathub io.github.kolunmi.Bazaar || true
 flatpak install --system -y --noninteractive flathub net.davidotek.pupgui2 || true
 flatpak install --system -y --noninteractive flathub it.mijorus.gearlever || true
+flatpak install --system -y --noninteractive flathub io.github.prateekmedia.appimagepool || true
 flatpak install --system -y --noninteractive flathub dev.deedles.Trayscale || true
 
 # Install bundled DaVinci Resolve Flatpak meta-installer (night199uk/resolve-flatpak)
@@ -1807,6 +1868,7 @@ kickoff.writeConfig("favorites", [
     "bentopdf.desktop",
     "myrlyn-sudo.desktop",
     "io.github.kolunmi.Bazaar.desktop",
+    "io.github.prateekmedia.appimagepool.desktop",
     "imagineos-updater.desktop",
     "net.davidotek.pupgui2.desktop",
     "io.github.IllyaYalovyy.rttx.desktop",
@@ -1823,6 +1885,7 @@ icontasks.writeConfig("launchers", [
     "applications:euro-office-euro-office.desktop",
     "applications:myrlyn-sudo.desktop",
     "applications:io.github.kolunmi.Bazaar.desktop",
+    "applications:io.github.prateekmedia.appimagepool.desktop",
     "applications:imagineos-updater.desktop",
     "applications:systemsettings.desktop"
 ]);
@@ -2047,13 +2110,15 @@ SPLASH_QML_EOF
 
 # System-wide (/etc/xdg) and per-user skeleton (/etc/skel) KDE Plasma 6 & XDG user-dir defaults
 # Pre-creating Desktop/Documents/Downloads/Music/Pictures/Videos eliminates Plasma's "Desktop does not exist" error!
-mkdir -p "${OVERLAY_DIR}/etc/skel/.config" \
+mkdir -p "${OVERLAY_DIR}/etc/skel/.config/appman" \
+         "${OVERLAY_DIR}/etc/skel/Applications" \
          "${OVERLAY_DIR}/etc/skel/Desktop" \
          "${OVERLAY_DIR}/etc/skel/Documents" \
          "${OVERLAY_DIR}/etc/skel/Downloads" \
          "${OVERLAY_DIR}/etc/skel/Music" \
          "${OVERLAY_DIR}/etc/skel/Pictures" \
          "${OVERLAY_DIR}/etc/skel/Videos"
+printf '%s\n' '$HOME/Applications' > "${OVERLAY_DIR}/etc/skel/.config/appman/appman-config"
 
 cat <<'USERDIRS_EOF' > "${OVERLAY_DIR}/etc/skel/.config/user-dirs.dirs"
 XDG_DESKTOP_DIR="$HOME/Desktop"
