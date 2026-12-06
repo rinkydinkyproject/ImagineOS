@@ -375,7 +375,7 @@ NOTES_FILE="${STAGE_DIR}/RELEASE_NOTES.md"
 cat <<NOTES_EOF > "$NOTES_FILE"
 # ImagineOS ${RELEASE_VER}
 
-**Gaming & Productivity Linux** built on **openSUSE Tumbleweed-Slowroll** and **KDE Plasma 6 (Wayland)**.
+**Creation, Gaming & Productivity Linux** built on **openSUSE Tumbleweed-Slowroll** and **KDE Plasma 6 (Wayland)**.
 
 ${PRIMARY_DL_SECTION}## Included ISO Builds
 | Edition | ISO Filename | Size | Full ISO SHA-256 |
