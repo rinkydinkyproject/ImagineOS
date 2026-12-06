@@ -284,6 +284,7 @@ systemctl set-default graphical.target
 systemctl enable NetworkManager.service
 systemctl enable tailscaled.service 2>/dev/null || true
 systemctl enable rustdesk.service 2>/dev/null || true
+systemctl enable cockpit.socket 2>/dev/null || true
 systemctl enable irqbalance.service 2>/dev/null || true
 systemctl enable fstrim.timer 2>/dev/null || true
 systemctl enable --force sddm.service

@@ -4,6 +4,7 @@ All notable changes to ImagineOS are documented in this file.
 
 ## [2026.12.05] — Feature-Complete Desktop, Extensions, GUI Updater & Release Automation
 ### Added
+- **Cockpit Web Console**: Pre-installed full openSUSE Slowroll Cockpit suite (`cockpit`, `cockpit-snapshots` for Snapper Btrfs, `cockpit-files`, `cockpit-storaged`, `cockpit-networkmanager`, `cockpit-bootloader`, `cockpit-repos`, `cockpit-packages`, `cockpit-selinux`) with on-demand `cockpit.socket` activation (`https://localhost:9090`) and Application Menu launcher.
 - **Pre-installed Browser Extensions (Zero User Interaction)**:
   - LibreWolf: offline `.xpi` + policy pre-installation of **uBlock Origin**, **Bitwarden**, and **SponsorBlock**.
   - Helium Browser: native built-in Manifest V2 **uBlock Origin** plus pre-installed **Bitwarden** and **SponsorBlock** via Chromium policy & offline `.crx`.

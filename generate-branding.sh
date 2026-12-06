@@ -1232,6 +1232,36 @@ Categories=System;PackageManager;
 StartupNotify=true
 AMGUI_DESK_EOF
 
+# Cockpit Web Console Branding & Application Menu Launcher (socket-activated at https://localhost:9090)
+mkdir -p "${OVERLAY_DIR}/etc/cockpit"
+cat <<COCKPIT_CONF_EOF > "${OVERLAY_DIR}/etc/cockpit/cockpit.conf"
+[WebService]
+LoginTitle = ${DISTRO_NAME} System Console
+COCKPIT_CONF_EOF
+
+cat <<'COCKPIT_BIN_EOF' > "${OVERLAY_DIR}/usr/local/bin/imagineos-cockpit"
+#!/usr/bin/env bash
+set -euo pipefail
+if ! systemctl is-active --quiet cockpit.socket 2>/dev/null; then
+    pkexec systemctl enable --now cockpit.socket 2>/dev/null || true
+fi
+exec xdg-open "https://localhost:9090"
+COCKPIT_BIN_EOF
+chmod +x "${OVERLAY_DIR}/usr/local/bin/imagineos-cockpit"
+
+cat <<'COCKPIT_DESK_EOF' > "${OVERLAY_DIR}/usr/share/applications/imagineos-cockpit.desktop"
+[Desktop Entry]
+Type=Application
+Name=Cockpit Web Console
+GenericName=System Administration Console
+Comment=Manage services, storage, Btrfs snapshots, networking, and repos in your browser (https://localhost:9090)
+Exec=/usr/local/bin/imagineos-cockpit
+Icon=utilities-system-monitor
+Terminal=false
+Categories=System;Settings;Monitor;
+StartupNotify=true
+COCKPIT_DESK_EOF
+
 # Universal Desktop & Gaming Performance Tuning (Safe on AMD, Intel, NVIDIA, Laptops & VMs)
 cat <<'SYSCTL_EOF' > "${OVERLAY_DIR}/etc/sysctl.d/99-imagineos-tuning.conf"
 # ImagineOS Desktop & Gaming Responsiveness Tuning
