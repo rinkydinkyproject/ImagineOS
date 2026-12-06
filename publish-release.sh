@@ -375,14 +375,14 @@ NOTES_FILE="${STAGE_DIR}/RELEASE_NOTES.md"
 cat <<NOTES_EOF > "$NOTES_FILE"
 # ImagineOS ${RELEASE_VER}
 
-**Gaming & Productivity Linux** built on **openSUSE Tumbleweed-Slowroll** and **KDE Plasma 6 (Wayland)** with an end-to-end dark-purple ImagineOS theme.
+**Gaming & Productivity Linux** built on **openSUSE Tumbleweed-Slowroll** and **KDE Plasma 6 (Wayland)**.
 
 ${PRIMARY_DL_SECTION}## Included ISO Builds
 | Edition | ISO Filename | Size | Full ISO SHA-256 |
 |---|---|---|---|
 ${ISO_TABLE}
 ## What's Contained in This Build
-- **Desktop & Visual Identity**: KDE Plasma 6 Dark Mode (\`#7c3aed\` dark-purple accent), centered floating Fit-Content panel, custom ImagineOS Start icon, cosmic nebula wallpaper, animated 3-frame Plymouth boot splash & KDE Plasma 6 splash, themed GRUB2-EFI/BIOS bootloader & Btrfs snapshot entries.
+- **Desktop & Visual Identity**: KDE Plasma 6 Dark Mode, centered floating Fit-Content panel, custom ImagineOS Start icon, cosmic nebula wallpaper, animated 3-frame Plymouth boot splash & KDE Plasma 6 splash, themed GRUB2-EFI/BIOS bootloader & Btrfs snapshot entries.
 - **Installer Experience**:
   - **DVD-USB**: 100% offline Stage-1 AutoYaST installer with required personal user account creation (no default user on installed systems).
   - **Live**: Bootable KDE Plasma 6 Live desktop with Calamares GUI installer.

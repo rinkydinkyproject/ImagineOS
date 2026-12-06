@@ -8,7 +8,7 @@ The primary goal of this OS is to build on the rock solid base of OpenSuse (Slow
 - **`Live`** (`ImagineOS-<YYYY.MM.DD-HHMM>-Live-x86_64.iso`): Bootable Live KDE Plasma 6 desktop with the Calamares GUI installer.
 
 ## Highlights
-- **Desktop & Branding**: KDE Plasma 6 Dark Mode (`#7c3aed` dark-purple accent), centered floating Fit-Content panel, custom ImagineOS Start icon, animated 3-frame Plymouth & KDE splash, themed GRUB2-EFI/BIOS bootloader & Btrfs snapshot menu.
+- **Desktop & Branding**: KDE Plasma 6 Dark Mode, centered floating Fit-Content panel, custom ImagineOS Start icon, animated 3-frame Plymouth & KDE splash, themed GRUB2-EFI/BIOS bootloader & Btrfs snapshot menu.
 - **Browsers (Pre-installed Extensions)**: **LibreWolf** (default) and **Helium Browser**, both pre-configured with **uBlock Origin**, **Bitwarden**, and **SponsorBlock**.
 - **Productivity & Creative**: **Euro-Office**, **BentoPDF** (100% offline local desktop app), **ArtCraft Launcher** (AppImage), and **DaVinci Resolve Flatpak** meta-installer *(note: DaVinci Resolve menu icons appear as placeholders ONLY until DaVinci Resolve itself is installed via the bundled Flatpak installer)*.
 - **Gaming Stack**: **Steam**, **Lutris (`0.5.23+`)**, **MangoHud** (32/64-bit), **Goverlay**, **GameMode**, **Wine-Staging**, **Winetricks**, **ProtonUp-Qt** + native **`protonup-rs`**, 32/64-bit Mesa Vulkan.
