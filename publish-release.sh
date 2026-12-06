@@ -383,9 +383,9 @@ ${PRIMARY_DL_SECTION}## Included ISO Builds
 ${ISO_TABLE}
 ## What's Contained in This Build
 - **Desktop & Visual Identity**: KDE Plasma 6 Dark Mode, centered floating Fit-Content panel, custom ImagineOS Start icon, cosmic nebula wallpaper, animated 3-frame Plymouth boot splash & KDE Plasma 6 splash, themed GRUB2-EFI/BIOS bootloader & Btrfs snapshot entries.
-- **Installer Experience**:
-  - **DVD-USB**: 100% offline Stage-1 AutoYaST installer with required personal user account creation (no default user on installed systems).
-  - **Live**: Bootable KDE Plasma 6 Live desktop with Calamares GUI installer.
+- **Choosing an Edition (DVD-USB vs. Live)**:
+  - **DVD-USB**: Boots directly into the **100% offline YaST installer only** (no live desktop environment).
+  - **Live**: Boots into a full **Live KDE Plasma 6 desktop** with the **Calamares GUI installer** *(Live CD Login: \`imagineos\` / \`imagineos\`)*.
 - **Browsers (Pre-installed Extensions, Zero Setup)**:
   - **LibreWolf** (default) with **uBlock Origin**, **Bitwarden**, and **SponsorBlock** pre-installed offline & auto-updating.
   - **Helium Browser** with built-in Manifest V2 **uBlock Origin** plus pre-installed **Bitwarden** and **SponsorBlock**.
