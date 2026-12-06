@@ -92,7 +92,7 @@ ImagineOS builds on the incredible work of these open-source projects and commun
 | **AppImagePool** | AppImage App Store | https://github.com/prateekmedia/appimagepool |
 | **Gear Lever** | AppImage Manager | https://github.com/mijorus/gearlever |
 | **AM / AppMan & AM-GUI** | AppImage Database & GUI | https://github.com/ivan-hc/AM · https://github.com/Shikakiben/AM-GUI |
-| **HTML5 UP (Hyperspace)** | Website Template (CCA 3.0) | https://html5up.net/hyperspace |
+| **HTML5 UP (Hyperspace)** | Website Template by AJ (aj@lkn.io \| @ajlkn, CCA 3.0) | https://html5up.net/hyperspace |
 | **Proton VPN** | VPN Client | https://protonvpn.com/ · https://github.com/ProtonVPN/proton-vpn-gtk-app |
 | **Tailscale & Trayscale** | Mesh VPN & System Tray GUI | https://tailscale.com/ · https://github.com/tailscale/tailscale · https://github.com/DeedleFake/trayscale |
 | **RustDesk** | Open-Source Remote Desktop | https://rustdesk.com/ · https://github.com/rustdesk/rustdesk |
