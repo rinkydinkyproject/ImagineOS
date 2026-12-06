@@ -1,0 +1,391 @@
+#!/usr/bin/env bash
+# ==============================================================================
+# ImagineOS Automated Build, Verification, GPG Signing & GitHub Release Script
+# ==============================================================================
+# Usage:
+#   ./publish-release.sh [--target both|dvd-usb|live] [--from-existing]
+#                        [--scheduled] [--refresh-extras] [--dry-run]
+#
+# Safety Guarantees:
+#   - Uses exclusive flock so manual, Actions, and scheduled runs never collide.
+#   - Aborts immediately (publishes NOTHING) if any ISO build or checkmedia fails.
+#   - Skips publishing if no new ISO build exists since the last published release.
+#   - Splits ISOs into 1,900 MiB parts (< 2 GiB GitHub Releases asset limit).
+#   - Generates SHA256SUMS.txt (full ISOs + all split parts) & GPG-signs it.
+# ==============================================================================
+set -euo pipefail
+
+PROJECT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+GITHUB_REPO="${GITHUB_REPO:-rinkydinkyproject/ImagineOS}"
+GPG_HOME="${GPG_HOME:-$HOME/.gnupg-imagineos-release}"
+GPG_SIGNER="${GPG_SIGNER:-releases@imagineos.net}"
+STATE_DIR="${STATE_DIR:-$HOME/.imagineos-release-state}"
+SPLIT_CHUNK_SIZE="${SPLIT_CHUNK_SIZE:-1900M}"
+
+TARGET="both"
+FROM_EXISTING=0
+SCHEDULED=0
+REFRESH_EXTRAS=0
+DRY_RUN=0
+
+while [[ $# -gt 0 ]]; do
+    case "$1" in
+        --target)
+            TARGET="${2:-both}"
+            shift 2
+            ;;
+        --from-existing)
+            FROM_EXISTING=1
+            shift
+            ;;
+        --scheduled)
+            SCHEDULED=1
+            shift
+            ;;
+        --refresh-extras)
+            REFRESH_EXTRAS=1
+            shift
+            ;;
+        --dry-run)
+            DRY_RUN=1
+            shift
+            ;;
+        -h|--help)
+            sed -n '2,18p' "$0"
+            exit 0
+            ;;
+        *)
+            echo "[!] Unknown option: $1" >&2
+            exit 1
+            ;;
+    esac
+done
+
+case "$TARGET" in
+    both|dvd-usb|live) ;;
+    *)
+        echo "[!] Invalid --target '$TARGET' (expected: both, dvd-usb, or live)" >&2
+        exit 1
+        ;;
+esac
+
+# Exclusive lock prevents concurrent scheduled + Actions + manual runs
+exec 9>/tmp/imagineos-release.lock
+if ! flock -n 9; then
+    echo "[!] Another ImagineOS release/build job is already running; exiting." >&2
+    exit 0
+fi
+
+mkdir -p "$STATE_DIR"
+
+if ! command -v gh >/dev/null 2>&1; then
+    echo "[!] GitHub CLI (gh) is not installed." >&2
+    exit 1
+fi
+if [[ "$DRY_RUN" -eq 0 ]] && ! gh auth status >/dev/null 2>&1; then
+    echo "[!] GitHub CLI is not authenticated. Run 'gh auth login' first." >&2
+    exit 1
+fi
+
+# Unified build timestamp across both DVD-USB and Live ISOs
+export BUILD_DATE="${BUILD_DATE:-$(date +%Y.%m.%d-%H%M)}"
+source "${PROJECT_DIR}/distro.conf"
+
+# Scheduled guard: skip unnecessary rebuilds if git HEAD & Slowroll/extra cache unchanged
+if [[ "$SCHEDULED" -eq 1 && "$FROM_EXISTING" -eq 0 ]]; then
+    CUR_HEAD="$(git -C "$PROJECT_DIR" rev-parse HEAD 2>/dev/null || echo 'nogit')"
+    LAST_HEAD="$(cat "${STATE_DIR}/last_scheduled_head" 2>/dev/null || true)"
+    LAST_TS="$(cat "${STATE_DIR}/last_published_epoch" 2>/dev/null || echo 0)"
+    NOW_TS="$(date +%s)"
+    AGE_DAYS=$(( (NOW_TS - LAST_TS) / 86400 ))
+    # Only proceed on schedule if repo has new commits OR >= 25 days elapsed since last release (monthly Slowroll cycle)
+    if [[ "$CUR_HEAD" == "$LAST_HEAD" && "$AGE_DAYS" -lt 25 ]]; then
+        echo "[*] Scheduled check: no new commits and last release was ${AGE_DAYS} day(s) ago (<25d). Skipping build & release."
+        exit 0
+    fi
+    REFRESH_EXTRAS=1
+fi
+
+if [[ "$REFRESH_EXTRAS" -eq 1 && "$FROM_EXISTING" -eq 0 ]]; then
+    echo "[*] Refreshing upstream extras, browser extensions, and GPG keys..."
+    "${PROJECT_DIR}/fetch-extras.sh" --refresh
+fi
+
+DVD_ISO=""
+LIVE_ISO=""
+
+if [[ "$FROM_EXISTING" -eq 0 ]]; then
+    if [[ "$TARGET" == "both" || "$TARGET" == "dvd-usb" ]]; then
+        echo "[*] Building DVD-USB Installer ISO (${BUILD_DATE})..."
+        "${PROJECT_DIR}/build-dvd-remaster.sh"
+        DVD_ISO="${PROJECT_DIR}/out-dvd-remaster/${DISTRO_NAME}-${BUILD_DATE}-DVD-USB-x86_64.iso"
+    fi
+    if [[ "$TARGET" == "both" || "$TARGET" == "live" ]]; then
+        echo "[*] Building Live + Calamares ISO (${BUILD_DATE})..."
+        "${PROJECT_DIR}/build-kiwi-live.sh"
+        LIVE_ISO="${PROJECT_DIR}/out-kiwi-live/${DISTRO_NAME}-${BUILD_DATE}-Live-x86_64.iso"
+    fi
+else
+    if [[ "$TARGET" == "both" || "$TARGET" == "dvd-usb" ]]; then
+        DVD_ISO="$(ls -1t "${PROJECT_DIR}/out-dvd-remaster/${DISTRO_NAME}-"*-DVD*.iso 2>/dev/null | head -n 1 || true)"
+    fi
+    if [[ "$TARGET" == "both" || "$TARGET" == "live" ]]; then
+        LIVE_ISO="$(ls -1t "${PROJECT_DIR}/out-kiwi-live/${DISTRO_NAME}-"*-Live*.iso 2>/dev/null | head -n 1 || true)"
+    fi
+fi
+
+# Collect and strictly verify built ISOs (abort immediately if any requested build is missing or corrupt!)
+ISOS=()
+if [[ "$TARGET" == "both" || "$TARGET" == "dvd-usb" ]]; then
+    if [[ -z "$DVD_ISO" || ! -f "$DVD_ISO" ]]; then
+        echo "[!] DVD-USB ISO missing or build failed. Aborting release!" >&2
+        exit 1
+    fi
+    DVD_SIZE="$(stat -c%s "$DVD_ISO")"
+    if [[ "$DVD_SIZE" -lt 1073741824 ]]; then
+        echo "[!] DVD-USB ISO is unexpectedly small (${DVD_SIZE} bytes). Aborting release!" >&2
+        exit 1
+    fi
+    echo "[*] Verifying DVD-USB ISO integrity via checkmedia..."
+    CM_OUT="$(checkmedia "$DVD_ISO" 2>&1)"
+    echo "$CM_OUT"
+    if ! grep -q "iso sha256 ok" <<< "$CM_OUT"; then
+        echo "[!] checkmedia verification FAILED for ${DVD_ISO}. Aborting release!" >&2
+        exit 1
+    fi
+    ISOS+=("$DVD_ISO")
+fi
+
+if [[ "$TARGET" == "both" || "$TARGET" == "live" ]]; then
+    if [[ -z "$LIVE_ISO" || ! -f "$LIVE_ISO" ]]; then
+        echo "[!] Live ISO missing or build failed. Aborting release!" >&2
+        exit 1
+    fi
+    LIVE_SIZE="$(stat -c%s "$LIVE_ISO")"
+    if [[ "$LIVE_SIZE" -lt 1073741824 ]]; then
+        echo "[!] Live ISO is unexpectedly small (${LIVE_SIZE} bytes). Aborting release!" >&2
+        exit 1
+    fi
+    ISOS+=("$LIVE_ISO")
+fi
+
+if [[ ${#ISOS[@]} -eq 0 ]]; then
+    echo "[!] No verified ISOs found to publish. Exiting without creating a release." >&2
+    exit 1
+fi
+
+# Derive release version tag from the newest ISO filename (preserves YYYY.MM.DD-HHMM cadence)
+FIRST_BASE="$(basename "${ISOS[0]}")"
+if [[ "$FIRST_BASE" =~ ([0-9]{4}\.[0-9]{2}\.[0-9]{2}-[0-9]{4}) ]]; then
+    RELEASE_VER="${BASH_REMATCH[1]}"
+else
+    RELEASE_VER="${BUILD_DATE}"
+fi
+RELEASE_TAG="v${RELEASE_VER}"
+
+# Compute combined SHA-256 fingerprint across all verified ISOs; skip if already published!
+COMBINED_SHA=""
+for iso in "${ISOS[@]}"; do
+    h="$(sha256sum "$iso" | awk '{print $1}')"
+    COMBINED_SHA+="$(basename "$iso"):${h}"$'\n'
+done
+NEW_FINGERPRINT="$(printf '%s' "$COMBINED_SHA" | sha256sum | awk '{print $1}')"
+LAST_FINGERPRINT="$(cat "${STATE_DIR}/last_published.fingerprint" 2>/dev/null || true)"
+
+if [[ "$NEW_FINGERPRINT" == "$LAST_FINGERPRINT" ]]; then
+    echo "[*] Verified ISO(s) match the last published release (${NEW_FINGERPRINT:0:12}). No new build to publish — skipping."
+    exit 0
+fi
+
+if [[ "$DRY_RUN" -eq 0 ]] && gh release view "$RELEASE_TAG" --repo "$GITHUB_REPO" >/dev/null 2>&1; then
+    echo "[*] Release tag ${RELEASE_TAG} already exists on ${GITHUB_REPO}. Skipping duplicate release."
+    exit 0
+fi
+
+# Stage split parts (<2 GiB each), SHA256SUMS.txt, GPG signature, and reassembly script
+STAGE_DIR="${PROJECT_DIR}/release-stage/${RELEASE_TAG}"
+rm -rf "$STAGE_DIR"
+mkdir -p "$STAGE_DIR"
+trap 'rm -rf "$STAGE_DIR"' EXIT
+
+SUMS_FILE="${STAGE_DIR}/SHA256SUMS.txt"
+: > "$SUMS_FILE"
+
+ISO_TABLE=""
+ASSEMBLE_CMDS_LINUX=""
+ASSEMBLE_CMDS_WIN=""
+
+for iso in "${ISOS[@]}"; do
+    base="$(basename "$iso")"
+    # Normalize any legacy "-DVD-x86_64.iso" filename to "-DVD-USB-x86_64.iso" for GitHub Releases
+    if [[ "$base" == *-DVD-x86_64.iso ]]; then
+        base="${base/-DVD-x86_64.iso/-DVD-USB-x86_64.iso}"
+    fi
+    size_h="$(du -h "$iso" | awk '{print $1}')"
+    full_sha="$(sha256sum "$iso" | awk '{print $1}')"
+    echo "${full_sha}  ${base}" >> "$SUMS_FILE"
+
+    echo "[*] Splitting ${base} (${size_h}) into ${SPLIT_CHUNK_SIZE} parts..."
+    split -b "$SPLIT_CHUNK_SIZE" -d -a 2 "$iso" "${STAGE_DIR}/${base}.part."
+
+    part_count="$(ls -1 "${STAGE_DIR}/${base}.part."* | wc -l)"
+    for p in "${STAGE_DIR}/${base}.part."*; do
+        pbase="$(basename "$p")"
+        psha="$(sha256sum "$p" | awk '{print $1}')"
+        echo "${psha}  ${pbase}" >> "$SUMS_FILE"
+    done
+
+    edition="DVD-USB Offline Installer"
+    [[ "$base" == *"-Live-"* ]] && edition="Live Desktop + Calamares Installer"
+    ISO_TABLE+="| **${edition}** | \`${base}\` | ${size_h} (${part_count} parts) | \`${full_sha}\` |"$'\n'
+    ASSEMBLE_CMDS_LINUX+="cat ${base}.part.* > ${base}"$'\n'
+    ASSEMBLE_CMDS_WIN+="copy /b ${base}.part.* ${base}"$'\n'
+done
+
+# Export public release signing key and GPG-sign SHA256SUMS.txt
+PUB_KEY_SRC="${PROJECT_DIR}/assets/IMAGINEOS-RELEASE-KEY.asc"
+if [[ -d "$GPG_HOME" ]] && gpg --homedir "$GPG_HOME" --list-secret-keys "$GPG_SIGNER" >/dev/null 2>&1; then
+    gpg --homedir "$GPG_HOME" --armor --export "$GPG_SIGNER" > "$PUB_KEY_SRC"
+    cp -f "$PUB_KEY_SRC" "${STAGE_DIR}/IMAGINEOS-RELEASE-KEY.asc"
+    gpg --homedir "$GPG_HOME" --batch --yes --armor --detach-sign \
+        -u "$GPG_SIGNER" -o "${STAGE_DIR}/SHA256SUMS.txt.asc" "$SUMS_FILE"
+    gpg --homedir "$GPG_HOME" --verify "${STAGE_DIR}/SHA256SUMS.txt.asc" "$SUMS_FILE"
+    GPG_FPR="$(gpg --homedir "$GPG_HOME" --with-colons --fingerprint "$GPG_SIGNER" | awk -F: '$1=="fpr"{print $10; exit}')"
+else
+    echo "[!] GPG release signing key not found in ${GPG_HOME}. Aborting unsigned release!" >&2
+    exit 1
+fi
+
+# Create 1-command Linux/macOS verify & reassemble helper attached to the release
+cat <<'ASM_EOF' > "${STAGE_DIR}/assemble-and-verify.sh"
+#!/usr/bin/env bash
+set -euo pipefail
+
+echo "=== ImagineOS Release Verifier & ISO Assembler ==="
+if [ -f IMAGINEOS-RELEASE-KEY.asc ] && [ -f SHA256SUMS.txt.asc ] && command -v gpg >/dev/null 2>&1; then
+    echo "[1/3] Importing public key & verifying GPG signature..."
+    gpg --import IMAGINEOS-RELEASE-KEY.asc >/dev/null 2>&1 || true
+    gpg --verify SHA256SUMS.txt.asc SHA256SUMS.txt
+fi
+
+echo "[2/3] Reassembling downloaded ISO part(s)..."
+FOUND=0
+for first_part in *.iso.part.00; do
+    [ -f "$first_part" ] || continue
+    iso_name="${first_part%.part.00}"
+    echo "  -> Joining ${iso_name}.part.* into ${iso_name}..."
+    cat "${iso_name}.part."* > "$iso_name"
+    FOUND=1
+done
+if [ "$FOUND" -eq 0 ]; then
+    echo "[!] No *.iso.part.00 files found in current directory." >&2
+    exit 1
+fi
+
+echo "[3/3] Verifying SHA-256 checksums..."
+sha256sum -c --ignore-missing SHA256SUMS.txt
+echo "[+] All checksums verified! Your ImagineOS ISO is ready to flash to USB or boot in a VM."
+ASM_EOF
+chmod +x "${STAGE_DIR}/assemble-and-verify.sh"
+
+# Extract latest CHANGELOG.md section + git commits since previous tag
+PREV_TAG="$(git -C "$PROJECT_DIR" describe --tags --abbrev=0 2>/dev/null || true)"
+if [[ -n "$PREV_TAG" ]]; then
+    GIT_LOG="$(git -C "$PROJECT_DIR" log "${PREV_TAG}..HEAD" --pretty=format:"- %s (\`%h\`)" 2>/dev/null || true)"
+else
+    GIT_LOG="$(git -C "$PROJECT_DIR" log -n 15 --pretty=format:"- %s (\`%h\`)" 2>/dev/null || true)"
+fi
+[[ -n "$GIT_LOG" ]] || GIT_LOG="- Routine build refresh against latest openSUSE Slowroll packages & upstream apps."
+
+CHANGELOG_TOP=""
+if [[ -f "${PROJECT_DIR}/CHANGELOG.md" ]]; then
+    CHANGELOG_TOP="$(awk '/^## \[/{if(seen) exit; seen=1} seen{print}' "${PROJECT_DIR}/CHANGELOG.md")"
+fi
+
+# Generate comprehensive Release Notes (ISO README + Changelog + Verification instructions)
+NOTES_FILE="${STAGE_DIR}/RELEASE_NOTES.md"
+cat <<NOTES_EOF > "$NOTES_FILE"
+# ImagineOS ${RELEASE_VER}
+
+**Gaming & Productivity Linux** built on **openSUSE Tumbleweed-Slowroll** and **KDE Plasma 6 (Wayland)** with an end-to-end dark-purple ImagineOS theme.
+
+## Included ISO Builds
+| Edition | ISO Filename | Size | Full ISO SHA-256 |
+|---|---|---|---|
+${ISO_TABLE}
+## What's Contained in This Build
+- **Desktop & Visual Identity**: KDE Plasma 6 Dark Mode (\`#7c3aed\` dark-purple accent), centered floating Fit-Content panel, custom ImagineOS Start icon, cosmic nebula wallpaper, animated 3-frame Plymouth boot splash & KDE Plasma 6 splash, themed GRUB2-EFI/BIOS bootloader & Btrfs snapshot entries.
+- **Installer Experience**:
+  - **DVD-USB**: 100% offline Stage-1 AutoYaST installer with required personal user account creation (no default user on installed systems).
+  - **Live**: Bootable KDE Plasma 6 Live desktop with Calamares GUI installer.
+- **Browsers (Pre-installed Extensions, Zero Setup)**:
+  - **LibreWolf** (default) with **uBlock Origin**, **Bitwarden**, and **SponsorBlock** pre-installed offline & auto-updating.
+  - **Helium Browser** with built-in Manifest V2 **uBlock Origin** plus pre-installed **Bitwarden** and **SponsorBlock**.
+- **Productivity & Creative**: **Euro-Office**, **BentoPDF** (100% offline local desktop app), **ArtCraft Launcher** (AppImage), and **DaVinci Resolve Flatpak** meta-installer.
+- **Gaming Stack**: **Steam**, **Lutris**, **MangoHud** (32/64-bit), **Goverlay**, **GameMode**, **Wine-Staging**, **Winetricks**, **ProtonUp-Qt** + native **\`protonup-rs\`**, 32/64-bit Mesa Vulkan.
+- **System, Apps & Security**: Pure Qt6 **GUI System Updater** (no terminal), **Myrlyn** (RPM GUI), **Bazaar** (Flatpak Store), **Gear Lever** + native FUSE2/FUSE3 **AppImage** support, official **Proton VPN** + OpenVPN/WireGuard, **\`rttx\`** tiling terminal + **Konsole**.
+- **Software Ecosystem**: **43 pre-trusted RPM repositories** (Slowroll, Packman Full, Tiers 1–3 with conflict-free priorities & pre-imported GPG keys) and **10 verified Flatpak remotes**.
+
+## Changelog
+${CHANGELOG_TOP}
+
+### Commits in This Release
+${GIT_LOG}
+
+## Download, Reassemble & Verify (GPG + SHA-256)
+Because GitHub Releases caps individual files at 2 GiB, each ISO is split into ~1.9 GB \`.part.XX\` files. Download all \`.part.*\` files for your chosen edition plus \`SHA256SUMS.txt\`, \`SHA256SUMS.txt.asc\`, \`IMAGINEOS-RELEASE-KEY.asc\`, and \`assemble-and-verify.sh\` into the same folder.
+
+**Release Signing Key Fingerprint**: \`${GPG_FPR}\`
+
+### Linux / macOS (Automatic)
+\`\`\`bash
+chmod +x assemble-and-verify.sh && ./assemble-and-verify.sh
+\`\`\`
+
+### Linux / macOS (Manual)
+\`\`\`bash
+gpg --import IMAGINEOS-RELEASE-KEY.asc
+gpg --verify SHA256SUMS.txt.asc SHA256SUMS.txt
+${ASSEMBLE_CMDS_LINUX}sha256sum -c --ignore-missing SHA256SUMS.txt
+\`\`\`
+
+### Windows (Command Prompt)
+\`\`\`cmd
+${ASSEMBLE_CMDS_WIN}
+\`\`\`
+NOTES_EOF
+
+# Build asset list for upload
+ASSETS=(
+    "${STAGE_DIR}/SHA256SUMS.txt"
+    "${STAGE_DIR}/SHA256SUMS.txt.asc"
+    "${STAGE_DIR}/IMAGINEOS-RELEASE-KEY.asc"
+    "${STAGE_DIR}/assemble-and-verify.sh"
+)
+for p in "${STAGE_DIR}"/*.iso.part.*; do
+    ASSETS+=("$p")
+done
+
+if [[ "$DRY_RUN" -eq 1 ]]; then
+    echo ""
+    echo "[DRY-RUN] Would create GitHub Release ${RELEASE_TAG} on ${GITHUB_REPO} with ${#ASSETS[@]} assets:"
+    ls -lh "${ASSETS[@]}"
+    echo ""
+    echo "[DRY-RUN] Release notes preview (first 30 lines):"
+    head -n 30 "$NOTES_FILE"
+    exit 0
+fi
+
+echo "[*] Publishing GitHub Release ${RELEASE_TAG} to ${GITHUB_REPO} (${#ASSETS[@]} assets)..."
+gh release create "$RELEASE_TAG" \
+    --repo "$GITHUB_REPO" \
+    --title "ImagineOS ${RELEASE_VER}" \
+    --notes-file "$NOTES_FILE" \
+    "${ASSETS[@]}"
+
+# Record state ONLY after GitHub Release upload succeeds
+printf '%s\n' "$NEW_FINGERPRINT" > "${STATE_DIR}/last_published.fingerprint"
+git -C "$PROJECT_DIR" rev-parse HEAD 2>/dev/null > "${STATE_DIR}/last_scheduled_head" || true
+date +%s > "${STATE_DIR}/last_published_epoch"
+
+echo "[+] Successfully published release ${RELEASE_TAG} -> https://github.com/${GITHUB_REPO}/releases/tag/${RELEASE_TAG}"

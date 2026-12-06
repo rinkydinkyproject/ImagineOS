@@ -1,0 +1,21 @@
+# Build outputs & working directories
+out-dvd-remaster/
+out-kiwi-live/
+dvd-remaster/
+kiwi-desc/
+cache/
+tmp/
+_legacy_backup/
+release-stage/
+
+# Raw/source media & logs
+*.iso
+*.iso.part.*
+*.log
+Code_Generated_Image*.png
+
+# Local secrets & state (never commit private keys!)
+.gnupg*
+*.sec
+*.key
+!assets/IMAGINEOS-RELEASE-KEY.asc

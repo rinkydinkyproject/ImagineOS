@@ -1,0 +1,72 @@
+name: Build & Publish ImagineOS Release
+
+on:
+  workflow_dispatch:
+    inputs:
+      target:
+        description: "ISO edition(s) to build and release"
+        required: true
+        default: "both"
+        type: choice
+        options:
+          - both
+          - dvd-usb
+          - live
+      mode:
+        description: "Build fresh ISOs or publish latest existing verified ISOs"
+        required: true
+        default: "build"
+        type: choice
+        options:
+          - build
+          - from-existing
+      refresh_extras:
+        description: "Force-refresh cached GitHub extras, browser extensions, and GPG keys"
+        required: false
+        default: false
+        type: boolean
+  push:
+    tags:
+      - "v*"
+
+concurrency:
+  group: imagineos-release
+  cancel-in-progress: false
+
+jobs:
+  build-and-release:
+    runs-on: [self-hosted, linux, x64, imagineos-builder]
+    steps:
+      - name: Checkout ImagineOS repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Sync workspace into persistent ImagineOS build directory
+        run: |
+          rsync -av --delete \
+            --exclude='.git' \
+            --exclude='cache' \
+            --exclude='out-dvd-remaster' \
+            --exclude='out-kiwi-live' \
+            --exclude='dvd-remaster' \
+            --exclude='kiwi-desc' \
+            --exclude='release-stage' \
+            --exclude='*.iso' \
+            --exclude='*.log' \
+            --exclude='_legacy_backup' \
+            ./ /home/imagineos/imagineos/
+
+      - name: Build, verify, GPG-sign, and publish GitHub Release
+        env:
+          GITHUB_REPO: ${{ github.repository }}
+        run: |
+          cd /home/imagineos/imagineos
+          ARGS=(--target "${{ inputs.target || 'both' }}")
+          if [ "${{ inputs.mode }}" = "from-existing" ]; then
+            ARGS+=(--from-existing)
+          fi
+          if [ "${{ inputs.refresh_extras }}" = "true" ]; then
+            ARGS+=(--refresh-extras)
+          fi
+          ./publish-release.sh "${ARGS[@]}"

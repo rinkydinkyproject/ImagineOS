@@ -1,0 +1,2540 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+PROJECT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+CONF_FILE="${PROJECT_DIR}/distro.conf"
+OVERLAY_DIR="${PROJECT_DIR}/kiwi-desc/root"
+DVD_DIR="${PROJECT_DIR}/dvd-remaster"
+INSTSYS_DIR="${DVD_DIR}/instsys-overlay"
+
+if [[ ! -f "$CONF_FILE" ]]; then
+    echo "[!] Missing ${CONF_FILE}" >&2
+    exit 1
+fi
+
+source "$CONF_FILE"
+
+if [[ "${1:-}" == "--wizard" ]]; then
+    echo "=================================================================="
+    echo "   ImagineOS Distro Template Branding Wizard                      "
+    echo "=================================================================="
+    read -rp "1. Distro Full Name [${DISTRO_NAME}]: " v; DISTRO_NAME="${v:-$DISTRO_NAME}"
+    read -rp "2. Distro Short ID (lowercase) [${DISTRO_ID}]: " v; DISTRO_ID="${v:-$DISTRO_ID}"
+    read -rp "3. Distro Version [${DISTRO_VERSION}]: " v; DISTRO_VERSION="${v:-$DISTRO_VERSION}"
+    read -rp "4. Vendor / Publisher [${DISTRO_VENDOR}]: " v; DISTRO_VENDOR="${v:-$DISTRO_VENDOR}"
+    read -rp "5. Project URL [${DISTRO_URL}]: " v; DISTRO_URL="${v:-$DISTRO_URL}"
+    read -rp "6. Default Live Username [${LIVE_USER}]: " v; LIVE_USER="${v:-$LIVE_USER}"
+    read -rp "7. Main Background Color [${BG_COLOR}]: " v; BG_COLOR="${v:-$BG_COLOR}"
+    read -rp "8. Panel Color [${PANEL_COLOR}]: " v; PANEL_COLOR="${v:-$PANEL_COLOR}"
+    read -rp "9. Accent Color [${ACCENT_COLOR}]: " v; ACCENT_COLOR="${v:-$ACCENT_COLOR}"
+    read -rp "10. Button Color [${BTN_COLOR}]: " v; BTN_COLOR="${v:-$BTN_COLOR}"
+    read -rp "11. Text Color [${TEXT_COLOR}]: " v; TEXT_COLOR="${v:-$TEXT_COLOR}"
+    read -rp "12. Custom Logo PNG path [${LOGO_PATH:-auto}]: " v; [[ -n "$v" ]] && LOGO_PATH="$v"
+    read -rp "13. Custom Wallpaper PNG path [${WALLPAPER_PATH:-auto}]: " v; [[ -n "$v" ]] && WALLPAPER_PATH="$v"
+
+    python3 - "$CONF_FILE" "$DISTRO_NAME" "$DISTRO_ID" "$DISTRO_VERSION" "$DISTRO_VENDOR" "$DISTRO_URL" "$LIVE_USER" "$BG_COLOR" "$PANEL_COLOR" "$ACCENT_COLOR" "$BTN_COLOR" "$TEXT_COLOR" "$LOGO_PATH" "$WALLPAPER_PATH" <<'PYEOF'
+import sys, re
+conf = sys.argv[1]
+vals = {
+    "DISTRO_NAME": sys.argv[2],
+    "DISTRO_ID": sys.argv[3],
+    "DISTRO_VERSION": sys.argv[4],
+    "DISTRO_VENDOR": sys.argv[5],
+    "DISTRO_URL": sys.argv[6],
+    "LIVE_USER": sys.argv[7],
+    "BG_COLOR": sys.argv[8],
+    "PANEL_COLOR": sys.argv[9],
+    "ACCENT_COLOR": sys.argv[10],
+    "BTN_COLOR": sys.argv[11],
+    "TEXT_COLOR": sys.argv[12],
+    "LOGO_PATH": sys.argv[13],
+    "WALLPAPER_PATH": sys.argv[14],
+}
+text = open(conf).read()
+for k, v in vals.items():
+    text = re.sub(rf'^export {k}=".*"$', f'export {k}="{v}"', text, flags=re.M)
+open(conf, "w").write(text)
+PYEOF
+    source "$CONF_FILE"
+fi
+
+echo "=================================================================="
+echo "   Generating Complete Branding Overlay for ${DISTRO_NAME} ${DISTRO_VERSION}"
+echo "=================================================================="
+
+rm -rf "$OVERLAY_DIR" "$INSTSYS_DIR"
+mkdir -p "$OVERLAY_DIR/etc" "$DVD_DIR" "$INSTSYS_DIR"
+
+# Save flat branding env inside the image for runtime scripts
+cat <<INNER_EOF > "${OVERLAY_DIR}/etc/remix-branding.env"
+export DISTRO_NAME="${DISTRO_NAME}"
+export DISTRO_ID="${DISTRO_ID}"
+export DISTRO_VERSION="${DISTRO_VERSION}"
+export DISTRO_VENDOR="${DISTRO_VENDOR}"
+export DISTRO_URL="${DISTRO_URL}"
+export DISTRO_TAGLINE="${DISTRO_TAGLINE}"
+export LIVE_USER="${LIVE_USER}"
+export BG_COLOR="${BG_COLOR}"
+export PANEL_COLOR="${PANEL_COLOR}"
+export ACCENT_COLOR="${ACCENT_COLOR}"
+export BTN_COLOR="${BTN_COLOR}"
+export TEXT_COLOR="${TEXT_COLOR}"
+export KERNEL_SECURITY="${KERNEL_SECURITY}"
+export DEFAULT_BROWSER_DESKTOP="${DEFAULT_BROWSER_DESKTOP}"
+INNER_EOF
+
+# Helper: generate clean PNG (pure Python fallback for 9-slice tiles)
+generate_png() {
+    local out_file="$1"
+    local width="$2"
+    local height="$3"
+    local hex_color="$4"
+    python3 - "$out_file" "$width" "$height" "$hex_color" <<'PYEOF'
+import sys, struct, zlib
+out_file, w, h, hex_c = sys.argv[1], int(sys.argv[2]), int(sys.argv[3]), sys.argv[4].lstrip('#')
+r, g, b = int(hex_c[0:2], 16), int(hex_c[2:4], 16), int(hex_c[4:6], 16)
+def chunk(c_type, data):
+    return struct.pack('>I', len(data)) + c_type + data + struct.pack('>I', zlib.crc32(c_type + data) & 0xffffffff)
+raw_row = b'\x00' + bytes([r, g, b, 255]) * w
+raw_data = raw_row * h
+with open(out_file, 'wb') as f:
+    f.write(b'\x89PNG\r\n\x1a\n')
+    f.write(chunk(b'IHDR', struct.pack('>IIBBBBB', w, h, 8, 6, 0, 0, 0)))
+    f.write(chunk(b'IDAT', zlib.compress(raw_data, 9)))
+    f.write(chunk(b'IEND', b''))
+PYEOF
+}
+
+IM_CMD=""
+if command -v magick >/dev/null 2>&1; then
+    IM_CMD="magick"
+elif command -v convert >/dev/null 2>&1; then
+    IM_CMD="convert"
+fi
+
+resolve_asset() {
+    local p="$1"
+    if [[ -z "$p" ]]; then
+        echo ""
+    elif [[ -f "$p" ]]; then
+        echo "$p"
+    elif [[ -f "${PROJECT_DIR}/${p}" ]]; then
+        echo "${PROJECT_DIR}/${p}"
+    else
+        echo ""
+    fi
+}
+
+RESOLVED_LOGO="$(resolve_asset "${LOGO_PATH:-}")"
+RESOLVED_WALLPAPER="$(resolve_asset "${WALLPAPER_PATH:-}")"
+
+# ==============================================================================
+# A. GRUB2 Theme, Real .pf2 Fonts & /etc/default/grub
+# ==============================================================================
+echo "[*] Generating GRUB2 theme (${DISTRO_ID}) with fonts..."
+GRUB_BOOT_DIR="${OVERLAY_DIR}/boot/grub2/themes/${DISTRO_ID}"
+GRUB_USR_DIR="${OVERLAY_DIR}/usr/share/grub2/themes/${DISTRO_ID}"
+mkdir -p "$GRUB_BOOT_DIR" "$GRUB_USR_DIR"
+
+if [[ -n "$RESOLVED_WALLPAPER" ]]; then
+    if [[ -n "$IM_CMD" ]]; then
+        "$IM_CMD" "$RESOLVED_WALLPAPER" -resize 1920x1080^ -gravity center -extent 1920x1080 "PNG32:${GRUB_BOOT_DIR}/background.png"
+    else
+        cp "$RESOLVED_WALLPAPER" "${GRUB_BOOT_DIR}/background.png"
+    fi
+else
+    if [[ -n "$IM_CMD" ]]; then
+        "$IM_CMD" -size 1920x1080 "radial-gradient:#2a1848-#11111b" "PNG32:${GRUB_BOOT_DIR}/background.png"
+    else
+        generate_png "${GRUB_BOOT_DIR}/background.png" 1920 1080 "$BG_COLOR"
+    fi
+fi
+
+if [[ -n "$RESOLVED_LOGO" ]]; then
+    if [[ -n "$IM_CMD" ]]; then
+        "$IM_CMD" "$RESOLVED_LOGO" -resize 256x256 -background none -gravity center -extent 256x256 "PNG32:${GRUB_BOOT_DIR}/logo.png"
+    else
+        cp "$RESOLVED_LOGO" "${GRUB_BOOT_DIR}/logo.png"
+    fi
+else
+    if [[ -n "$IM_CMD" ]]; then
+        "$IM_CMD" -size 256x256 xc:none \
+            -fill "$PANEL_COLOR" -stroke "$ACCENT_COLOR" -strokewidth 8 -draw "roundrectangle 16,16 240,240 44,44" \
+            -fill "$ACCENT_COLOR" -stroke none -gravity center -pointsize 120 -annotate +0+4 "${DISTRO_NAME:0:1}" \
+            "PNG32:${GRUB_BOOT_DIR}/logo.png"
+    else
+        generate_png "${GRUB_BOOT_DIR}/logo.png" 256 256 "$ACCENT_COLOR"
+    fi
+fi
+
+if [[ -n "$IM_CMD" && -f "${GRUB_BOOT_DIR}/logo.png" ]]; then
+    "$IM_CMD" "${GRUB_BOOT_DIR}/logo.png" -resize 96x96 -background none -gravity center -extent 96x96 "PNG32:${GRUB_BOOT_DIR}/logo_grub.png"
+else
+    cp "${GRUB_BOOT_DIR}/logo.png" "${GRUB_BOOT_DIR}/logo_grub.png"
+fi
+
+for pos in nw n ne w c e sw s se; do
+    generate_png "${GRUB_BOOT_DIR}/menu_${pos}.png" 8 8 "$PANEL_COLOR"
+    generate_png "${GRUB_BOOT_DIR}/terminal_box_${pos}.png" 8 8 "$PANEL_COLOR"
+    generate_png "${GRUB_BOOT_DIR}/select_${pos}.png" 8 8 "#3b1f6e"
+done
+
+for font_src in \
+    /usr/share/grub2/themes/openSUSE/DejaVuSans10.pf2 \
+    /usr/share/grub2/themes/openSUSE/DejaVuSans12.pf2 \
+    /usr/share/grub2/themes/openSUSE/DejaVuSans-Bold14.pf2 \
+    /usr/share/grub2/themes/openSUSE/ascii.pf2 \
+    /usr/share/grub2/unicode.pf2; do
+    if [[ -f "$font_src" ]]; then
+        cp "$font_src" "${GRUB_BOOT_DIR}/"
+    fi
+done
+
+cat <<INNER_EOF > "${GRUB_BOOT_DIR}/theme.txt"
+# Custom GRUB2 Theme for ${DISTRO_NAME} (${DISTRO_VERSION})
+title-text: ""
+desktop-image: "background.png"
+desktop-color: "${BG_COLOR}"
+terminal-font: "DejaVu Sans Regular 12"
+terminal-box: "terminal_box_*.png"
+
++ image {
+    top = 4%
+    left = 50%-48
+    width = 96
+    height = 96
+    file = "logo_grub.png"
+}
+
++ label {
+    top = 17%
+    left = 15%
+    width = 70%
+    height = 36
+    text = "${DISTRO_NAME} ${DISTRO_VERSION}"
+    font = "DejaVu Sans Bold 14"
+    color = "#c084fc"
+    align = "center"
+}
+
++ boot_menu {
+    left = 15%
+    width = 70%
+    top = 24%
+    height = 54%
+    item_font = "DejaVu Sans Regular 12"
+    item_color = "${TEXT_COLOR}"
+    selected_item_font = "DejaVu Sans Bold 14"
+    selected_item_color = "#e9d5ff"
+    item_height = 34
+    item_padding = 8
+    item_spacing = 6
+    menu_pixmap_style = "menu_*.png"
+    selected_item_pixmap_style = "select_*.png"
+}
+
++ progress_bar {
+    id = "__timeout__"
+    left = 20%
+    width = 60%
+    top = 82%
+    height = 20
+    font = "DejaVu Sans Regular 10"
+    text_color = "${TEXT_COLOR}"
+    fg_color = "${ACCENT_COLOR}"
+    bg_color = "${PANEL_COLOR}"
+    border_color = "${BTN_COLOR}"
+    text = "@TIMEOUT_NOTIFICATION_LONG@"
+}
+
++ label {
+    top = 90%
+    left = 15%
+    width = 70%
+    font = "DejaVu Sans Regular 10"
+    text = "Arrow keys: select | Enter: boot | e: edit | c: command line"
+    color = "${TEXT_COLOR}"
+    align = "center"
+}
+INNER_EOF
+
+cp -a "${GRUB_BOOT_DIR}/." "$GRUB_USR_DIR/"
+ln -sfn "${DISTRO_ID}" "${OVERLAY_DIR}/boot/grub2/themes/openSUSE"
+ln -sfn "${DISTRO_ID}" "${OVERLAY_DIR}/usr/share/grub2/themes/openSUSE"
+
+mkdir -p "${OVERLAY_DIR}/etc/default"
+cat <<INNER_EOF > "${OVERLAY_DIR}/etc/default/grub"
+GRUB_DISTRIBUTOR="${DISTRO_NAME} ${DISTRO_VERSION}"
+GRUB_DEFAULT=saved
+GRUB_HIDDEN_TIMEOUT=0
+GRUB_HIDDEN_TIMEOUT_QUIET=true
+GRUB_TIMEOUT=5
+GRUB_CMDLINE_LINUX_DEFAULT="splash splash=silent quiet loglevel=0 systemd.show_status=false rd.udev.log_level=3 vt.global_cursor_default=0 security=${KERNEL_SECURITY} mitigations=auto ${KERNEL_VT_ARGS}"
+GRUB_CMDLINE_LINUX=""
+GRUB_TERMINAL="gfxterm"
+GRUB_GFXMODE="1920x1080,auto"
+GRUB_THEME="/boot/grub2/themes/${DISTRO_ID}/theme.txt"
+GRUB_BACKGROUND="/boot/grub2/themes/${DISTRO_ID}/background.png"
+SUSE_BTRFS_SNAPSHOT_BOOTING="true"
+INNER_EOF
+
+# ==============================================================================
+# B. Legacy BIOS ISOLINUX / gfxboot Splash (Real JPEGs!)
+# ==============================================================================
+echo "[*] Generating legacy BIOS ISOLINUX splash JPEGs..."
+mkdir -p "${OVERLAY_DIR}/boot/x86_64/loader"
+if [[ -n "$IM_CMD" ]]; then
+    "$IM_CMD" "${GRUB_BOOT_DIR}/background.png" -resize 800x600^ -gravity center -extent 800x600 -quality 90 "JPEG:${OVERLAY_DIR}/boot/x86_64/loader/back.jpg"
+    cp "${OVERLAY_DIR}/boot/x86_64/loader/back.jpg" "${OVERLAY_DIR}/boot/x86_64/loader/welcome.jpg"
+else
+    cp "${GRUB_BOOT_DIR}/background.png" "${OVERLAY_DIR}/boot/x86_64/loader/back.jpg"
+    cp "${GRUB_BOOT_DIR}/background.png" "${OVERLAY_DIR}/boot/x86_64/loader/welcome.jpg"
+fi
+
+# ==============================================================================
+# C. YaST2 Qt Stylesheets (Installed System + DVD inst-sys)
+# ==============================================================================
+echo "[*] Generating custom YaST2 Qt stylesheets..."
+YAST_CURRENT="${OVERLAY_DIR}/usr/share/YaST2/theme/current/wizard"
+YAST_OPENSUSE="${OVERLAY_DIR}/usr/share/YaST2/theme/openSUSE/wizard"
+mkdir -p "$YAST_CURRENT" "$YAST_OPENSUSE"
+
+cat <<INNER_EOF > "${YAST_CURRENT}/style.qss"
+/* Auto-generated Custom YaST2 Theme for ${DISTRO_NAME} */
+
+QWidget, QDialog, YQi2Wizard, #work_area {
+    background-color: ${BG_COLOR};
+    color: ${TEXT_COLOR};
+    font-family: "Noto Sans", sans-serif;
+}
+
+#DialogBanner, #left_pane, #steps_pane {
+    background-color: ${PANEL_COLOR};
+    color: ${TEXT_COLOR};
+    border-right: 1px solid ${BTN_COLOR};
+}
+
+#DialogLogo {
+    qproperty-pixmap: url(/usr/share/YaST2/theme/current/wizard/logo.png);
+    background-color: transparent;
+    padding: 8px;
+}
+
+#DialogHeading, QLabel#heading {
+    color: ${ACCENT_COLOR};
+    font-size: 16pt;
+    font-weight: bold;
+}
+
+QPushButton {
+    background-color: ${BTN_COLOR};
+    color: ${TEXT_COLOR};
+    border: 1px solid ${ACCENT_COLOR};
+    border-radius: 5px;
+    padding: 6px 14px;
+    min-height: 22px;
+}
+
+QPushButton:hover, QPushButton:focus {
+    background-color: ${ACCENT_COLOR};
+    color: ${PANEL_COLOR};
+    font-weight: bold;
+}
+
+QPushButton:disabled {
+    background-color: ${PANEL_COLOR};
+    color: #6c7086;
+    border-color: #45475a;
+}
+
+QProgressBar {
+    border: 1px solid ${BTN_COLOR};
+    border-radius: 4px;
+    background-color: ${PANEL_COLOR};
+    text-align: center;
+    color: ${TEXT_COLOR};
+}
+
+QProgressBar::chunk {
+    background-color: ${ACCENT_COLOR};
+    border-radius: 3px;
+}
+
+QLineEdit, QTextEdit, QPlainTextEdit, QSpinBox, QComboBox, QTreeWidget, QTableWidget, QListWidget {
+    background-color: ${PANEL_COLOR};
+    color: ${TEXT_COLOR};
+    border: 1px solid ${BTN_COLOR};
+    border-radius: 4px;
+    selection-background-color: ${ACCENT_COLOR};
+    selection-color: ${PANEL_COLOR};
+}
+
+QTabBar::tab:selected {
+    background-color: ${ACCENT_COLOR};
+    color: ${PANEL_COLOR};
+}
+INNER_EOF
+
+cp "${YAST_CURRENT}/style.qss" "${YAST_CURRENT}/installation.qss"
+cp "${YAST_CURRENT}/style.qss" "${YAST_OPENSUSE}/style.qss"
+cp "${YAST_CURRENT}/style.qss" "${YAST_OPENSUSE}/installation.qss"
+cp "${GRUB_BOOT_DIR}/logo.png" "${YAST_CURRENT}/logo.png"
+cp "${GRUB_BOOT_DIR}/logo.png" "${YAST_OPENSUSE}/logo.png"
+
+# ==============================================================================
+# D. OS Identity, Plymouth, Icons, Wallpapers, SDDM & KDE Defaults
+# ==============================================================================
+echo "[*] Generating OS identity, Plymouth, KDE, and SDDM branding..."
+mkdir -p "${OVERLAY_DIR}/etc/products.d" "${OVERLAY_DIR}/usr/lib" "${OVERLAY_DIR}/etc/xdg"
+
+cat <<INNER_EOF > "${OVERLAY_DIR}/usr/lib/os-release"
+NAME="${DISTRO_NAME}"
+VERSION="${DISTRO_VERSION}"
+ID="${DISTRO_ID}"
+ID_LIKE="opensuse-slowroll opensuse-tumbleweed opensuse suse"
+VERSION_ID="${DISTRO_VERSION}"
+PRETTY_NAME="${DISTRO_NAME} ${DISTRO_VERSION}"
+ANSI_COLOR="0;35"
+CPE_NAME="cpe:/o:${DISTRO_ID}:${DISTRO_ID}:${DISTRO_VERSION}"
+HOME_URL="${DISTRO_URL}"
+DOCUMENTATION_URL="${DISTRO_URL}"
+SUPPORT_URL="${DISTRO_URL}"
+BUG_REPORT_URL="${DISTRO_URL}"
+LOGO="distributor-logo"
+INNER_EOF
+ln -sfn ../usr/lib/os-release "${OVERLAY_DIR}/etc/os-release"
+
+cat <<INNER_EOF > "${OVERLAY_DIR}/etc/SUSE-brand"
+${DISTRO_NAME}
+VERSION = ${DISTRO_VERSION}
+INNER_EOF
+
+cat <<INNER_EOF > "${OVERLAY_DIR}/etc/issue"
+Welcome to ${DISTRO_NAME} ${DISTRO_VERSION} (\l)
+
+INNER_EOF
+cp "${OVERLAY_DIR}/etc/issue" "${OVERLAY_DIR}/etc/issue.net"
+
+cat <<INNER_EOF > "${OVERLAY_DIR}/etc/products.d/${DISTRO_ID}.prod"
+<?xml version="1.0" encoding="UTF-8"?>
+<product schemeversion="0">
+  <vendor>${DISTRO_VENDOR}</vendor>
+  <name>${DISTRO_ID}</name>
+  <version>${DISTRO_VERSION}</version>
+  <release>0</release>
+  <arch>x86_64</arch>
+  <cpeid>cpe:/o:${DISTRO_ID}:${DISTRO_ID}:${DISTRO_VERSION}</cpeid>
+  <summary>${DISTRO_NAME}</summary>
+  <shortsummary>${DISTRO_NAME}</shortsummary>
+  <description>${DISTRO_NAME} (${DISTRO_VERSION})</description>
+  <urls>
+    <url name="repository">http://download.opensuse.org/slowroll/repo/oss/</url>
+  </urls>
+  <buildconfig>
+    <producttheme>${DISTRO_ID}</producttheme>
+  </buildconfig>
+  <installconfig>
+    <defaulttarget>graphical.target</defaulttarget>
+    <datadir>suse</datadir>
+    <descriptiondir>suse/setup/descr</descriptiondir>
+    <distribution>${DISTRO_NAME}</distribution>
+  </installconfig>
+  <runtimeconfig/>
+</product>
+INNER_EOF
+ln -sfn "${DISTRO_ID}.prod" "${OVERLAY_DIR}/etc/products.d/baseproduct"
+
+cat <<INNER_EOF > "${OVERLAY_DIR}/etc/xdg/kcm-about-distrorc"
+[General]
+LogoPath=/usr/share/pixmaps/distributor-logo.png
+Website=${DISTRO_URL}
+INNER_EOF
+
+# Plymouth watermark
+PLYMOUTH_DIR="${OVERLAY_DIR}/usr/share/plymouth/themes/spinner"
+mkdir -p "$PLYMOUTH_DIR"
+cp "${GRUB_BOOT_DIR}/logo.png" "${PLYMOUTH_DIR}/watermark.png"
+cp "${GRUB_BOOT_DIR}/logo.png" "${PLYMOUTH_DIR}/bgrt-fallback.png"
+
+# System icons, Custom Start/Menu Icon, ImagineOS Logo Wallpaper, Bazaar Launcher,
+# SDDM Theme, and Full KDE Plasma 6 Dark Mode + Darker Purple Look-and-Feel!
+mkdir -p "${OVERLAY_DIR}/usr/share/pixmaps" \
+         "${OVERLAY_DIR}/usr/share/icons/hicolor/256x256/apps" \
+         "${OVERLAY_DIR}/usr/share/icons/hicolor/128x128/apps" \
+         "${OVERLAY_DIR}/usr/share/icons/hicolor/64x64/apps" \
+         "${OVERLAY_DIR}/usr/share/icons/hicolor/48x48/apps" \
+         "${OVERLAY_DIR}/usr/share/icons/hicolor/32x32/apps" \
+         "${OVERLAY_DIR}/usr/share/icons/breeze-dark/places/64" \
+         "${OVERLAY_DIR}/usr/share/icons/breeze-dark/places/48" \
+         "${OVERLAY_DIR}/usr/share/icons/breeze-dark/places/32" \
+         "${OVERLAY_DIR}/usr/share/wallpapers/${DISTRO_ID}/contents/images" \
+         "${OVERLAY_DIR}/usr/share/wallpapers/openSUSEdefault/contents/images" \
+         "${OVERLAY_DIR}/usr/share/sddm/themes/breeze" \
+         "${OVERLAY_DIR}/usr/share/sddm/themes/breeze-openSUSE" \
+         "${OVERLAY_DIR}/usr/share/color-schemes" \
+         "${OVERLAY_DIR}/usr/share/plasma/look-and-feel/org.${DISTRO_ID}.desktop/contents/splash/images" \
+         "${OVERLAY_DIR}/usr/share/plasma/look-and-feel/org.${DISTRO_ID}.desktop/contents/layouts" \
+         "${OVERLAY_DIR}/usr/share/plasma/layout-templates/org.${DISTRO_ID}.desktop.defaultPanel/contents" \
+         "${OVERLAY_DIR}/usr/local/bin" \
+         "${OVERLAY_DIR}/usr/local/sbin" \
+         "${OVERLAY_DIR}/usr/share/applications" \
+         "${OVERLAY_DIR}/usr/share/polkit-1/actions" \
+         "${OVERLAY_DIR}/etc/librewolf/policies" \
+         "${OVERLAY_DIR}/etc/chromium/policies/managed" \
+         "${OVERLAY_DIR}/usr/share/chromium/extensions" \
+         "${OVERLAY_DIR}/etc/xdg/autostart" \
+         "${OVERLAY_DIR}/etc/pki/imagineos-gpg" \
+         "${OVERLAY_DIR}/etc/sudoers.d"
+
+# Copy pre-fetched repo GPG signing keys & Endless OS Flatpak keyring for offline pre-trust
+if [[ -d "${PROJECT_DIR}/cache/gpg-keys" ]]; then
+    cp -f "${PROJECT_DIR}/cache/gpg-keys/"*.key "${OVERLAY_DIR}/etc/pki/imagineos-gpg/" 2>/dev/null || true
+fi
+if [[ -s "${PROJECT_DIR}/cache/eos-flatpak-keyring.gpg" ]]; then
+    cp -f "${PROJECT_DIR}/cache/eos-flatpak-keyring.gpg" "${OVERLAY_DIR}/etc/pki/imagineos-gpg/eos-flatpak-keyring.gpg"
+fi
+
+# Multi-size crisp Start / Application Launcher icons generated from the ImagineOS logo
+SRC_LOGO_ICON="${PROJECT_DIR}/assets/logo_frame2.png"
+[[ -f "$SRC_LOGO_ICON" ]] || SRC_LOGO_ICON="${GRUB_BOOT_DIR}/logo.png"
+
+for sz in 256 128 64 48 32; do
+    if [[ -n "$IM_CMD" ]]; then
+        "$IM_CMD" "$SRC_LOGO_ICON" -resize "${sz}x${sz}" -background none -gravity center -extent "${sz}x${sz}" "PNG32:${OVERLAY_DIR}/usr/share/icons/hicolor/${sz}x${sz}/apps/imagineos-start.png"
+    else
+        cp "${GRUB_BOOT_DIR}/logo.png" "${OVERLAY_DIR}/usr/share/icons/hicolor/${sz}x${sz}/apps/imagineos-start.png"
+    fi
+    for icon_name in distributor-logo opensuse-logo suse-logo start-here-branding; do
+        cp "${OVERLAY_DIR}/usr/share/icons/hicolor/${sz}x${sz}/apps/imagineos-start.png" \
+           "${OVERLAY_DIR}/usr/share/icons/hicolor/${sz}x${sz}/apps/${icon_name}.png"
+    done
+done
+for sz in 64 48 32; do
+    cp "${OVERLAY_DIR}/usr/share/icons/hicolor/${sz}x${sz}/apps/imagineos-start.png" \
+       "${OVERLAY_DIR}/usr/share/icons/breeze-dark/places/${sz}/start-here-branding.png"
+done
+for icon_name in imagineos-start distributor-logo opensuse-logo suse-logo start-here-branding; do
+    cp "${OVERLAY_DIR}/usr/share/icons/hicolor/256x256/apps/imagineos-start.png" "${OVERLAY_DIR}/usr/share/pixmaps/${icon_name}.png"
+done
+
+# Generate default 1920x1080 ImagineOS dark-purple nebula wallpaper featuring the ImagineOS logo
+WALLPAPER_OUT="${OVERLAY_DIR}/usr/share/wallpapers/${DISTRO_ID}/contents/images/1920x1080.png"
+if [[ -n "$RESOLVED_WALLPAPER" && -n "$IM_CMD" ]]; then
+    "$IM_CMD" "$RESOLVED_WALLPAPER" -resize 1920x1080^ -gravity center -extent 1920x1080 "PNG32:${WALLPAPER_OUT}"
+elif [[ -n "$IM_CMD" && -f "$SRC_LOGO_ICON" ]]; then
+    "$IM_CMD" -size 1920x1080 "radial-gradient:#2d1654-#0e0e18" \
+        \( -size 760x760 "radial-gradient:rgba(124,58,237,0.34)-rgba(124,58,237,0.0)" \) -gravity center -geometry +0-20 -compose screen -composite \
+        -compose over \( "$SRC_LOGO_ICON" -resize 420x446 \) -gravity center -geometry +0-24 -composite \
+        "PNG32:${WALLPAPER_OUT}"
+else
+    cp "${GRUB_BOOT_DIR}/background.png" "$WALLPAPER_OUT"
+fi
+cp "$WALLPAPER_OUT" "${OVERLAY_DIR}/usr/share/wallpapers/default.png"
+cp "$WALLPAPER_OUT" "${OVERLAY_DIR}/usr/share/wallpapers/openSUSEdefault/contents/images/1920x1080.png"
+
+cat <<'SUDO_EOF' > "${OVERLAY_DIR}/etc/sudoers.d/10-imagineos-wheel"
+%wheel ALL=(ALL:ALL) ALL
+SUDO_EOF
+chmod 0440 "${OVERLAY_DIR}/etc/sudoers.d/10-imagineos-wheel"
+
+cat <<INNER_EOF > "${OVERLAY_DIR}/usr/share/wallpapers/${DISTRO_ID}/metadata.json"
+{
+    "KPlugin": {
+        "Authors": [
+            {
+                "Name": "${DISTRO_VENDOR}"
+            }
+        ],
+        "Id": "${DISTRO_ID}",
+        "License": "CC-BY-SA-4.0",
+        "Name": "${DISTRO_NAME}"
+    }
+}
+INNER_EOF
+
+# Bazaar Flatpak App Store smart launcher & official icon (pinned to panel; background service pre-installs Flatpak)
+if [[ -f "${PROJECT_DIR}/assets/bazaar.png" ]]; then
+    cp "${PROJECT_DIR}/assets/bazaar.png" "${OVERLAY_DIR}/usr/share/icons/hicolor/128x128/apps/io.github.kolunmi.Bazaar.png"
+    cp "${PROJECT_DIR}/assets/bazaar.png" "${OVERLAY_DIR}/usr/share/pixmaps/io.github.kolunmi.Bazaar.png"
+fi
+cat <<'BAZAAR_BIN_EOF' > "${OVERLAY_DIR}/usr/local/bin/imagineos-bazaar"
+#!/usr/bin/env bash
+if flatpak info io.github.kolunmi.Bazaar >/dev/null 2>&1; then
+    exec flatpak run io.github.kolunmi.Bazaar "$@"
+fi
+exec konsole -e bash -c '
+    echo "Installing Bazaar Flatpak App Store from Flathub..."
+    flatpak remote-add --if-not-exists --user flathub https://dl.flathub.org/repo/flathub.flatpakrepo || true
+    if flatpak install --user -y flathub io.github.kolunmi.Bazaar; then
+        nohup flatpak run io.github.kolunmi.Bazaar >/dev/null 2>&1 &
+        sleep 1
+    else
+        echo "Could not install Bazaar right now. Please check your internet connection and try again."
+        read -rp "Press Enter to close..."
+    fi
+'
+BAZAAR_BIN_EOF
+chmod +x "${OVERLAY_DIR}/usr/local/bin/imagineos-bazaar"
+
+cat <<'BAZAAR_DESK_EOF' > "${OVERLAY_DIR}/usr/share/applications/io.github.kolunmi.Bazaar.desktop"
+[Desktop Entry]
+Type=Application
+Name=Bazaar
+GenericName=App Store
+Comment=Discover and install Flatpak apps
+Exec=/usr/local/bin/imagineos-bazaar
+Icon=io.github.kolunmi.Bazaar
+Terminal=false
+Categories=System;PackageManager;
+StartupNotify=true
+BAZAAR_DESK_EOF
+
+# ProtonUp-Qt smart launcher & official icon (launches system/user Flatpak immediately, or installs cleanly if clicked early)
+if [[ -f "${PROJECT_DIR}/assets/protonup-qt.png" ]]; then
+    cp "${PROJECT_DIR}/assets/protonup-qt.png" "${OVERLAY_DIR}/usr/share/icons/hicolor/128x128/apps/net.davidotek.pupgui2.png"
+    cp "${PROJECT_DIR}/assets/protonup-qt.png" "${OVERLAY_DIR}/usr/share/pixmaps/net.davidotek.pupgui2.png"
+fi
+cat <<'PUPGUI_BIN_EOF' > "${OVERLAY_DIR}/usr/local/bin/imagineos-protonup-qt"
+#!/usr/bin/env bash
+if flatpak info net.davidotek.pupgui2 >/dev/null 2>&1; then
+    exec flatpak run net.davidotek.pupgui2 "$@"
+fi
+exec konsole --title "Installing ProtonUp-Qt" -e bash -c '
+    echo "Installing ProtonUp-Qt from Flathub..."
+    flatpak remote-add --if-not-exists --user flathub https://dl.flathub.org/repo/flathub.flatpakrepo || true
+    if flatpak install --user -y flathub net.davidotek.pupgui2; then
+        nohup flatpak run net.davidotek.pupgui2 >/dev/null 2>&1 &
+        sleep 1
+    else
+        echo ""
+        echo "Could not install ProtonUp-Qt right now. Please check your internet connection and try again."
+        echo "Tip: Native CLI protonup-rs is also pre-installed!"
+        read -rp "Press Enter to close..."
+    fi
+'
+PUPGUI_BIN_EOF
+chmod +x "${OVERLAY_DIR}/usr/local/bin/imagineos-protonup-qt"
+
+cat <<'PUPGUI_DESK_EOF' > "${OVERLAY_DIR}/usr/share/applications/net.davidotek.pupgui2.desktop"
+[Desktop Entry]
+Type=Application
+Name=ProtonUp-Qt
+GenericName=Compatibility Tool Manager
+Comment=Install and manage Proton-GE and Wine-GE for Steam and Lutris
+Exec=/usr/local/bin/imagineos-protonup-qt
+Icon=net.davidotek.pupgui2
+Terminal=false
+Categories=Game;Utility;
+StartupNotify=true
+PUPGUI_DESK_EOF
+
+# ImagineOS Pure Qt6 GUI System Updater (NO Konsole / NO terminal!) + Polkit helper + notifier
+cat <<'APPLY_UPD_EOF' > "${OVERLAY_DIR}/usr/local/sbin/imagineos-apply-updates.sh"
+#!/usr/bin/env bash
+set -uo pipefail
+
+if [[ "${1:-}" == "--refresh-only" ]]; then
+    echo "PROGRESS:20:Refreshing system repositories..."
+    zypper --non-interactive --gpg-auto-import-keys refresh 2>&1
+    echo "PROGRESS:100:Repository metadata refreshed."
+    exit 0
+fi
+
+echo "PROGRESS:15:Refreshing repositories..."
+zypper --non-interactive --gpg-auto-import-keys refresh 2>&1 || true
+
+echo "PROGRESS:35:Installing system RPM updates (zypper dup)..."
+zypper --non-interactive dup --auto-agree-with-licenses 2>&1
+ZYP_RC=$?
+
+echo "PROGRESS:75:Updating system Flatpak applications..."
+if command -v flatpak >/dev/null 2>&1; then
+    flatpak update --system -y --noninteractive 2>&1 || true
+fi
+
+if [[ "$ZYP_RC" -eq 0 || "$ZYP_RC" -eq 102 || "$ZYP_RC" -eq 103 ]]; then
+    if [[ "$ZYP_RC" -eq 102 ]]; then
+        echo "REBOOT_RECOMMENDED=1"
+    fi
+    echo "PROGRESS:100:All updates installed successfully!"
+    exit 0
+fi
+
+echo "PROGRESS:100:Finished with warnings (exit code ${ZYP_RC})."
+exit "$ZYP_RC"
+APPLY_UPD_EOF
+chmod +x "${OVERLAY_DIR}/usr/local/sbin/imagineos-apply-updates.sh"
+
+cat <<'POLKIT_UPD_EOF' > "${OVERLAY_DIR}/usr/share/polkit-1/actions/org.imagineos.updater.policy"
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE policyconfig PUBLIC "-//freedesktop//DTD PolicyKit Policy Configuration 1.0//EN"
+ "http://www.freedesktop.org/standards/PolicyKit/1/policyconfig.dtd">
+<policyconfig>
+  <vendor>ImagineOS Project</vendor>
+  <vendor_url>https://imagineos.net</vendor_url>
+  <action id="org.imagineos.updater.apply">
+    <description>Update ImagineOS System Packages</description>
+    <message>Authentication is required to refresh repositories and install ImagineOS system updates.</message>
+    <icon_name>system-software-update</icon_name>
+    <defaults>
+      <allow_any>auth_admin</allow_any>
+      <allow_inactive>auth_admin</allow_inactive>
+      <allow_active>auth_admin_keep</allow_active>
+    </defaults>
+    <annotate key="org.freedesktop.policykit.exec.path">/usr/local/sbin/imagineos-apply-updates.sh</annotate>
+  </action>
+</policyconfig>
+POLKIT_UPD_EOF
+
+cat <<'UPDATER_GUI_EOF' > "${OVERLAY_DIR}/usr/local/bin/imagineos-updater"
+#!/usr/bin/env python3
+import os
+import subprocess
+import sys
+from PyQt6.QtCore import Qt, QThread, pyqtSignal
+from PyQt6.QtGui import QIcon, QPixmap
+from PyQt6.QtWidgets import (
+    QApplication,
+    QHBoxLayout,
+    QHeaderView,
+    QLabel,
+    QMainWindow,
+    QPlainTextEdit,
+    QProgressBar,
+    QPushButton,
+    QTableWidget,
+    QTableWidgetItem,
+    QVBoxLayout,
+    QWidget,
+)
+
+
+class CheckUpdatesWorker(QThread):
+    finished_check = pyqtSignal(list, str)
+
+    def __init__(self, refresh_repos=False):
+        super().__init__()
+        self.refresh_repos = refresh_repos
+
+    def run(self):
+        updates = []
+        note = ""
+        if self.refresh_repos:
+            r = subprocess.run(
+                ["pkexec", "/usr/local/sbin/imagineos-apply-updates.sh", "--refresh-only"],
+                capture_output=True,
+                text=True,
+            )
+            if r.returncode != 0:
+                note = "Repository refresh was cancelled or failed; showing cached package data."
+
+        try:
+            res = subprocess.run(
+                ["zypper", "--non-interactive", "--no-refresh", "list-updates"],
+                capture_output=True,
+                text=True,
+                timeout=60,
+            )
+            for line in res.stdout.splitlines():
+                if line.startswith("v "):
+                    parts = [p.strip() for p in line.split("|")]
+                    if len(parts) >= 5:
+                        updates.append((parts[2], "System RPM", parts[4]))
+        except Exception as exc:
+            note = f"RPM check warning: {exc}"
+
+        try:
+            res = subprocess.run(
+                ["flatpak", "remote-ls", "--updates", "--columns=name,application,version"],
+                capture_output=True,
+                text=True,
+                timeout=60,
+            )
+            seen = set()
+            for line in res.stdout.splitlines():
+                cols = [c.strip() for c in line.split("\t")]
+                if cols and cols[0] and cols[0] not in seen:
+                    seen.add(cols[0])
+                    ver = cols[2] if len(cols) >= 3 and cols[2] else "Latest"
+                    updates.append((cols[0], "Flatpak", ver))
+        except Exception:
+            pass
+
+        self.finished_check.emit(updates, note)
+
+
+class ApplyUpdatesWorker(QThread):
+    progress = pyqtSignal(int, str)
+    log_line = pyqtSignal(str)
+    finished_apply = pyqtSignal(bool, bool, str)
+
+    def run(self):
+        reboot_needed = False
+        try:
+            proc = subprocess.Popen(
+                ["pkexec", "/usr/local/sbin/imagineos-apply-updates.sh"],
+                stdout=subprocess.PIPE,
+                stderr=subprocess.STDOUT,
+                text=True,
+                bufsize=1,
+            )
+            assert proc.stdout is not None
+            for raw in proc.stdout:
+                line = raw.rstrip("\r\n")
+                if line.startswith("PROGRESS:"):
+                    parts = line.split(":", 2)
+                    if len(parts) == 3:
+                        try:
+                            self.progress.emit(int(parts[1]), parts[2])
+                        except ValueError:
+                            pass
+                elif line == "REBOOT_RECOMMENDED=1":
+                    reboot_needed = True
+                else:
+                    self.log_line.emit(line)
+            rc = proc.wait()
+            if rc != 0:
+                self.finished_apply.emit(False, reboot_needed, f"Update cancelled or returned code {rc}.")
+                return
+
+            self.progress.emit(90, "Updating user Flatpak applications...")
+            fp = subprocess.run(
+                ["flatpak", "update", "--user", "-y", "--noninteractive"],
+                capture_output=True,
+                text=True,
+            )
+            if fp.stdout.strip():
+                self.log_line.emit(fp.stdout.strip())
+            self.progress.emit(100, "All updates installed successfully!")
+            self.finished_apply.emit(True, reboot_needed, "Your ImagineOS system is up to date.")
+        except Exception as exc:
+            self.finished_apply.emit(False, reboot_needed, str(exc))
+
+
+class ImagineOSUpdaterWindow(QMainWindow):
+    def __init__(self):
+        super().__init__()
+        self.setWindowTitle("ImagineOS System Updater")
+        self.resize(760, 520)
+        self.setMinimumSize(640, 420)
+        for icon_path in ("/usr/share/pixmaps/imagineos-start.png", "/usr/share/pixmaps/distributor-logo.png"):
+            if os.path.exists(icon_path):
+                self.setWindowIcon(QIcon(icon_path))
+                break
+
+        self.setStyleSheet("""
+            QMainWindow, QWidget {
+                background-color: #1e1e2e;
+                color: #cdd6f4;
+                font-family: "Noto Sans", sans-serif;
+                font-size: 10pt;
+            }
+            QTableWidget {
+                background-color: #181825;
+                alternate-background-color: #202033;
+                border: 1px solid #313244;
+                border-radius: 8px;
+                gridline-color: #313244;
+                selection-background-color: #6d28d9;
+            }
+            QHeaderView::section {
+                background-color: #242438;
+                color: #c084fc;
+                padding: 6px 10px;
+                border: none;
+                font-weight: bold;
+            }
+            QPushButton {
+                background-color: #313244;
+                color: #cdd6f4;
+                border: 1px solid #45475a;
+                border-radius: 6px;
+                padding: 7px 14px;
+                font-weight: 600;
+            }
+            QPushButton:hover {
+                background-color: #3b1f6e;
+                border-color: #7c3aed;
+            }
+            QPushButton#primaryBtn {
+                background-color: #7c3aed;
+                color: #ffffff;
+                border: 1px solid #9333ea;
+            }
+            QPushButton#primaryBtn:hover {
+                background-color: #8b5cf6;
+            }
+            QPushButton:disabled {
+                background-color: #242438;
+                color: #6c7086;
+                border-color: #313244;
+            }
+            QProgressBar {
+                background-color: #181825;
+                border: 1px solid #313244;
+                border-radius: 6px;
+                height: 16px;
+                text-align: center;
+                color: #ffffff;
+            }
+            QProgressBar::chunk {
+                background-color: #7c3aed;
+                border-radius: 5px;
+            }
+            QPlainTextEdit {
+                background-color: #11111b;
+                color: #cdd6f4;
+                border: 1px solid #313244;
+                border-radius: 6px;
+                font-family: monospace;
+                font-size: 9pt;
+            }
+        """)
+
+        central = QWidget()
+        self.setCentralWidget(central)
+        layout = QVBoxLayout(central)
+        layout.setContentsMargins(18, 16, 18, 16)
+        layout.setSpacing(12)
+
+        # Header
+        header = QHBoxLayout()
+        logo = QLabel()
+        for icon_path in ("/usr/share/pixmaps/imagineos-start.png", "/usr/share/pixmaps/distributor-logo.png"):
+            if os.path.exists(icon_path):
+                logo.setPixmap(QPixmap(icon_path).scaled(48, 48, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation))
+                break
+        header.addWidget(logo)
+
+        title_box = QVBoxLayout()
+        title_box.setSpacing(2)
+        title = QLabel("ImagineOS System Updater")
+        title.setStyleSheet("font-size: 16pt; font-weight: bold; color: #c084fc;")
+        self.status_lbl = QLabel("Checking for system and Flatpak updates...")
+        self.status_lbl.setStyleSheet("color: #a6adc8;")
+        title_box.addWidget(title)
+        title_box.addWidget(self.status_lbl)
+        header.addLayout(title_box, 1)
+        layout.addLayout(header)
+
+        # Progress bar
+        self.progress = QProgressBar()
+        self.progress.setRange(0, 0)
+        layout.addWidget(self.progress)
+
+        # Updates table
+        self.table = QTableWidget(0, 3)
+        self.table.setHorizontalHeaderLabels(["Package / Application", "Source", "Available Version"])
+        self.table.setAlternatingRowColors(True)
+        self.table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
+        self.table.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
+        self.table.verticalHeader().setVisible(False)
+        hdr = self.table.horizontalHeader()
+        hdr.setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
+        hdr.setSectionResizeMode(1, QHeaderView.ResizeMode.ResizeToContents)
+        hdr.setSectionResizeMode(2, QHeaderView.ResizeMode.ResizeToContents)
+        layout.addWidget(self.table, 1)
+
+        # Expandable details log
+        self.log_box = QPlainTextEdit()
+        self.log_box.setReadOnly(True)
+        self.log_box.setMaximumHeight(150)
+        self.log_box.setVisible(False)
+        layout.addWidget(self.log_box)
+
+        # Bottom action buttons
+        btn_row = QHBoxLayout()
+        self.details_btn = QPushButton("Show Details")
+        self.details_btn.setCheckable(True)
+        self.details_btn.toggled.connect(self.toggle_details)
+        btn_row.addWidget(self.details_btn)
+
+        self.myrlyn_btn = QPushButton("Myrlyn")
+        self.myrlyn_btn.clicked.connect(lambda: subprocess.Popen(["myrlyn-sudo"]))
+        btn_row.addWidget(self.myrlyn_btn)
+
+        self.bazaar_btn = QPushButton("Bazaar")
+        self.bazaar_btn.clicked.connect(lambda: subprocess.Popen(["/usr/local/bin/imagineos-bazaar"]))
+        btn_row.addWidget(self.bazaar_btn)
+
+        btn_row.addStretch(1)
+
+        self.refresh_btn = QPushButton("Refresh Repos")
+        self.refresh_btn.clicked.connect(lambda: self.start_check(refresh_repos=True))
+        btn_row.addWidget(self.refresh_btn)
+
+        self.install_btn = QPushButton("Install All Updates")
+        self.install_btn.setObjectName("primaryBtn")
+        self.install_btn.setEnabled(False)
+        self.install_btn.clicked.connect(self.start_apply)
+        btn_row.addWidget(self.install_btn)
+
+        layout.addLayout(btn_row)
+        self.worker = None
+        self.start_check(refresh_repos=False)
+
+    def toggle_details(self, checked):
+        self.log_box.setVisible(checked)
+        self.details_btn.setText("Hide Details" if checked else "Show Details")
+
+    def set_busy(self, busy, status_text):
+        self.status_lbl.setText(status_text)
+        self.refresh_btn.setEnabled(not busy)
+        self.install_btn.setEnabled(not busy)
+        if busy:
+            self.progress.setRange(0, 0)
+        else:
+            self.progress.setRange(0, 100)
+
+    def start_check(self, refresh_repos=False):
+        self.set_busy(True, "Refreshing repositories and checking for updates..." if refresh_repos else "Checking for system and Flatpak updates...")
+        self.table.setRowCount(0)
+        self.worker = CheckUpdatesWorker(refresh_repos=refresh_repos)
+        self.worker.finished_check.connect(self.on_check_done)
+        self.worker.start()
+
+    def on_check_done(self, updates, note):
+        self.set_busy(False, "")
+        self.progress.setValue(100)
+        self.table.setRowCount(len(updates))
+        rpm_n = sum(1 for _, src, _ in updates if src == "System RPM")
+        fp_n = sum(1 for _, src, _ in updates if src == "Flatpak")
+        for row, (pkg, src, ver) in enumerate(updates):
+            self.table.setItem(row, 0, QTableWidgetItem(pkg))
+            self.table.setItem(row, 1, QTableWidgetItem(src))
+            self.table.setItem(row, 2, QTableWidgetItem(ver))
+        if updates:
+            msg = f"{len(updates)} updates available ({rpm_n} System RPM, {fp_n} Flatpak)."
+            self.install_btn.setEnabled(True)
+        else:
+            msg = "Your ImagineOS system is up to date! Click Refresh Repos to check online mirrors."
+            self.install_btn.setEnabled(False)
+        if note:
+            msg = f"{msg}  ({note})"
+        self.status_lbl.setText(msg)
+
+    def start_apply(self):
+        self.log_box.clear()
+        self.set_busy(True, "Authenticating and preparing system updates...")
+        self.progress.setRange(0, 100)
+        self.progress.setValue(5)
+        self.worker = ApplyUpdatesWorker()
+        self.worker.progress.connect(self.on_apply_progress)
+        self.worker.log_line.connect(self.log_box.appendPlainText)
+        self.worker.finished_apply.connect(self.on_apply_done)
+        self.worker.start()
+
+    def on_apply_progress(self, pct, msg):
+        self.progress.setValue(pct)
+        self.status_lbl.setText(msg)
+
+    def on_apply_done(self, ok, reboot_needed, msg):
+        self.set_busy(False, msg)
+        self.progress.setValue(100 if ok else 0)
+        if ok:
+            if reboot_needed:
+                self.status_lbl.setText("Updates installed! A reboot is recommended to activate kernel/system updates.")
+            self.start_check(refresh_repos=False)
+        else:
+            self.details_btn.setChecked(True)
+
+
+if __name__ == "__main__":
+    app = QApplication(sys.argv)
+    win = ImagineOSUpdaterWindow()
+    win.show()
+    sys.exit(app.exec())
+UPDATER_GUI_EOF
+chmod +x "${OVERLAY_DIR}/usr/local/bin/imagineos-updater"
+
+# BentoPDF Offline Local Desktop App Launcher & Icon
+if [[ -s "${PROJECT_DIR}/assets/bentopdf.png" ]]; then
+    if [[ -n "$IM_CMD" ]]; then
+        "$IM_CMD" "${PROJECT_DIR}/assets/bentopdf.png" -resize 256x256 "PNG32:${OVERLAY_DIR}/usr/share/icons/hicolor/256x256/apps/bentopdf.png"
+        "$IM_CMD" "${PROJECT_DIR}/assets/bentopdf.png" -resize 128x128 "PNG32:${OVERLAY_DIR}/usr/share/icons/hicolor/128x128/apps/bentopdf.png"
+    else
+        cp "${PROJECT_DIR}/assets/bentopdf.png" "${OVERLAY_DIR}/usr/share/icons/hicolor/256x256/apps/bentopdf.png"
+    fi
+    cp "${OVERLAY_DIR}/usr/share/icons/hicolor/256x256/apps/bentopdf.png" "${OVERLAY_DIR}/usr/share/pixmaps/bentopdf.png"
+fi
+
+cat <<'BENTO_BIN_EOF' > "${OVERLAY_DIR}/usr/local/bin/imagineos-bentopdf"
+#!/usr/bin/env python3
+import functools
+import mimetypes
+import os
+import shutil
+import subprocess
+import sys
+import threading
+from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
+
+ROOT = "/opt/bentopdf"
+if not os.path.isdir(ROOT):
+    sys.exit("BentoPDF files not found in /opt/bentopdf")
+
+mimetypes.add_type("application/wasm", ".wasm")
+mimetypes.add_type("application/javascript", ".mjs")
+mimetypes.add_type("image/svg+xml", ".svg")
+
+
+class BentoHandler(SimpleHTTPRequestHandler):
+    def end_headers(self):
+        self.send_header("Cross-Origin-Opener-Policy", "same-origin")
+        self.send_header("Cross-Origin-Embedder-Policy", "require-corp")
+        self.send_header("Cache-Control", "no-store")
+        super().end_headers()
+
+    def log_message(self, format, *args):
+        pass
+
+
+handler = functools.partial(BentoHandler, directory=ROOT)
+server = ThreadingHTTPServer(("127.0.0.1", 0), handler)
+port = server.server_address[1]
+t = threading.Thread(target=server.serve_forever, daemon=True)
+t.start()
+
+url = f"http://127.0.0.1:{port}/"
+profile_dir = os.path.expanduser("~/.local/share/imagineos-bentopdf")
+os.makedirs(profile_dir, exist_ok=True)
+
+helium = shutil.which("helium") or ("/opt/helium/helium" if os.path.exists("/opt/helium/helium") else None)
+try:
+    if helium:
+        subprocess.run([helium, f"--app={url}", "--class=bentopdf", f"--user-data-dir={profile_dir}"])
+    elif shutil.which("librewolf"):
+        subprocess.run(["librewolf", "--new-window", url])
+    else:
+        subprocess.run(["xdg-open", url])
+finally:
+    server.shutdown()
+BENTO_BIN_EOF
+chmod +x "${OVERLAY_DIR}/usr/local/bin/imagineos-bentopdf"
+
+cat <<'BENTO_DESK_EOF' > "${OVERLAY_DIR}/usr/share/applications/bentopdf.desktop"
+[Desktop Entry]
+Type=Application
+Name=BentoPDF
+GenericName=Offline PDF Toolkit
+Comment=Privacy-first offline PDF editor, merger, splitter, converter and OCR toolkit
+Exec=/usr/local/bin/imagineos-bentopdf
+Icon=bentopdf
+Terminal=false
+StartupWMClass=bentopdf
+Categories=Office;Utility;
+StartupNotify=true
+BENTO_DESK_EOF
+
+# ArtCraft Launcher AppImage Desktop Integration & Official Icon
+if [[ -s "${PROJECT_DIR}/assets/artcraft-launcher.png" ]]; then
+    if [[ -n "$IM_CMD" ]]; then
+        "$IM_CMD" "${PROJECT_DIR}/assets/artcraft-launcher.png" -resize 256x256 "PNG32:${OVERLAY_DIR}/usr/share/icons/hicolor/256x256/apps/artcraft-launcher.png"
+        "$IM_CMD" "${PROJECT_DIR}/assets/artcraft-launcher.png" -resize 128x128 "PNG32:${OVERLAY_DIR}/usr/share/icons/hicolor/128x128/apps/artcraft-launcher.png"
+    else
+        cp "${PROJECT_DIR}/assets/artcraft-launcher.png" "${OVERLAY_DIR}/usr/share/icons/hicolor/256x256/apps/artcraft-launcher.png"
+    fi
+    cp "${OVERLAY_DIR}/usr/share/icons/hicolor/256x256/apps/artcraft-launcher.png" "${OVERLAY_DIR}/usr/share/pixmaps/artcraft-launcher.png"
+fi
+
+cat <<'ARTCRAFT_DESK_EOF' > "${OVERLAY_DIR}/usr/share/applications/artcraft-launcher.desktop"
+[Desktop Entry]
+Type=Application
+Name=ArtCraft Launcher
+GenericName=Craft App Suite Manager
+Comment=Launch and manage the ArtCraft creative application suite (AppImage)
+Exec=/opt/appimages/ArtCraft-Launcher.AppImage %U
+Icon=artcraft-launcher
+Terminal=false
+Categories=Graphics;Utility;
+StartupNotify=true
+ARTCRAFT_DESK_EOF
+
+# Pre-installed Browser Extensions Policies (ZERO user interaction!)
+# 1. LibreWolf: full privacy defaults + uBlock Origin, Bitwarden & SponsorBlock (also offline .xpi in distribution/extensions/)
+cat <<'LW_POL_EOF' > "${OVERLAY_DIR}/etc/librewolf/policies/policies.json"
+{
+    "policies": {
+        "AIControls": {
+            "Translations": { "Value": "available" },
+            "PDFAltText": { "Value": "blocked" },
+            "SmartTabGroups": { "Value": "blocked" },
+            "LinkPreviewKeyPoints": { "Value": "blocked" },
+            "SidebarChatbot": { "Value": "blocked" },
+            "SmartWindow": { "Value": "blocked" },
+            "SpeechRecognition": { "Value": "blocked" }
+        },
+        "AppUpdateURL": "https://localhost",
+        "DisableAppUpdate": true,
+        "DisableDefaultBrowserAgent": true,
+        "DisableFeedbackCommands": true,
+        "DisableFirefoxStudies": true,
+        "DisableRemoteImprovements": true,
+        "DisableSetDesktopBackground": false,
+        "DisableTelemetry": true,
+        "DontCheckDefaultBrowser": true,
+        "EncryptedMediaExtensions": { "Enabled": false },
+        "ExtensionSettings": {
+            "*": {
+                "blocked_install_message": "LibreWolf does not allow installing Language Packs.",
+                "installation_mode": "allowed",
+                "allowed_types": ["dictionary", "extension", "sitepermission", "theme"]
+            },
+            "uBlock0@raymondhill.net": {
+                "install_url": "https://addons.mozilla.org/firefox/downloads/latest/uBlock0@raymondhill.net/latest.xpi",
+                "installation_mode": "normal_installed",
+                "private_browsing": true
+            },
+            "{446900e4-71c2-419f-a6a7-df9c091e268b}": {
+                "install_url": "https://addons.mozilla.org/firefox/downloads/latest/bitwarden-password-manager/latest.xpi",
+                "installation_mode": "normal_installed",
+                "private_browsing": true
+            },
+            "sponsorBlocker@ajay.app": {
+                "install_url": "https://addons.mozilla.org/firefox/downloads/latest/sponsorblock/latest.xpi",
+                "installation_mode": "normal_installed",
+                "private_browsing": true
+            }
+        },
+        "FirefoxHome": {
+            "Weather": false,
+            "TopSites": false,
+            "SponsoredTopSites": false,
+            "Highlights": false,
+            "Stories": false,
+            "SponsoredStories": false
+        },
+        "FirefoxSuggest": {
+            "WebSuggestions": false,
+            "SponsoredSuggestions": false,
+            "ImproveSuggest": false
+        },
+        "HttpsOnlyMode": "enabled",
+        "NoDefaultBookmarks": true,
+        "OverridePostUpdatePage": "",
+        "SkipTermsOfUse": true,
+        "UserMessaging": {
+            "UrlbarInterventions": false,
+            "SkipOnboarding": true,
+            "MoreFromMozilla": false,
+            "FirefoxLabs": false
+        }
+    }
+}
+LW_POL_EOF
+
+# 2. Helium Browser (Chromium-based; already bundles MV2 uBlock Origin natively) + Bitwarden & SponsorBlock
+cat <<'CR_POL_EOF' > "${OVERLAY_DIR}/etc/chromium/policies/managed/imagineos-extensions.json"
+{
+    "ExtensionSettings": {
+        "nngceckbapebfimnlniiiahkandclblb": {
+            "installation_mode": "normal_installed",
+            "update_url": "https://clients2.google.com/service/update2/crx"
+        },
+        "mnjggcdmjocbbbhaepdhchncahnbgone": {
+            "installation_mode": "normal_installed",
+            "update_url": "https://clients2.google.com/service/update2/crx"
+        }
+    }
+}
+CR_POL_EOF
+
+cat <<'UPDATER_DESK_EOF' > "${OVERLAY_DIR}/usr/share/applications/imagineos-updater.desktop"
+[Desktop Entry]
+Type=Application
+Name=System Updater
+GenericName=Software Updates
+Comment=Check for and install ImagineOS system and Flatpak updates
+Exec=/usr/local/bin/imagineos-updater
+Icon=system-software-update
+Terminal=false
+Categories=System;Settings;PackageManager;
+StartupNotify=true
+UPDATER_DESK_EOF
+
+cat <<'UPD_NOTIFY_BIN_EOF' > "${OVERLAY_DIR}/usr/local/bin/imagineos-update-notifier"
+#!/usr/bin/env bash
+sleep 90
+if ! command -v notify-send >/dev/null 2>&1; then
+    exit 0
+fi
+RPM_COUNT=0
+FP_COUNT=0
+if zypper --non-interactive --no-refresh list-updates 2>/dev/null | grep -q '^v '; then
+    RPM_COUNT="$(zypper --non-interactive --no-refresh list-updates 2>/dev/null | grep -c '^v ' || true)"
+fi
+if command -v flatpak >/dev/null 2>&1; then
+    FP_COUNT="$(flatpak remote-ls --updates --columns=application 2>/dev/null | grep -c . || true)"
+fi
+TOTAL=$((RPM_COUNT + FP_COUNT))
+if [ "$TOTAL" -gt 0 ]; then
+    notify-send -i system-software-update -a "ImagineOS Updater" \
+        "System Updates Available (${TOTAL})" \
+        "RPM packages: ${RPM_COUNT} | Flatpak apps: ${FP_COUNT}. Click System Updater in the panel to update."
+fi
+UPD_NOTIFY_BIN_EOF
+chmod +x "${OVERLAY_DIR}/usr/local/bin/imagineos-update-notifier"
+
+cat <<'UPD_NOTIFY_DESK_EOF' > "${OVERLAY_DIR}/etc/xdg/autostart/imagineos-update-notifier.desktop"
+[Desktop Entry]
+Type=Application
+Name=ImagineOS Update Notifier
+Comment=Checks for available system and Flatpak updates after login
+Exec=/usr/local/bin/imagineos-update-notifier
+Icon=system-software-update
+Terminal=false
+X-KDE-autostart-phase=2
+UPD_NOTIFY_DESK_EOF
+
+# System-wide Flatpak remotes (boredsquirrel/Flatpak-remotes — strictly above outdated-signatures warning)
+# plus Bazaar, ProtonUp-Qt, and DaVinci Resolve Flatpak meta-installer bundle
+cat <<'FP_SETUP_EOF' > "${OVERLAY_DIR}/usr/local/sbin/imagineos-setup-flatpaks.sh"
+#!/usr/bin/env bash
+exec >> /var/log/imagineos-flatpaks.log 2>&1
+set -ux
+echo "=== ImagineOS Flatpak Setup started at $(date) ==="
+
+# Wait up to 90s for real HTTPS connectivity before attempting remote additions
+ONLINE=0
+for i in $(seq 1 30); do
+    if curl -fsS --max-time 5 https://dl.flathub.org/repo/flathub.flatpakrepo >/dev/null 2>&1; then
+        ONLINE=1
+        break
+    fi
+    sleep 3
+done
+
+if [ "$ONLINE" != "1" ]; then
+    echo "[!] Network not reachable yet; exiting to retry later."
+    exit 1
+fi
+
+# Add verified Flatpak remotes (boredsquirrel/Flatpak-remotes, strictly above outdated-signatures section)
+flatpak remote-add --system --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo || true
+flatpak remote-add --system --if-not-exists fedora oci+https://registry.fedoraproject.org || true
+flatpak remote-add --system --if-not-exists elementaryos https://flatpak.elementary.io/repo.flatpakrepo || true
+if [ -s /etc/pki/imagineos-gpg/eos-flatpak-keyring.gpg ]; then
+    flatpak remote-add --system --if-not-exists --gpg-import=/etc/pki/imagineos-gpg/eos-flatpak-keyring.gpg eos-apps https://ostree.endlessm.com/ostree/eos-apps || true
+    flatpak remote-add --system --if-not-exists --gpg-import=/etc/pki/imagineos-gpg/eos-flatpak-keyring.gpg eos-sdk https://ostree.endlessm.com/ostree/eos-sdk || true
+fi
+flatpak remote-add --system --if-not-exists pureos https://store.puri.sm/repo/stable/pureos.flatpakrepo || true
+flatpak remote-add --system --if-not-exists igalia https://software.igalia.com/flatpak-refs/igalia.flatpakrepo || true
+flatpak remote-add --system --if-not-exists flathub-beta https://flathub.org/beta-repo/flathub-beta.flatpakrepo || true
+flatpak remote-add --system --if-not-exists gnome-nightly https://nightly.gnome.org/gnome-nightly.flatpakrepo || true
+flatpak remote-add --system --if-not-exists webkit-sdk https://software.igalia.com/flatpak-refs/webkit-sdk.flatpakrepo || true
+
+# Install core Flatpak apps independently so one hiccup never blocks another
+flatpak install --system -y --noninteractive flathub io.github.kolunmi.Bazaar || true
+flatpak install --system -y --noninteractive flathub net.davidotek.pupgui2 || true
+flatpak install --system -y --noninteractive flathub it.mijorus.gearlever || true
+
+# Install bundled DaVinci Resolve Flatpak meta-installer (night199uk/resolve-flatpak)
+if [ -s /opt/imagineos-extras/davinci-resolve.flatpak ]; then
+    flatpak install --system -y --noninteractive /opt/imagineos-extras/davinci-resolve.flatpak || true
+fi
+
+update-desktop-database /usr/share/applications 2>/dev/null || true
+gtk-update-icon-cache -f /usr/share/icons/hicolor 2>/dev/null || true
+
+# Disable service ONLY once Bazaar and ProtonUp-Qt are confirmed installed
+if flatpak info --system io.github.kolunmi.Bazaar >/dev/null 2>&1 && \
+   flatpak info --system net.davidotek.pupgui2 >/dev/null 2>&1; then
+    echo "[+] ImagineOS Flatpak setup complete at $(date)!"
+    systemctl disable imagineos-flathub.service 2>/dev/null || true
+    exit 0
+fi
+
+echo "[!] One or more Flatpak apps did not finish installing; leaving service enabled for retry."
+exit 1
+FP_SETUP_EOF
+chmod +x "${OVERLAY_DIR}/usr/local/sbin/imagineos-setup-flatpaks.sh"
+
+# Unified repository & GPG pre-trust configurator (Core Slowroll + Tier 1, 2 & 3 — Tier 4 excluded)
+cat <<'REPO_CFG_EOF' > "${OVERLAY_DIR}/usr/local/sbin/imagineos-configure-repos.sh"
+#!/usr/bin/env bash
+set -euo pipefail
+
+ROOT_DIR="${1:-/}"
+ROOT_DIR="${ROOT_DIR%/}"
+REPOS_DIR="${ROOT_DIR}/etc/zypp/repos.d"
+GPG_DIR="${ROOT_DIR}/etc/pki/imagineos-gpg"
+mkdir -p "$REPOS_DIR"
+
+# Disable any optical/USB installation media repos
+for f in "${REPOS_DIR}"/*.repo; do
+    [ -f "$f" ] || continue
+    if grep -qiE '^(baseurl|url)=(cd|dvd|hd|iso|relurl):' "$f"; then
+        sed -i 's/^enabled=1/enabled=0/' "$f"
+    fi
+done
+
+write_repo() {
+    local alias="$1"
+    local name="$2"
+    local url="$3"
+    local prio="$4"
+    local keyfile="$5"
+    local repo_gpg="${6:-1}"
+
+    cat <<EOF > "${REPOS_DIR}/${alias}.repo"
+[${alias}]
+name=${name}
+enabled=1
+autorefresh=1
+baseurl=${url}
+priority=${prio}
+gpgcheck=1
+pkg_gpgcheck=1
+repo_gpgcheck=${repo_gpg}
+gpgkey=file:///etc/pki/imagineos-gpg/${keyfile}
+EOF
+}
+
+# --- Core Slowroll & Base ImagineOS Repos (Priorities 70-99) ---
+write_repo "packman-slowroll"   "Packman Full Repository (Slowroll)"         "https://ftp.gwdg.de/pub/linux/misc/packman/suse/openSUSE_Slowroll/" 70 "packman.key"
+write_repo "slowroll-update"    "openSUSE Slowroll Update"                   "http://download.opensuse.org/update/slowroll/repo/oss/"             80 "slowroll-update.key"
+write_repo "games-tools"        "openSUSE Games Tools (Slowroll)"            "https://download.opensuse.org/repositories/games:/tools/openSUSE_Slowroll/" 85 "games-tools.key"
+write_repo "librewolf"          "LibreWolf Official Repository"              "https://rpm.librewolf.net/"                                         85 "librewolf.key"
+write_repo "games"              "openSUSE Games (Slowroll)"                  "https://download.opensuse.org/repositories/games/openSUSE_Slowroll/" 90 "games.key"
+write_repo "emulators"          "openSUSE Emulators (Slowroll)"              "https://download.opensuse.org/repositories/Emulators/openSUSE_Slowroll/" 90 "emulators.key"
+write_repo "multimedia-apps"    "openSUSE Multimedia Apps (Slowroll)"        "https://download.opensuse.org/repositories/multimedia:/apps/openSUSE_Slowroll/" 90 "multimedia-apps.key"
+write_repo "openh264"           "OpenH264 Video Codec (openSUSE)"            "http://codecs.opensuse.org/openh264/openSUSE_Tumbleweed/"           90 "openh264.key"
+write_repo "slowroll-oss"       "openSUSE Slowroll OSS"                      "http://download.opensuse.org/slowroll/repo/oss/"                    99 "slowroll-oss.key"
+write_repo "slowroll-non-oss"   "openSUSE Slowroll Non-OSS"                  "http://download.opensuse.org/slowroll/repo/non-oss/"                99 "slowroll-oss.key"
+
+# --- Tier 1: Hardware Drivers, Native Slowroll OBS & Standalone Vendor Repos (Priorities 100-105) ---
+write_repo "nvidia"               "NVIDIA Proprietary Drivers"                   "https://download.nvidia.com/opensuse/tumbleweed/"                                              100 "nvidia.key"
+write_repo "hardware"             "openSUSE Hardware Utilities (Slowroll)"       "https://download.opensuse.org/repositories/hardware/openSUSE_Slowroll/"                        105 "hardware.key"
+write_repo "hardware-razer"       "openSUSE OpenRazer Hardware (Slowroll)"       "https://download.opensuse.org/repositories/hardware:/razer/openSUSE_Slowroll/"                 105 "hardware-razer.key"
+write_repo "graphics"             "openSUSE Graphics & Creative (Slowroll)"      "https://download.opensuse.org/repositories/graphics/openSUSE_Slowroll/"                        105 "graphics.key"
+write_repo "multimedia-proaudio"  "openSUSE ProAudio (Slowroll)"                 "https://download.opensuse.org/repositories/multimedia:/proaudio/openSUSE_Slowroll/"            105 "multimedia-proaudio.key"
+write_repo "virtualization"       "openSUSE Virtualization (Slowroll)"           "https://download.opensuse.org/repositories/Virtualization/openSUSE_Slowroll/"                  105 "virtualization.key"
+write_repo "filesystems"          "openSUSE Filesystems (Slowroll)"              "https://download.opensuse.org/repositories/filesystems/openSUSE_Slowroll/"                     105 "filesystems.key"
+write_repo "signal"               "Signal Desktop (Slowroll)"                    "https://download.opensuse.org/repositories/network:/im:/signal/openSUSE_Slowroll/"             105 "signal.key"
+write_repo "vscodium"             "VSCodium Official Repository"                 "https://paulcarroty.gitlab.io/vscodium-deb-rpm-repo/rpms/"                                     105 "vscodium.key"
+write_repo "vscode"               "Visual Studio Code (Microsoft)"               "https://packages.microsoft.com/yumrepos/vscode/"                                               105 "microsoft.key"
+write_repo "tailscale"            "Tailscale VPN"                                "https://pkgs.tailscale.com/stable/opensuse/tumbleweed/x86_64/"                                 105 "tailscale.key"
+write_repo "mullvad"              "Mullvad VPN"                                  "https://repository.mullvad.net/rpm/stable/x86_64/"                                             105 "mullvad.key"
+write_repo "1password"            "1Password Stable"                             "https://downloads.1password.com/linux/rpm/stable/x86_64/"                                      105 "1password.key"
+write_repo "gh-cli"               "GitHub CLI (gh)"                              "https://cli.github.com/packages/rpm/"                                                          105 "gh-cli.key"
+write_repo "sublime-text"         "Sublime Text Stable"                          "https://download.sublimetext.com/rpm/stable/x86_64/"                                           105 "sublime-text.key"
+write_repo "brave"                "Brave Browser"                                "https://brave-browser-rpm-release.s3.brave.com/x86_64/"                                        105 "brave.key"
+write_repo "vivaldi"              "Vivaldi Browser"                              "https://repo.vivaldi.com/archive/rpm/x86_64/"                                                  105 "vivaldi.key"
+
+# --- Tier 2: Native Slowroll Community & Niche OBS Repos (Priority 110 — never overrides core/Tier 1) ---
+write_repo "devel-tools"          "openSUSE Developer Tools (Slowroll)"          "https://download.opensuse.org/repositories/devel:/tools/openSUSE_Slowroll/"                    110 "devel-tools.key"
+write_repo "science"              "openSUSE Science & CAD (Slowroll)"            "https://download.opensuse.org/repositories/science/openSUSE_Slowroll/"                         110 "science.key"
+write_repo "education"            "openSUSE Education (Slowroll)"                "https://download.opensuse.org/repositories/Education/openSUSE_Slowroll/"                       110 "education.key"
+write_repo "sauerland-hardware"   "Sauerland Hardware Drivers (Slowroll)"        "https://download.opensuse.org/repositories/home:/Sauerland:/hardware/openSUSE_Slowroll/"       110 "sauerland-hardware.key"
+write_repo "home-ecsos"           "Community Apps - ecsos (Slowroll)"            "https://download.opensuse.org/repositories/home:/ecsos/openSUSE_Slowroll/"                     110 "home-ecsos.key"
+write_repo "home-dead-mozay"      "Community Apps - Dead_Mozay (Slowroll)"       "https://download.opensuse.org/repositories/home:/Dead_Mozay/openSUSE_Slowroll/"                110 "home-dead-mozay.key"
+write_repo "home-kamikazow"       "Community Apps - KAMiKAZOW (Slowroll)"        "https://download.opensuse.org/repositories/home:/KAMiKAZOW/openSUSE_Slowroll/"                 110 "home-kamikazow.key"
+
+# --- Tier 3: Proprietary & GPU Compute Vendor Repos (Priority 115 — opt-in apps/compute only) ---
+write_repo "google-chrome"        "Google Chrome"                                "https://dl.google.com/linux/chrome/rpm/stable/x86_64/"                                         115 "google-chrome.key"
+write_repo "microsoft-edge"       "Microsoft Edge"                               "https://packages.microsoft.com/yumrepos/edge/"                                                 115 "microsoft.key"
+write_repo "opera"                "Opera Browser"                                "https://rpm.opera.com/rpm/"                                                                    115 "opera.key"
+write_repo "nordvpn"              "NordVPN"                                      "https://repo.nordvpn.com/yum/nordvpn/centos/x86_64/"                                           115 "nordvpn.key"
+write_repo "teamviewer"           "TeamViewer"                                   "https://linux.teamviewer.com/yum/stable/main/binary-x86_64/"                                   115 "teamviewer.key"
+write_repo "anydesk"              "AnyDesk"                                      "http://rpm.anydesk.com/opensuse/x86_64/"                                                       115 "anydesk.key"
+write_repo "zerotier"             "ZeroTier"                                     "https://download.zerotier.com/redhat/fc/40/"                                                   115 "zerotier.key" 0
+write_repo "amd-rocm"             "AMD ROCm Compute"                             "https://repo.radeon.com/rocm/zyp/latest/main/"                                                 115 "amd-rocm.key"
+write_repo "nvidia-cuda"          "NVIDIA CUDA Toolkit"                          "https://developer.download.nvidia.com/compute/cuda/repos/opensuse15/x86_64/"                   115 "nvidia-cuda.key"
+
+# Pre-import ALL cached repository GPG public keys into RPM DB so Myrlyn & zypper NEVER prompt to trust keys!
+if [ -d "$GPG_DIR" ]; then
+    for k in "${GPG_DIR}"/*.key; do
+        [ -s "$k" ] || continue
+        if [ -n "$ROOT_DIR" ]; then
+            rpm --root "$ROOT_DIR" --import "$k" 2>/dev/null || true
+        else
+            rpm --import "$k" 2>/dev/null || true
+        fi
+    done
+fi
+REPO_CFG_EOF
+chmod +x "${OVERLAY_DIR}/usr/local/sbin/imagineos-configure-repos.sh"
+
+# SDDM Login Screen (uses the new ImagineOS logo wallpaper!)
+for sddm_theme in breeze breeze-openSUSE; do
+cat <<INNER_EOF > "${OVERLAY_DIR}/usr/share/sddm/themes/${sddm_theme}/theme.conf.user"
+[General]
+background=/usr/share/wallpapers/default.png
+type=image
+color=${BG_COLOR}
+showlogo=hidden
+INNER_EOF
+done
+
+mkdir -p "${OVERLAY_DIR}/etc/sddm.conf.d"
+cat <<INNER_EOF > "${OVERLAY_DIR}/etc/sddm.conf.d/10-imagineos.conf"
+[General]
+DefaultSession=/usr/share/wayland-sessions/plasmawayland.desktop
+GreeterEnvironment=QT_WAYLAND_SHELL_INTEGRATION=layer-shell
+
+[Theme]
+Current=breeze-openSUSE
+CursorTheme=breeze_cursors
+
+[Wayland]
+CompositorCommand=kwin_wayland --no-global-shortcuts --no-lockscreen --locale1
+INNER_EOF
+
+# ImagineOS Dark Purple KDE Color Scheme (Breeze Dark with darker purple #7c3aed accent!)
+cat <<'COLORS_EOF' > "${OVERLAY_DIR}/usr/share/color-schemes/ImagineOSDark.colors"
+[ColorEffects:Disabled]
+Color=49,50,68
+ColorAmount=0
+ColorEffect=0
+ContrastAmount=0.65
+ContrastEffect=1
+IntensityAmount=0.1
+IntensityEffect=2
+
+[ColorEffects:Inactive]
+ChangeSelectionColor=true
+Color=88,91,112
+ColorAmount=0.025
+ColorEffect=2
+ContrastAmount=0.1
+ContrastEffect=2
+Enable=false
+IntensityAmount=0
+IntensityEffect=0
+
+[Colors:Button]
+BackgroundAlternate=59,31,110
+BackgroundNormal=41,42,60
+DecorationFocus=124,58,237
+DecorationHover=139,92,246
+ForegroundActive=168,85,247
+ForegroundInactive=166,173,200
+ForegroundLink=168,85,247
+ForegroundNegative=243,139,168
+ForegroundNeutral=250,179,135
+ForegroundNormal=205,214,244
+ForegroundPositive=166,227,161
+ForegroundVisited=192,132,252
+
+[Colors:Complementary]
+BackgroundAlternate=59,31,110
+BackgroundNormal=24,24,37
+DecorationFocus=124,58,237
+DecorationHover=139,92,246
+ForegroundActive=168,85,247
+ForegroundInactive=166,173,200
+ForegroundLink=168,85,247
+ForegroundNegative=243,139,168
+ForegroundNeutral=250,179,135
+ForegroundNormal=205,214,244
+ForegroundPositive=166,227,161
+ForegroundVisited=192,132,252
+
+[Colors:Header]
+BackgroundAlternate=24,24,37
+BackgroundNormal=30,30,46
+DecorationFocus=124,58,237
+DecorationHover=139,92,246
+ForegroundActive=168,85,247
+ForegroundInactive=166,173,200
+ForegroundLink=168,85,247
+ForegroundNegative=243,139,168
+ForegroundNeutral=250,179,135
+ForegroundNormal=205,214,244
+ForegroundPositive=166,227,161
+ForegroundVisited=192,132,252
+
+[Colors:Header][Inactive]
+BackgroundAlternate=30,30,46
+BackgroundNormal=24,24,37
+DecorationFocus=124,58,237
+DecorationHover=139,92,246
+ForegroundActive=168,85,247
+ForegroundInactive=147,153,178
+ForegroundLink=168,85,247
+ForegroundNegative=243,139,168
+ForegroundNeutral=250,179,135
+ForegroundNormal=205,214,244
+ForegroundPositive=166,227,161
+ForegroundVisited=192,132,252
+
+[Colors:Selection]
+BackgroundAlternate=76,29,149
+BackgroundNormal=109,40,217
+DecorationFocus=124,58,237
+DecorationHover=139,92,246
+ForegroundActive=255,255,255
+ForegroundInactive=205,214,244
+ForegroundLink=233,213,255
+ForegroundNegative=243,139,168
+ForegroundNeutral=250,179,135
+ForegroundNormal=255,255,255
+ForegroundPositive=166,227,161
+ForegroundVisited=233,213,255
+
+[Colors:Tooltip]
+BackgroundAlternate=24,24,37
+BackgroundNormal=30,30,46
+DecorationFocus=124,58,237
+DecorationHover=139,92,246
+ForegroundActive=168,85,247
+ForegroundInactive=166,173,200
+ForegroundLink=168,85,247
+ForegroundNegative=243,139,168
+ForegroundNeutral=250,179,135
+ForegroundNormal=205,214,244
+ForegroundPositive=166,227,161
+ForegroundVisited=192,132,252
+
+[Colors:View]
+BackgroundAlternate=24,24,37
+BackgroundNormal=17,17,27
+DecorationFocus=124,58,237
+DecorationHover=139,92,246
+ForegroundActive=168,85,247
+ForegroundInactive=166,173,200
+ForegroundLink=168,85,247
+ForegroundNegative=243,139,168
+ForegroundNeutral=250,179,135
+ForegroundNormal=205,214,244
+ForegroundPositive=166,227,161
+ForegroundVisited=192,132,252
+
+[Colors:Window]
+BackgroundAlternate=36,37,54
+BackgroundNormal=30,30,46
+DecorationFocus=124,58,237
+DecorationHover=139,92,246
+ForegroundActive=168,85,247
+ForegroundInactive=166,173,200
+ForegroundLink=168,85,247
+ForegroundNegative=243,139,168
+ForegroundNeutral=250,179,135
+ForegroundNormal=205,214,244
+ForegroundPositive=166,227,161
+ForegroundVisited=192,132,252
+
+[General]
+AccentColor=124,58,237
+ColorScheme=ImagineOSDark
+Name=ImagineOS Dark
+shadeSortColumn=true
+
+[KDE]
+contrast=4
+
+[WM]
+activeBackground=24,24,37
+activeBlend=205,214,244
+activeForeground=205,214,244
+inactiveBackground=17,17,27
+inactiveBlend=147,153,178
+inactiveForeground=147,153,178
+COLORS_EOF
+
+# Custom KDE Plasma 6 Panel Layout (Fit Content, centered, custom Start icon, pinned apps, NO Discover!)
+PANEL_TPL="${OVERLAY_DIR}/usr/share/plasma/layout-templates/org.${DISTRO_ID}.desktop.defaultPanel"
+cat <<INNER_EOF > "${PANEL_TPL}/metadata.json"
+{
+    "KPackageStructure": "Plasma/LayoutTemplate",
+    "KPlugin": {
+        "Authors": [{ "Name": "${DISTRO_VENDOR}" }],
+        "Description": "${DISTRO_NAME} Fit-Content Panel",
+        "Id": "org.${DISTRO_ID}.desktop.defaultPanel",
+        "License": "GPL-2.0-or-later",
+        "Name": "${DISTRO_NAME} Panel"
+    },
+    "X-Plasma-ContainmentCategories": ["panel"],
+    "X-Plasma-Shell": "org.kde.plasma.desktop"
+}
+INNER_EOF
+
+cat <<'PANEL_JS_EOF' > "${PANEL_TPL}/contents/layout.js"
+var panel = new Panel;
+var panelScreen = panel.screen;
+
+panel.location = "bottom";
+panel.floating = true;
+panel.alignment = "center";
+panel.lengthMode = "fit";
+panel.height = 2 * Math.ceil(gridUnit * 2.6 / 2);
+
+var kickoff = panel.addWidget("org.kde.plasma.kickoff");
+kickoff.currentConfigGroup = ["General"];
+kickoff.writeConfig("icon", "imagineos-start");
+kickoff.writeConfig("favorites", [
+    "org.kde.dolphin.desktop",
+    "librewolf.desktop",
+    "helium.desktop",
+    "euro-office-euro-office.desktop",
+    "bentopdf.desktop",
+    "myrlyn-sudo.desktop",
+    "io.github.kolunmi.Bazaar.desktop",
+    "imagineos-updater.desktop",
+    "net.davidotek.pupgui2.desktop",
+    "io.github.IllyaYalovyy.rttx.desktop",
+    "org.kde.konsole.desktop",
+    "systemsettings.desktop"
+]);
+
+var icontasks = panel.addWidget("org.kde.plasma.icontasks");
+icontasks.currentConfigGroup = ["General"];
+icontasks.writeConfig("launchers", [
+    "applications:org.kde.dolphin.desktop",
+    "applications:librewolf.desktop",
+    "applications:helium.desktop",
+    "applications:euro-office-euro-office.desktop",
+    "applications:myrlyn-sudo.desktop",
+    "applications:io.github.kolunmi.Bazaar.desktop",
+    "applications:imagineos-updater.desktop",
+    "applications:systemsettings.desktop"
+]);
+
+panel.addWidget("org.kde.plasma.systemtray");
+panel.addWidget("org.kde.plasma.digitalclock");
+panel.addWidget("org.kde.plasma.showdesktop");
+PANEL_JS_EOF
+
+# Custom KDE Plasma 6 Global Theme (Look-and-Feel + Animated 3-Frame ImagineOS KDE Splash Screen!)
+LNF_DIR="${OVERLAY_DIR}/usr/share/plasma/look-and-feel/org.${DISTRO_ID}.desktop"
+cat <<INNER_EOF > "${LNF_DIR}/metadata.json"
+{
+    "KPackageStructure": "Plasma/LookAndFeel",
+    "KPlugin": {
+        "Authors": [{ "Name": "${DISTRO_VENDOR}" }],
+        "Description": "${DISTRO_NAME} Dark Purple Global Theme & Animated Splash",
+        "Id": "org.${DISTRO_ID}.desktop",
+        "License": "GPL-2.0-or-later",
+        "Name": "${DISTRO_NAME} Dark"
+    }
+}
+INNER_EOF
+
+cat <<INNER_EOF > "${LNF_DIR}/contents/defaults"
+[kdeglobals][KDE]
+widgetStyle=Breeze
+
+[kdeglobals][General]
+ColorScheme=ImagineOSDark
+AccentColor=124,58,237
+accentColorFromWallpaper=false
+
+[kdeglobals][Icons]
+Theme=breeze-dark
+
+[plasmarc][Theme]
+name=breeze-dark
+
+[Wallpaper]
+Image=${DISTRO_ID}
+
+[kcminputrc][Mouse]
+cursorTheme=breeze_cursors
+
+[kwinrc][org.kde.kdecoration2]
+library=org.kde.breeze
+theme=Breeze
+
+[ksplashrc][KSplash]
+Engine=KSplashQML
+Theme=org.${DISTRO_ID}.desktop
+INNER_EOF
+
+cat <<INNER_EOF > "${LNF_DIR}/contents/layouts/org.kde.plasma.desktop-layout.js"
+loadTemplate("org.${DISTRO_ID}.desktop.defaultPanel");
+
+var desktopsArray = desktopsForActivity(currentActivity());
+for (var j = 0; j < desktopsArray.length; j++) {
+    desktopsArray[j].wallpaperPlugin = "org.kde.image";
+    desktopsArray[j].currentConfigGroup = ["Wallpaper", "org.kde.image", "General"];
+    desktopsArray[j].writeConfig("Image", "file:///usr/share/wallpapers/${DISTRO_ID}/contents/images/1920x1080.png");
+}
+INNER_EOF
+
+# Copy our 3 aligned transparent logo frames into KDE Splash screen images/
+for i in 0 1 2; do
+    if [[ -f "${PROJECT_DIR}/assets/logo_frame${i}.png" ]]; then
+        if [[ -n "$IM_CMD" ]]; then
+            "$IM_CMD" "${PROJECT_DIR}/assets/logo_frame${i}.png" -resize 260x276 "PNG32:${LNF_DIR}/contents/splash/images/logo_${i}.png"
+        else
+            cp "${PROJECT_DIR}/assets/logo_frame${i}.png" "${LNF_DIR}/contents/splash/images/logo_${i}.png"
+        fi
+    else
+        cp "${GRUB_BOOT_DIR}/logo.png" "${LNF_DIR}/contents/splash/images/logo_${i}.png"
+    fi
+done
+if [[ -f /usr/share/plasma/look-and-feel/org.kde.breeze.desktop/contents/splash/images/kde.svgz ]]; then
+    cp /usr/share/plasma/look-and-feel/org.kde.breeze.desktop/contents/splash/images/kde.svgz "${LNF_DIR}/contents/splash/images/kde.svgz"
+fi
+
+cat <<SPLASH_QML_EOF > "${LNF_DIR}/contents/splash/Splash.qml"
+import QtQuick
+import org.kde.kirigami as Kirigami
+
+Rectangle {
+    id: root
+    color: "${BG_COLOR}"
+
+    property int stage
+
+    onStageChanged: {
+        if (stage == 1) {
+            introAnimation.running = true;
+        }
+    }
+
+    Item {
+        id: content
+        anchors.fill: parent
+        opacity: 0
+
+        Column {
+            anchors.centerIn: parent
+            spacing: 18
+
+            // 3-frame animated pulsing ImagineOS lightbulb-galaxy logo (matches Plymouth boot splash!)
+            Item {
+                width: 260
+                height: 276
+                anchors.horizontalCenter: parent.horizontalCenter
+
+                Image {
+                    id: logo0
+                    anchors.fill: parent
+                    source: "images/logo_0.png"
+                    fillMode: Image.PreserveAspectFit
+                    smooth: true
+                    opacity: 1.0
+                }
+                Image {
+                    id: logo1
+                    anchors.fill: parent
+                    source: "images/logo_1.png"
+                    fillMode: Image.PreserveAspectFit
+                    smooth: true
+                    opacity: 0.0
+                }
+                Image {
+                    id: logo2
+                    anchors.fill: parent
+                    source: "images/logo_2.png"
+                    fillMode: Image.PreserveAspectFit
+                    smooth: true
+                    opacity: 0.0
+                }
+
+                SequentialAnimation {
+                    running: true
+                    loops: Animation.Infinite
+                    NumberAnimation { target: logo1; property: "opacity"; from: 0.0; to: 1.0; duration: 750; easing.type: Easing.InOutQuad }
+                    NumberAnimation { target: logo2; property: "opacity"; from: 0.0; to: 1.0; duration: 750; easing.type: Easing.InOutQuad }
+                    PauseAnimation { duration: 220 }
+                    NumberAnimation { target: logo2; property: "opacity"; from: 1.0; to: 0.0; duration: 750; easing.type: Easing.InOutQuad }
+                    NumberAnimation { target: logo1; property: "opacity"; from: 1.0; to: 0.0; duration: 750; easing.type: Easing.InOutQuad }
+                    PauseAnimation { duration: 180 }
+                }
+            }
+
+            Text {
+                anchors.horizontalCenter: parent.horizontalCenter
+                text: "${DISTRO_NAME} ${DISTRO_VERSION}"
+                color: "#c084fc"
+                font.pixelSize: 30
+                font.bold: true
+            }
+
+            Text {
+                anchors.horizontalCenter: parent.horizontalCenter
+                text: "KDE Plasma 6 Desktop"
+                color: "${TEXT_COLOR}"
+                font.pixelSize: 16
+                opacity: 0.85
+            }
+
+            // Sleek darker-purple loading progress bar
+            Rectangle {
+                width: 340
+                height: 6
+                radius: 3
+                color: "${BTN_COLOR}"
+                anchors.horizontalCenter: parent.horizontalCenter
+                clip: true
+
+                Rectangle {
+                    id: barFill
+                    height: parent.height
+                    radius: 3
+                    color: "${ACCENT_COLOR}"
+                    width: Math.max(40, parent.width * Math.min(1.0, (root.stage + 1) / 6.0))
+                    Behavior on width {
+                        NumberAnimation { duration: 350; easing.type: Easing.OutCubic }
+                    }
+                }
+            }
+        }
+
+        Row {
+            spacing: 10
+            anchors {
+                bottom: parent.bottom
+                right: parent.right
+                margins: 22
+            }
+            Text {
+                anchors.verticalCenter: parent.verticalCenter
+                text: "KDE Plasma Desktop"
+                color: "${TEXT_COLOR}"
+                opacity: 0.7
+                font.pixelSize: 13
+            }
+            Image {
+                source: "images/kde.svgz"
+                sourceSize.width: 24
+                sourceSize.height: 24
+                visible: status === Image.Ready
+            }
+        }
+    }
+
+    OpacityAnimator {
+        id: introAnimation
+        target: content
+        from: 0
+        to: 1
+        duration: 450
+        running: true
+        easing.type: Easing.InOutQuad
+    }
+}
+SPLASH_QML_EOF
+
+# System-wide (/etc/xdg) and per-user skeleton (/etc/skel) KDE Plasma 6 & XDG user-dir defaults
+# Pre-creating Desktop/Documents/Downloads/Music/Pictures/Videos eliminates Plasma's "Desktop does not exist" error!
+mkdir -p "${OVERLAY_DIR}/etc/skel/.config" \
+         "${OVERLAY_DIR}/etc/skel/Desktop" \
+         "${OVERLAY_DIR}/etc/skel/Documents" \
+         "${OVERLAY_DIR}/etc/skel/Downloads" \
+         "${OVERLAY_DIR}/etc/skel/Music" \
+         "${OVERLAY_DIR}/etc/skel/Pictures" \
+         "${OVERLAY_DIR}/etc/skel/Videos"
+
+cat <<'USERDIRS_EOF' > "${OVERLAY_DIR}/etc/skel/.config/user-dirs.dirs"
+XDG_DESKTOP_DIR="$HOME/Desktop"
+XDG_DOWNLOAD_DIR="$HOME/Downloads"
+XDG_TEMPLATES_DIR="$HOME/Templates"
+XDG_PUBLICSHARE_DIR="$HOME/Public"
+XDG_DOCUMENTS_DIR="$HOME/Documents"
+XDG_MUSIC_DIR="$HOME/Music"
+XDG_PICTURES_DIR="$HOME/Pictures"
+XDG_VIDEOS_DIR="$HOME/Videos"
+USERDIRS_EOF
+cat <<INNER_EOF > "${OVERLAY_DIR}/etc/skel/.config/mimeapps.list"
+[Default Applications]
+text/html=${DEFAULT_BROWSER_DESKTOP};helium.desktop;
+x-scheme-handler/http=${DEFAULT_BROWSER_DESKTOP};helium.desktop;
+x-scheme-handler/https=${DEFAULT_BROWSER_DESKTOP};helium.desktop;
+x-scheme-handler/about=${DEFAULT_BROWSER_DESKTOP};helium.desktop;
+x-scheme-handler/unknown=${DEFAULT_BROWSER_DESKTOP};helium.desktop;
+INNER_EOF
+
+# Build clean merged kdeglobals (dark mode + darker purple accent #7c3aed + ImagineOS Global Theme!)
+python3 - "${OVERLAY_DIR}/usr/share/color-schemes/ImagineOSDark.colors" "${OVERLAY_DIR}/etc/skel/.config/kdeglobals" "${DEFAULT_BROWSER_DESKTOP}" "org.${DISTRO_ID}.desktop" <<'PYKDE'
+import sys
+src, dst, browser, lnf = sys.argv[1:5]
+t = open(src).read()
+t = t.replace("[General]\n", f"[General]\nBrowserApplication={browser}\naccentColorFromWallpaper=false\n", 1)
+t = t.replace("[KDE]\n", f"[KDE]\nLookAndFeelPackage={lnf}\nwidgetStyle=Breeze\n", 1)
+t += "\n[Icons]\nTheme=breeze-dark\n"
+open(dst, "w").write(t)
+PYKDE
+cp "${OVERLAY_DIR}/etc/skel/.config/kdeglobals" "${OVERLAY_DIR}/etc/xdg/kdeglobals"
+
+cat <<INNER_EOF > "${OVERLAY_DIR}/etc/skel/.config/ksplashrc"
+[KSplash]
+Engine=KSplashQML
+Theme=org.${DISTRO_ID}.desktop
+INNER_EOF
+cp "${OVERLAY_DIR}/etc/skel/.config/ksplashrc" "${OVERLAY_DIR}/etc/xdg/ksplashrc"
+
+cat <<INNER_EOF > "${OVERLAY_DIR}/etc/skel/.config/plasmarc"
+[Theme]
+name=breeze-dark
+INNER_EOF
+cp "${OVERLAY_DIR}/etc/skel/.config/plasmarc" "${OVERLAY_DIR}/etc/xdg/plasmarc"
+
+cat <<INNER_EOF > "${OVERLAY_DIR}/etc/skel/.config/kscreenlockerrc"
+[Greeter]
+WallpaperPlugin=org.kde.image
+
+[Greeter][Wallpaper][org.kde.image][General]
+Image=file:///usr/share/wallpapers/${DISTRO_ID}/contents/images/1920x1080.png
+INNER_EOF
+
+# ==============================================================================
+# E. Calamares Live Installer Branding & Configuration (for KIWI Live ISO)
+# ==============================================================================
+echo "[*] Generating Calamares Live Installer config & ${DISTRO_NAME} branding..."
+CAL_DIR="${OVERLAY_DIR}/etc/calamares"
+CAL_BRAND="${CAL_DIR}/branding/${DISTRO_ID}"
+CAL_MOD="${CAL_DIR}/modules"
+mkdir -p "$CAL_BRAND" "$CAL_MOD" "${OVERLAY_DIR}/usr/local/bin"
+
+cp "${GRUB_BOOT_DIR}/logo.png" "${CAL_BRAND}/logo.png"
+cp "${GRUB_BOOT_DIR}/background.png" "${CAL_BRAND}/welcome.png"
+
+cat <<INNER_EOF > "${CAL_BRAND}/branding.desc"
+---
+componentName: ${DISTRO_ID}
+welcomeStyleCalamares: false
+welcomeExpandingLogo: true
+windowExpanding: normal
+windowSize: 960px,640px
+windowPlacement: center
+sidebar: widget
+navigation: widget
+
+strings:
+    productName:         "${DISTRO_NAME}"
+    shortProductName:    "${DISTRO_NAME}"
+    version:             "${DISTRO_VERSION}"
+    shortVersion:        "${DISTRO_VERSION}"
+    versionedName:       "${DISTRO_NAME} ${DISTRO_VERSION}"
+    shortVersionedName:  "${DISTRO_NAME} ${DISTRO_VERSION}"
+    bootloaderEntryName: "${DISTRO_NAME}"
+    productUrl:          "${DISTRO_URL}"
+    supportUrl:          "${DISTRO_URL}"
+    knownIssuesUrl:      "${DISTRO_URL}"
+    releaseNotesUrl:     "${DISTRO_URL}"
+
+images:
+    productLogo:         "logo.png"
+    productIcon:         "logo.png"
+    productWelcome:      "welcome.png"
+
+slideshow:               "show.qml"
+slideshowAPI:            2
+
+style:
+    SidebarBackground:        "${PANEL_COLOR}"
+    SidebarText:              "${TEXT_COLOR}"
+    SidebarTextCurrent:       "${PANEL_COLOR}"
+    SidebarBackgroundCurrent: "${ACCENT_COLOR}"
+INNER_EOF
+
+cat <<INNER_EOF > "${CAL_BRAND}/show.qml"
+import QtQuick 2.0
+import calamares.slideshow 1.0
+
+Presentation {
+    id: presentation
+    width: 800
+    height: 450
+
+    Slide {
+        Rectangle {
+            anchors.fill: parent
+            color: "${BG_COLOR}"
+            Column {
+                anchors.centerIn: parent
+                spacing: 16
+                Image {
+                    source: "logo.png"
+                    width: 128
+                    height: 128
+                    anchors.horizontalCenter: parent.horizontalCenter
+                    fillMode: Image.PreserveAspectFit
+                }
+                Text {
+                    text: "Welcome to ${DISTRO_NAME} ${DISTRO_VERSION}"
+                    color: "${ACCENT_COLOR}"
+                    font.pixelSize: 26
+                    font.bold: true
+                    anchors.horizontalCenter: parent.horizontalCenter
+                }
+                Text {
+                    text: "${DISTRO_TAGLINE} — KDE Plasma 6, LibreWolf, Helium, Euro-Office & Gaming Stack"
+                    color: "${TEXT_COLOR}"
+                    font.pixelSize: 15
+                    anchors.horizontalCenter: parent.horizontalCenter
+                }
+            }
+        }
+    }
+}
+INNER_EOF
+
+cat <<INNER_EOF > "${CAL_DIR}/settings.conf"
+---
+modules-search: [ local ]
+
+sequence:
+  - show:
+      - welcome
+      - locale
+      - keyboard
+      - partition
+      - users
+      - summary
+  - exec:
+      - partition
+      - mount
+      - unpackfs
+      - machineid
+      - fstab
+      - locale
+      - keyboard
+      - localecfg
+      - users
+      - displaymanager
+      - networkcfg
+      - hwclock
+      - shellprocess@cleanup_live
+      - initcpiocfg
+      - dracut
+      - grubcfg
+      - bootloader
+      - shellprocess@post_install
+      - umount
+  - show:
+      - finished
+
+branding: ${DISTRO_ID}
+prompt-install: true
+dont-chroot: false
+oem-setup: false
+disable-cancel: false
+disable-cancel-during-exec: false
+hide-back-and-next-during-finish: true
+quit-at-end: false
+INNER_EOF
+
+cat <<INNER_EOF > "${CAL_MOD}/welcome.conf"
+---
+showSupportUrl: false
+showKnownIssuesUrl: false
+showReleaseNotesUrl: false
+requirements:
+    requiredStorage: 20
+    requiredRam: 2.0
+    internetCheckUrl: ${DISTRO_URL}
+    check:
+      - storage
+      - ram
+      - power
+      - root
+    required:
+      - storage
+      - ram
+      - root
+INNER_EOF
+
+cat <<INNER_EOF > "${CAL_MOD}/partition.conf"
+---
+efiSystemPartition: "/boot/efi"
+efiSystemPartitionSize: 512M
+userSwapChoices:
+    - none
+    - small
+    - suspend
+    - file
+defaultFileSystemType: "btrfs"
+availableFileSystemTypes: [ "btrfs", "ext4", "xfs" ]
+initialPartitioningChoice: erase
+initialSwapChoice: small
+INNER_EOF
+
+cat <<INNER_EOF > "${CAL_MOD}/mount.conf"
+---
+extraMounts:
+    - device: proc
+      fs: proc
+      mountPoint: /proc
+    - device: sys
+      fs: sysfs
+      mountPoint: /sys
+    - device: /dev
+      mountPoint: /dev
+      options: [ bind ]
+    - device: tmpfs
+      fs: tmpfs
+      mountPoint: /run
+    - device: /run/udev
+      mountPoint: /run/udev
+      options: [ bind ]
+    - device: efivarfs
+      fs: efivarfs
+      mountPoint: /sys/firmware/efi/efivars
+      efi: true
+btrfsSubvolumes:
+    - mountPoint: /
+      subvolume: /@
+    - mountPoint: /home
+      subvolume: /@home
+    - mountPoint: /var
+      subvolume: /@var
+    - mountPoint: /tmp
+      subvolume: /@tmp
+INNER_EOF
+
+cat <<INNER_EOF > "${CAL_MOD}/unpackfs.conf"
+---
+unpack:
+    - source: "/run/rootfsbase"
+      sourcefs: "file"
+      destination: ""
+INNER_EOF
+
+cat <<INNER_EOF > "${CAL_MOD}/users.conf"
+---
+defaultGroups:
+    - users
+    - wheel
+    - video
+    - audio
+    - gamemode
+autologinGroup: autologin
+doAutologin: false
+sudoersGroup: wheel
+setRootPassword: true
+doReusePassword: true
+passwordRequirements:
+    nonempty: true
+    minLength: 1
+allowWeakPasswords: true
+allowWeakPasswordsDefault: true
+INNER_EOF
+
+cat <<INNER_EOF > "${CAL_MOD}/displaymanager.conf"
+---
+displaymanagers:
+  - sddm
+basicSetup: false
+INNER_EOF
+
+cat <<INNER_EOF > "${CAL_MOD}/bootloader.conf"
+---
+efiBootLoader: "grub"
+kernel: "/boot/vmlinuz"
+img: "/boot/initrd"
+grubInstall: "grub2-install"
+grubMkconfig: "grub2-mkconfig"
+grubCfg: "/boot/grub2/grub.cfg"
+grubProbe: "grub2-probe"
+efiBootMgr: "efibootmgr"
+installEFIFallback: true
+INNER_EOF
+
+cat <<INNER_EOF > "${CAL_MOD}/grubcfg.conf"
+---
+overwrite: false
+keepDistributor: true
+defaults:
+    GRUB_TIMEOUT: 5
+    GRUB_DEFAULT: "saved"
+    GRUB_DISABLE_SUBMENU: false
+    GRUB_TERMINAL: "gfxterm"
+    GRUB_CMDLINE_LINUX_DEFAULT: "splash=silent quiet security=${KERNEL_SECURITY} mitigations=auto ${KERNEL_VT_ARGS}"
+    GRUB_DISTRIBUTOR: "${DISTRO_NAME} ${DISTRO_VERSION}"
+    GRUB_THEME: "/boot/grub2/themes/${DISTRO_ID}/theme.txt"
+INNER_EOF
+
+cat <<INNER_EOF > "${CAL_MOD}/dracut.conf"
+---
+initramfsName: /boot/initrd
+INNER_EOF
+
+cat <<INNER_EOF > "${CAL_MOD}/shellprocess_cleanup_live.conf"
+---
+dontChroot: false
+timeout: 120
+script:
+    - "rm -f /etc/dracut.conf.d/*live* /etc/dracut.conf.d/*kiwi*"
+    - "rm -f /etc/sddm.conf.d/autologin.conf /etc/sudoers.d/live-user"
+    - "userdel -r ${LIVE_USER} 2>/dev/null || true"
+    - "rm -f /usr/local/bin/imagineos-installer /usr/share/applications/imagineos-installer.desktop"
+    - "rm -rf /etc/calamares"
+    - "rpm -e --nodeps dracut-kiwi-live calamares calamares-branding-upstream calamares-lang 2>/dev/null || true"
+INNER_EOF
+
+cat <<INNER_EOF > "${CAL_MOD}/shellprocess_post_install.conf"
+---
+dontChroot: false
+timeout: 120
+script:
+    - "grub2-mkconfig -o /boot/grub2/grub.cfg || true"
+    - "touch /.autorelabel"
+INNER_EOF
+
+cat <<'LAUNCHER_EOF' > "${OVERLAY_DIR}/usr/local/bin/imagineos-installer"
+#!/usr/bin/env bash
+set -euo pipefail
+
+# KIWI-NG flags="overlay" mounts an ext4 LiveOS/rootfs.img (inside LiveOS/squashfs.img)
+# read-only at /run/rootfsbase. Point Calamares unpackfs at the ext4 backing image if
+# accessible, or directly at the mounted /run/rootfsbase root directory.
+UNPACK_CONF="/etc/calamares/modules/unpackfs.conf"
+SRC_PATH="/run/rootfsbase"
+SRC_FS="file"
+
+if [[ -d /run/rootfsbase/usr ]]; then
+    LOOP_DEV="$(findmnt -n -o SOURCE /run/rootfsbase 2>/dev/null || true)"
+    if [[ "$LOOP_DEV" == /dev/loop* ]]; then
+        BACKING="$(losetup -n -O BACK-FILE "$LOOP_DEV" 2>/dev/null || true)"
+        FSTYPE="$(findmnt -n -o FSTYPE /run/rootfsbase 2>/dev/null || true)"
+        if [[ -n "$BACKING" && -f "$BACKING" && "$FSTYPE" == "ext4" ]]; then
+            SRC_PATH="$BACKING"
+            SRC_FS="ext4"
+        fi
+    fi
+fi
+
+cat <<YAML > "$UNPACK_CONF"
+---
+unpack:
+    - source: "${SRC_PATH}"
+      sourcefs: "${SRC_FS}"
+      destination: ""
+YAML
+
+exec pkexec calamares "$@"
+LAUNCHER_EOF
+chmod +x "${OVERLAY_DIR}/usr/local/bin/imagineos-installer"
+
+mkdir -p "${OVERLAY_DIR}/usr/share/applications"
+cat <<INNER_EOF > "${OVERLAY_DIR}/usr/share/applications/imagineos-installer.desktop"
+[Desktop Entry]
+Type=Application
+Version=1.0
+Name=Install ${DISTRO_NAME}
+GenericName=System Installer
+Comment=Install ${DISTRO_NAME} ${DISTRO_VERSION} to your disk
+Exec=/usr/local/bin/imagineos-installer
+Icon=distributor-logo
+Terminal=false
+Categories=System;
+StartupNotify=true
+INNER_EOF
+
+# ==============================================================================
+# F. Package DVD inst-sys overlay & Post-Install Branding Archive
+# ==============================================================================
+echo "[*] Building DVD inst-sys overlay and post-install branding archive..."
+mkdir -p "${INSTSYS_DIR}/usr/share/YaST2/theme/current/wizard" \
+         "${INSTSYS_DIR}/usr/share/YaST2/theme/openSUSE/wizard" \
+         "${INSTSYS_DIR}/usr/lib" \
+         "${INSTSYS_DIR}/etc"
+
+cp -a "${YAST_CURRENT}/." "${INSTSYS_DIR}/usr/share/YaST2/theme/current/wizard/"
+cp -a "${YAST_OPENSUSE}/." "${INSTSYS_DIR}/usr/share/YaST2/theme/openSUSE/wizard/"
+cp "${OVERLAY_DIR}/usr/lib/os-release" "${INSTSYS_DIR}/usr/lib/os-release"
+ln -sfn ../usr/lib/os-release "${INSTSYS_DIR}/etc/os-release"
+
+
+
+# ==============================================================================
+# G. Custom DVD Initrd Plymouth Splash Theme (Eliminates green tribar & Slowroll text)
+# ==============================================================================
+echo "[*] Generating custom DVD early-boot Plymouth theme (${DISTRO_ID})..."
+PLY_INITRD="${DVD_DIR}/initrd-plymouth"
+PLY_THEME_DIR="${PLY_INITRD}/themes/${DISTRO_ID}"
+rm -rf "$PLY_INITRD"
+mkdir -p "$PLY_THEME_DIR" "${PLY_INITRD}/themes/details" "${PLY_INITRD}/themes/text"
+
+# Convert hex BG_COLOR to normalized 0..1 RGB floats for Plymouth script.so
+read -r BG_R BG_G BG_B < <(python3 - "$BG_COLOR" <<'PYCOLOR'
+import sys
+h = sys.argv[1].lstrip('#')
+print(f"{int(h[0:2],16)/255:.4f} {int(h[2:4],16)/255:.4f} {int(h[4:6],16)/255:.4f}")
+PYCOLOR
+)
+
+# Pre-render 3-frame animated ImagineOS lightbulb-galaxy logo + crisp title PNGs
+LOGO_F0="${PROJECT_DIR}/assets/logo_frame0.png"
+LOGO_F1="${PROJECT_DIR}/assets/logo_frame1.png"
+LOGO_F2="${PROJECT_DIR}/assets/logo_frame2.png"
+
+if [[ -n "$IM_CMD" && -f "$LOGO_F0" && -f "$LOGO_F1" && -f "$LOGO_F2" ]]; then
+    "$IM_CMD" "$LOGO_F0" -resize 240x255 "PNG32:${PLY_THEME_DIR}/logo_0.png"
+    "$IM_CMD" "$LOGO_F1" -resize 240x255 "PNG32:${PLY_THEME_DIR}/logo_1.png"
+    "$IM_CMD" "$LOGO_F2" -resize 240x255 "PNG32:${PLY_THEME_DIR}/logo_2.png"
+else
+    cp "${GRUB_BOOT_DIR}/logo.png" "${PLY_THEME_DIR}/logo_0.png"
+    cp "${GRUB_BOOT_DIR}/logo.png" "${PLY_THEME_DIR}/logo_1.png"
+    cp "${GRUB_BOOT_DIR}/logo.png" "${PLY_THEME_DIR}/logo_2.png"
+fi
+
+if [[ -n "$IM_CMD" ]]; then
+    "$IM_CMD" -size 720x120 "xc:${BG_COLOR}" \
+        -fill "#c084fc" -gravity north -pointsize 36 -annotate +0+10 "${DISTRO_NAME} ${DISTRO_VERSION}" \
+        -fill "${TEXT_COLOR}" -gravity north -pointsize 17 -annotate +0+62 "${DISTRO_TAGLINE}" \
+        -fill "${TEXT_COLOR}" -gravity north -pointsize 13 -annotate +0+94 "Initializing installer..." \
+        "PNG32:${PLY_THEME_DIR}/title.png"
+    "$IM_CMD" -size 460x8 "xc:${BTN_COLOR}" "PNG32:${PLY_THEME_DIR}/bar_bg.png"
+    "$IM_CMD" -size 460x8 "xc:${ACCENT_COLOR}" "PNG32:${PLY_THEME_DIR}/bar_fg.png"
+else
+    generate_png "${PLY_THEME_DIR}/title.png" 460 60 "${BG_COLOR}"
+    generate_png "${PLY_THEME_DIR}/bar_bg.png" 460 8 "${BTN_COLOR}"
+    generate_png "${PLY_THEME_DIR}/bar_fg.png" 460 8 "${ACCENT_COLOR}"
+fi
+
+cat <<PLY_DESC_EOF > "${PLY_THEME_DIR}/${DISTRO_ID}.plymouth"
+[Plymouth Theme]
+Name=${DISTRO_NAME}
+Description=${DISTRO_NAME} Animated Graphical Boot Splash
+ModuleName=script
+
+[script]
+ImageDir=/usr/share/plymouth/themes/${DISTRO_ID}
+ScriptFile=/usr/share/plymouth/themes/${DISTRO_ID}/${DISTRO_ID}.script
+PLY_DESC_EOF
+
+cat <<PLY_SCRIPT_EOF > "${PLY_THEME_DIR}/${DISTRO_ID}.script"
+Window.SetBackgroundTopColor(${BG_R}, ${BG_G}, ${BG_B});
+Window.SetBackgroundBottomColor(${BG_R}, ${BG_G}, ${BG_B});
+
+logo0_img = Image("logo_0.png");
+logo1_img = Image("logo_1.png");
+logo2_img = Image("logo_2.png");
+
+cx = Window.GetWidth() / 2;
+cy = Window.GetHeight() / 2;
+
+logo_x = cx - logo0_img.GetWidth() / 2;
+logo_y = cy - logo0_img.GetHeight() / 2 - 58;
+
+s0 = Sprite(logo0_img);
+s0.SetPosition(logo_x, logo_y, 10);
+s0.SetOpacity(1.0);
+
+s1 = Sprite(logo1_img);
+s1.SetPosition(logo_x, logo_y, 11);
+s1.SetOpacity(0.0);
+
+s2 = Sprite(logo2_img);
+s2.SetPosition(logo_x, logo_y, 12);
+s2.SetOpacity(0.0);
+
+title_img = Image("title.png");
+title_sprite = Sprite(title_img);
+title_sprite.SetPosition(cx - title_img.GetWidth() / 2, logo_y + logo0_img.GetHeight() + 10, 15);
+
+bar_bg_img = Image("bar_bg.png");
+bar_bg_sprite = Sprite(bar_bg_img);
+bar_x = cx - bar_bg_img.GetWidth() / 2;
+bar_y = logo_y + logo0_img.GetHeight() + title_img.GetHeight() + 20;
+bar_bg_sprite.SetPosition(bar_x, bar_y, 20);
+
+bar_fg_img = Image("bar_fg.png");
+bar_fg_sprite = Sprite();
+bar_fg_sprite.SetPosition(bar_x, bar_y, 25);
+
+// Smooth 50fps 3-frame breathing glow animation (frame0 -> frame1 -> frame2 -> frame1 -> frame0)
+anim_tick = 0;
+anim_cycle = 160;
+fun refresh_callback() {
+    anim_tick = (anim_tick + 1) % anim_cycle;
+    half = anim_cycle / 2.0;
+    if (anim_tick <= half) {
+        phase = (anim_tick / half) * 2.0;
+    } else {
+        phase = ((anim_cycle - anim_tick) / half) * 2.0;
+    }
+    if (phase <= 1.0) {
+        s1.SetOpacity(phase);
+        s2.SetOpacity(0.0);
+    } else {
+        s1.SetOpacity(1.0);
+        s2.SetOpacity(phase - 1.0);
+    }
+}
+Plymouth.SetRefreshFunction(refresh_callback);
+
+fun progress_callback(duration, progress) {
+    if (progress < 0.05) progress = 0.05;
+    if (progress > 1.0) progress = 1.0;
+    w = Math.Int(bar_fg_img.GetWidth() * progress);
+    if (w < 4) w = 4;
+    scaled = bar_fg_img.Scale(w, bar_fg_img.GetHeight());
+    bar_fg_sprite.SetImage(scaled);
+}
+Plymouth.SetBootProgressFunction(progress_callback);
+progress_callback(0, 0.15);
+PLY_SCRIPT_EOF
+
+cat <<PLY_FB_EOF > "${PLY_INITRD}/themes/details/details.plymouth"
+[Plymouth Theme]
+Name=Details
+Description=Verbose fallback theme
+ModuleName=details
+PLY_FB_EOF
+
+cat <<PLY_TXT_EOF > "${PLY_INITRD}/themes/text/text.plymouth"
+[Plymouth Theme]
+Name=Text
+Description=${DISTRO_NAME} Text Fallback
+ModuleName=text
+PLY_TXT_EOF
+
+# Install ImagineOS graphical boot logo theme into OVERLAY_DIR (for installed OS & Live ISO!)
+OS_PLY_DIR="${OVERLAY_DIR}/usr/share/plymouth/themes/${DISTRO_ID}"
+mkdir -p "$OS_PLY_DIR" "${OVERLAY_DIR}/etc/plymouth" "${OVERLAY_DIR}/etc/dracut.conf.d"
+cp -a "${PLY_THEME_DIR}/." "$OS_PLY_DIR/"
+if [[ -n "$IM_CMD" ]]; then
+    "$IM_CMD" -size 720x105 "xc:${BG_COLOR}" \
+        -fill "#c084fc" -gravity north -pointsize 36 -annotate +0+12 "${DISTRO_NAME} ${DISTRO_VERSION}" \
+        -fill "${TEXT_COLOR}" -gravity north -pointsize 17 -annotate +0+64 "${DISTRO_TAGLINE}" \
+        "PNG32:${OS_PLY_DIR}/title.png"
+fi
+cat <<OS_PLY_CONF > "${OVERLAY_DIR}/etc/plymouth/plymouthd.conf"
+[Daemon]
+Theme=${DISTRO_ID}
+ShowDelay=0
+DeviceTimeout=8
+OS_PLY_CONF
+cat <<OS_DRACUT_CONF > "${OVERLAY_DIR}/etc/dracut.conf.d/10-imagineos-plymouth.conf"
+add_dracutmodules+=" plymouth "
+add_drivers+=" simpledrm "
+OS_DRACUT_CONF
+
+# Repack branding-overlay.tar.gz so installed systems get the custom ImagineOS Plymouth boot logo
+tar --owner=0 --group=0 \
+    --exclude='./etc/calamares' \
+    --exclude='./usr/local/bin/imagineos-installer' \
+    --exclude='./usr/share/applications/imagineos-installer.desktop' \
+    -czf "${DVD_DIR}/branding-overlay.tar.gz" -C "${OVERLAY_DIR}" .
+
+cp "${OVERLAY_DIR}/usr/lib/os-release" "${PLY_INITRD}/os-release"
+
+# Recolor Plymouth text.so hardcoded openSUSE green (#40ff00 / #106000 / #2e3436) to ImagineOS palette
+if [[ -f /usr/lib64/plymouth/text.so ]]; then
+    python3 - /usr/lib64/plymouth/text.so "${PLY_INITRD}/text.so" "${BG_COLOR}" "${BOOT_PURPLE_COLOR:-#cba6f7}" "#585b70" <<'PYPATCH'
+import sys, struct
+src, dst, bg_hex, fg_hex, dim_hex = sys.argv[1:6]
+def mov_edx(hex_c):
+    val = int(hex_c.lstrip('#'), 16)
+    return b'\xba' + struct.pack('<I', val)
+data = open(src, 'rb').read()
+replacements = [
+    (mov_edx('#2e3436'), mov_edx(bg_hex)),
+    (mov_edx('#40ff00'), mov_edx(fg_hex)),
+    (mov_edx('#106000'), mov_edx(dim_hex)),
+]
+matched = 0
+for old_b, new_b in replacements:
+    if old_b in data:
+        data = data.replace(old_b, new_b, 1)
+        matched += 1
+if matched == 3:
+    open(dst, 'wb').write(data)
+    print(f"[*] Recolored Plymouth text.so ({bg_hex} / {fg_hex} / {dim_hex})")
+else:
+    print(f"[!] Warning: text.so matched {matched}/3 color immediates; skipping patch")
+PYPATCH
+    chmod 755 "${PLY_INITRD}/text.so" 2>/dev/null || true
+fi
+
+echo ""
+echo "[+] Branding generation complete!"
+echo "    Shared KIWI overlay:      ${OVERLAY_DIR}"
+echo "    DVD inst-sys overlay:     ${INSTSYS_DIR}"
+echo "    DVD post-install archive: ${DVD_DIR}/branding-overlay.tar.gz"
