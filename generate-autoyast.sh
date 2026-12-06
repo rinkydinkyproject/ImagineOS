@@ -354,10 +354,14 @@ if [ -s "\$DAVINCI_FP" ]; then
     install -Dm644 "\$DAVINCI_FP" /opt/imagineos-extras/davinci-resolve.flatpak
 fi
 
-# 5c. Install rttx tiling terminal emulator 100% offline from staged ISO payload
+# 5c. Install rttx tiling terminal & RustDesk remote desktop 100% offline from staged ISO payload
 RTTX_RPM="\${STAGE_DIR}/extras/rttx.rpm"
 if [ -s "\$RTTX_RPM" ]; then
     rpm -Uvh --nodeps --nosignature "\$RTTX_RPM" || true
+fi
+RUSTDESK_RPM="\${STAGE_DIR}/extras/rustdesk-suse.rpm"
+if [ -s "\$RUSTDESK_RPM" ]; then
+    rpm -Uvh --nodeps --nosignature "\$RUSTDESK_RPM" || true
 fi
 
 # 5d. Install BentoPDF compiled static bundle into /opt/bentopdf 100% offline
@@ -410,6 +414,8 @@ gtk-update-icon-cache -f /usr/share/icons/hicolor 2>/dev/null || true
 # 7. Enable graphical target, NetworkManager, performance timers/daemons, and native openSUSE display-manager-legacy -> SDDM
 systemctl set-default graphical.target || true
 systemctl enable NetworkManager.service || true
+systemctl enable tailscaled.service 2>/dev/null || true
+systemctl enable rustdesk.service 2>/dev/null || true
 systemctl enable irqbalance.service 2>/dev/null || true
 systemctl enable fstrim.timer 2>/dev/null || true
 systemctl enable --force display-manager-legacy.service || true

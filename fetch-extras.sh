@@ -109,6 +109,17 @@ else
     echo "[*] Using cached rttx RPM: ${RTTX_RPM}"
 fi
 
+# Pre-fetch RustDesk native openSUSE RPM (rustdesk/rustdesk)
+RUSTDESK_RPM="${RPM_CACHE}/rustdesk-suse.rpm"
+if [[ "$REFRESH" -eq 1 || ! -s "$RUSTDESK_RPM" ]]; then
+    RUSTDESK_URL="$(resolve_github_asset "rustdesk/rustdesk" 'x86_64-suse\.rpm$' "https://github.com/rustdesk/rustdesk/releases/download/1.5.3/rustdesk-1.5.3-0.x86_64-suse.rpm")"
+    echo "[*] Downloading RustDesk openSUSE RPM: ${RUSTDESK_URL}"
+    curl -fL --retry 3 -o "${RUSTDESK_RPM}.tmp" "$RUSTDESK_URL"
+    mv "${RUSTDESK_RPM}.tmp" "$RUSTDESK_RPM"
+else
+    echo "[*] Using cached RustDesk openSUSE RPM: ${RUSTDESK_RPM}"
+fi
+
 # Pre-fetch browser extensions for offline & zero-interaction pre-installation (uBlock Origin, Bitwarden, SponsorBlock)
 EXT_LW_DIR="${CACHE_DIR}/extensions/librewolf"
 EXT_CR_DIR="${CACHE_DIR}/extensions/chromium"

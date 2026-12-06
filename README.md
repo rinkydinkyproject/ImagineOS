@@ -16,9 +16,28 @@ Tailscale support & Rustdesk are also included as alternative remote desktop and
 - **Productivity & Creative**: **Euro-Office**, **BentoPDF** (100% offline local desktop app), **ArtCraft Launcher** (AppImage), and **DaVinci Resolve Flatpak** meta-installer *(note: DaVinci Resolve menu icons appear as placeholders ONLY until DaVinci Resolve itself is installed via the bundled Flatpak installer)*.
 - **Gaming Stack**: **Steam**, **Lutris (`0.5.23+`)**, **MangoHud** (32/64-bit), **Goverlay**, **GameMode**, **Wine-Staging**, **Winetricks**, **ProtonUp-Qt** + native **`protonup-rs`**, 32/64-bit Mesa Vulkan.
 - **Performance & Hardware-Aware Tuning**: `zstd` ZRAM swap (`zram-generator`), desktop/gaming sysctls (`vm.swappiness=10`, `vm.max_map_count=2147483642`, `kernel.split_lock_mitigate=0`, BBR + FQ networking, raised inotify limits), NVMe/SSD/HDD I/O scheduler udev rules, `irqbalance`, `fstrim.timer`, and automatic hardware-conditional kernel parameters (AMD Ryzen desktop stability & `amd_pstate=active`, AMD GPU overdrive unlock, NVIDIA Wayland KMS/fbdev, low-latency USB audio & NVMe—without affecting Intel/laptop sleep or VMs).
-- **Apps, Packages & Security**: **Myrlyn** (RPM GUI), **Bazaar** (Flatpak Store), **Pure Qt6 GUI System Updater** (no terminal), **Gear Lever** + native FUSE2/FUSE3 AppImage support, **Proton VPN**, **`rttx`** tiling terminal + **Konsole**, **43 pre-trusted RPM repositories** (Slowroll + Packman Full + Tiers 1–3), and **10 verified Flatpak remotes**.
+- **Apps, Packages & Security**: **Myrlyn** (RPM GUI), **Bazaar** (Flatpak Store), **Pure Qt6 GUI System Updater** (no terminal), **Gear Lever** + native FUSE2/FUSE3 AppImage support, **Proton VPN**, **Tailscale** (+ **Trayscale** GUI), **RustDesk** (open-source remote desktop), **`rttx`** tiling terminal + **Konsole**, **43 pre-trusted RPM repositories** (Slowroll + Packman Full + Tiers 1–3), and **10 verified Flatpak remotes**.
 
-## Verifying & Reassembling GitHub Release ISOs
+## Easy 1-Command ISO Download (Automatic Join & Verify)
+No need to download individual parts manually—use the ImagineOS ISO Downloader to automatically fetch the latest release, verify the GPG signature & SHA-256 checksum, reassemble the single `.iso`, and clean up temporary chunks:
+
+### Linux / macOS (1-Line Terminal)
+```bash
+curl -fsSL https://raw.githubusercontent.com/rinkydinkyproject/ImagineOS/main/tools/download-imagineos.sh | bash
+```
+
+### Windows 10 / 11 (1-Line PowerShell)
+```powershell
+irm https://raw.githubusercontent.com/rinkydinkyproject/ImagineOS/main/tools/download-imagineos.ps1 | iex
+```
+
+### Cross-Platform GUI Downloader (Linux / macOS / Windows)
+Download and run [`tools/imagineos-downloader.py`](tools/imagineos-downloader.py) (uses Python 3 standard library only—no `pip install` needed; opens a GUI window automatically or runs with `--cli`):
+```bash
+python3 imagineos-downloader.py
+```
+
+## Manual Verification & Reassembly (Advanced)
 Because GitHub Releases caps individual assets at 2 GiB, ISOs are split into ~1.9 GB `.part.XX` chunks alongside a GPG-signed `SHA256SUMS.txt`.
 
 ### Linux / macOS
@@ -74,6 +93,8 @@ ImagineOS builds on the incredible work of these open-source projects and commun
 | **Bazaar** | Flatpak App Store | https://github.com/kolunmi/bazaar |
 | **Gear Lever** | AppImage Manager | https://github.com/mijorus/gearlever |
 | **Proton VPN** | VPN Client | https://protonvpn.com/ · https://github.com/ProtonVPN/proton-vpn-gtk-app |
+| **Tailscale & Trayscale** | Mesh VPN & System Tray GUI | https://tailscale.com/ · https://github.com/tailscale/tailscale · https://github.com/DeedleFake/trayscale |
+| **RustDesk** | Open-Source Remote Desktop | https://rustdesk.com/ · https://github.com/rustdesk/rustdesk |
 | **rttx** | Rust/GTK4 Tiling Terminal | https://github.com/IllyaYalovyy/rttx |
 | **Lutris** | Open Gaming Platform | https://lutris.net/ · https://github.com/lutris/lutris |
 | **ProtonUp-Qt** | Compatibility Tool Manager | https://github.com/DavidoTek/ProtonUp-Qt |

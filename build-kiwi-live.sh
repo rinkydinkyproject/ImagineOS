@@ -26,6 +26,9 @@ done
 if [[ -s "${PROJECT_DIR}/cache/rpms/rttx.rpm" ]]; then
     cp -f "${PROJECT_DIR}/cache/rpms/rttx.rpm" "${STAGED_EXTRAS}/rttx.rpm"
 fi
+if [[ -s "${PROJECT_DIR}/cache/rpms/rustdesk-suse.rpm" ]]; then
+    cp -f "${PROJECT_DIR}/cache/rpms/rustdesk-suse.rpm" "${STAGED_EXTRAS}/rustdesk-suse.rpm"
+fi
 if [[ -d "${PROJECT_DIR}/cache/extensions" ]]; then
     cp -a "${PROJECT_DIR}/cache/extensions" "${STAGED_EXTRAS}/extensions"
 fi

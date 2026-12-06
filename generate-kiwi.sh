@@ -213,6 +213,9 @@ fi
 if [ -s /tmp/imagineos-extras/rttx.rpm ]; then
     rpm -Uvh --nodeps --nosignature /tmp/imagineos-extras/rttx.rpm || true
 fi
+if [ -s /tmp/imagineos-extras/rustdesk-suse.rpm ]; then
+    rpm -Uvh --nodeps --nosignature /tmp/imagineos-extras/rustdesk-suse.rpm || true
+fi
 if [ -s /tmp/imagineos-extras/bentopdf-dist.zip ]; then
     rm -rf /opt/bentopdf && mkdir -p /opt/bentopdf
     unzip -q /tmp/imagineos-extras/bentopdf-dist.zip -d /opt/bentopdf || true
@@ -269,6 +272,8 @@ chmod 644 /usr/lib/os-release
 echo "${LIVE_HOSTNAME}" > /etc/hostname
 systemctl set-default graphical.target
 systemctl enable NetworkManager.service
+systemctl enable tailscaled.service 2>/dev/null || true
+systemctl enable rustdesk.service 2>/dev/null || true
 systemctl enable irqbalance.service 2>/dev/null || true
 systemctl enable fstrim.timer 2>/dev/null || true
 systemctl enable --force sddm.service

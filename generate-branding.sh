@@ -1463,6 +1463,7 @@ flatpak remote-add --system --if-not-exists webkit-sdk https://software.igalia.c
 flatpak install --system -y --noninteractive flathub io.github.kolunmi.Bazaar || true
 flatpak install --system -y --noninteractive flathub net.davidotek.pupgui2 || true
 flatpak install --system -y --noninteractive flathub it.mijorus.gearlever || true
+flatpak install --system -y --noninteractive flathub dev.deedles.Trayscale || true
 
 # Install bundled DaVinci Resolve Flatpak meta-installer (night199uk/resolve-flatpak)
 if [ -s /opt/imagineos-extras/davinci-resolve.flatpak ]; then

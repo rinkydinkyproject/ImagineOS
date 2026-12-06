@@ -139,6 +139,9 @@ fi
 if [[ -s "${PROJECT_DIR}/cache/rpms/rttx.rpm" ]]; then
     cp "${PROJECT_DIR}/cache/rpms/rttx.rpm" "${ISO_OVERLAY}/imagineos-extras/rttx.rpm"
 fi
+if [[ -s "${PROJECT_DIR}/cache/rpms/rustdesk-suse.rpm" ]]; then
+    cp "${PROJECT_DIR}/cache/rpms/rustdesk-suse.rpm" "${ISO_OVERLAY}/imagineos-extras/rustdesk-suse.rpm"
+fi
 if [[ -d "${PROJECT_DIR}/cache/extensions" ]]; then
     cp -a "${PROJECT_DIR}/cache/extensions" "${ISO_OVERLAY}/imagineos-extras/extensions"
 fi

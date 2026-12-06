@@ -21,6 +21,13 @@ GPG_HOME="${GPG_HOME:-$HOME/.gnupg-imagineos-release}"
 GPG_SIGNER="${GPG_SIGNER:-releases@imagineos.net}"
 STATE_DIR="${STATE_DIR:-$HOME/.imagineos-release-state}"
 SPLIT_CHUNK_SIZE="${SPLIT_CHUNK_SIZE:-1900M}"
+# Optional full unsplit ISO mirror (e.g., SourceForge rsync over SSH):
+#   SOURCEFORGE_DEST="user@frs.sourceforge.net:/home/frs/project/imagineos"
+#   MIRROR_BASE_URL="https://sourceforge.net/projects/imagineos/files"
+#   MIRROR_MODE="keep3"   # "keep3" keeps up to 3 versions per edition (6 ISOs); "latest" overwrites latest filenames
+SOURCEFORGE_DEST="${SOURCEFORGE_DEST:-}"
+MIRROR_BASE_URL="${MIRROR_BASE_URL:-}"
+MIRROR_MODE="${MIRROR_MODE:-keep3}"
 
 TARGET="both"
 FROM_EXISTING=0
@@ -324,7 +331,7 @@ ${ISO_TABLE}
 - **Productivity & Creative**: **Euro-Office**, **BentoPDF** (100% offline local desktop app), **ArtCraft Launcher** (AppImage), and **DaVinci Resolve Flatpak** meta-installer *(note: DaVinci Resolve menu icons appear as placeholders ONLY until DaVinci Resolve is installed via the bundled Flatpak installer)*.
 - **Gaming Stack**: **Steam**, **Lutris (\`0.5.23+\`)**, **MangoHud** (32/64-bit), **Goverlay**, **GameMode**, **Wine-Staging**, **Winetricks**, **ProtonUp-Qt** + native **\`protonup-rs\`**, 32/64-bit Mesa Vulkan.
 - **Performance & Hardware-Aware Tuning**: \`zstd\` ZRAM swap, gaming/desktop sysctls (\`vm.swappiness=10\`, \`vm.max_map_count=2147483642\`, \`kernel.split_lock_mitigate=0\`, BBR+FQ), NVMe/SSD/HDD I/O schedulers, \`irqbalance\`, \`fstrim.timer\`, and automatic hardware-conditional AMD/NVIDIA/bare-metal kernel tuning.
-- **System, Apps & Security**: Pure Qt6 **GUI System Updater** (no terminal), **Myrlyn** (RPM GUI), **Bazaar** (Flatpak Store), **Gear Lever** + native FUSE2/FUSE3 **AppImage** support, official **Proton VPN** + OpenVPN/WireGuard, **\`rttx\`** tiling terminal + **Konsole**.
+- **System, Apps & Security**: Pure Qt6 **GUI System Updater** (no terminal), **Myrlyn** (RPM GUI), **Bazaar** (Flatpak Store), **Gear Lever** + native FUSE2/FUSE3 **AppImage** support, official **Proton VPN** + OpenVPN/WireGuard, **Tailscale** (+ **Trayscale** GUI), **RustDesk** remote desktop, **\`rttx\`** tiling terminal + **Konsole**.
 - **Software Ecosystem**: **43 pre-trusted RPM repositories** (Slowroll, Packman Full, Tiers 1–3 with conflict-free priorities & pre-imported GPG keys) and **10 verified Flatpak remotes**.
 
 ## Changelog
@@ -333,7 +340,20 @@ ${CHANGELOG_TOP}
 ### Commits in This Release
 ${GIT_LOG}
 
-## Download, Reassemble & Verify (GPG + SHA-256)
+## Easy 1-Command Download (Recommended — Auto-Join & Verify)
+No need to download split parts manually:
+
+- **Linux / macOS**:
+  \`\`\`bash
+  curl -fsSL https://raw.githubusercontent.com/rinkydinkyproject/ImagineOS/main/tools/download-imagineos.sh | bash
+  \`\`\`
+- **Windows 10/11 (PowerShell)**:
+  \`\`\`powershell
+  irm https://raw.githubusercontent.com/rinkydinkyproject/ImagineOS/main/tools/download-imagineos.ps1 | iex
+  \`\`\`
+- **Cross-Platform GUI / CLI Tool**: Download \`imagineos-downloader.py\` from this release and run \`python3 imagineos-downloader.py\`.
+
+## Manual Download, Reassemble & Verify (GPG + SHA-256)
 Because GitHub Releases caps individual files at 2 GiB, each ISO is split into ~1.9 GB \`.part.XX\` files. Download all \`.part.*\` files for your chosen edition plus \`SHA256SUMS.txt\`, \`SHA256SUMS.txt.asc\`, \`IMAGINEOS-RELEASE-KEY.asc\`, and \`assemble-and-verify.sh\` into the same folder.
 
 **Release Signing Key Fingerprint**: \`${GPG_FPR}\`
@@ -363,9 +383,28 @@ ASSETS=(
     "${STAGE_DIR}/IMAGINEOS-RELEASE-KEY.asc"
     "${STAGE_DIR}/assemble-and-verify.sh"
 )
+if [[ -f "${PROJECT_DIR}/tools/imagineos-downloader.py" ]]; then
+    ASSETS+=("${PROJECT_DIR}/tools/imagineos-downloader.py")
+fi
 for p in "${STAGE_DIR}"/*.iso.part.*; do
     ASSETS+=("$p")
 done
+
+# Optional: sync unsplit full ISO(s) to SourceForge mirror (rsync over SSH, no 2 GiB cap!)
+if [[ -n "$SOURCEFORGE_DEST" && "$DRY_RUN" -eq 0 ]]; then
+    echo "[*] Syncing full unsplit ISO(s) to SourceForge mirror (${SOURCEFORGE_DEST})..."
+    for iso in "${ISOS[@]}"; do
+        base="$(basename "$iso")"
+        if [[ "$MIRROR_MODE" == "latest" ]]; then
+            target_name="ImagineOS-latest-DVD-USB-x86_64.iso"
+            [[ "$base" == *"-Live-"* ]] && target_name="ImagineOS-latest-Live-x86_64.iso"
+            rsync -avP -e ssh "$iso" "${SOURCEFORGE_DEST%/}/latest/${target_name}" || true
+        else
+            rsync -avP -e ssh "$iso" "${SOURCEFORGE_DEST%/}/${RELEASE_TAG}/${base}" || true
+        fi
+    done
+    rsync -avP -e ssh "$SUMS_FILE" "${STAGE_DIR}/SHA256SUMS.txt.asc" "${STAGE_DIR}/IMAGINEOS-RELEASE-KEY.asc" "${SOURCEFORGE_DEST%/}/${RELEASE_TAG}/" || true
+fi
 
 if [[ "$DRY_RUN" -eq 1 ]]; then
     echo ""
