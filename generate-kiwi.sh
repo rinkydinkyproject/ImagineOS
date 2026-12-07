@@ -37,13 +37,12 @@ DISTRO_VENDOR_XML="$(xml_esc "$DISTRO_VENDOR")"
 DISTRO_TAGLINE_XML="$(xml_esc "$DISTRO_TAGLINE")"
 
 
-# Self-healing build-time check: if upstream update-slowroll temporarily ships broken Mesa-dri 26.2.8-1.2
-# without libSPIRV-Tools-2026.5~rc1.so, prefer slowroll-oss (99) over slowroll-update (100) during KIWI build only.
-# The installed system overlay still configures slowroll-update at priority 80 with NO package locks!
+# Generic Self-Healing build-time check: if upstream update-slowroll currently has ANY
+# "nothing provides" mid-sync dependency lag, prefer slowroll-oss (99) over slowroll-update (100)
+# during this KIWI build ONLY. Installed systems still get slowroll-update at priority 80 with ZERO locks!
 KIWI_SLOWROLL_UPDATE_PRIO="80"
-if zypper --non-interactive --no-refresh se -s -x Mesa-dri 2>/dev/null | grep -q "26.2.8-1.2" && \
-   ! zypper --non-interactive --no-refresh se --provides "libSPIRV-Tools-2026.5~rc1.so()(64bit)" >/dev/null 2>&1; then
-    echo "[*] Upstream Slowroll mid-sync detected; setting KIWI build-time slowroll-update priority=100 (installed OS remains 80, unpinned)."
+if zypper --non-interactive --no-refresh dup --dry-run 2>&1 | grep -qi "nothing provides"; then
+    echo "[Self-Heal] Upstream Slowroll mid-sync detected (missing provider in update-slowroll); setting KIWI build-time slowroll-update priority=100 (installed OS remains 80, unpinned)."
     KIWI_SLOWROLL_UPDATE_PRIO="100"
 fi
 

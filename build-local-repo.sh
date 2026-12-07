@@ -60,13 +60,6 @@ $ZYP ar --priority 105 "https://download.opensuse.org/repositories/games:/tools/
 $ZYP ar --priority 105 --no-gpgcheck "https://rpm.librewolf.net/" librewolf
 $ZYP refresh
 
-# Self-healing build-time guard: if upstream Slowroll update-slowroll temporarily ships
-# Mesa-dri 26.2.8-1.2 before libSPIRV-Tools-2026.5~rc1.so is synced, skip ONLY that broken
-# build-time candidate in the temporary solver root (installed OS is NEVER pinned).
-if ! $ZYP se --provides "libSPIRV-Tools-2026.5~rc1.so()(64bit)" >/dev/null 2>&1; then
-    echo "[*] Upstream Slowroll mid-sync detected (libSPIRV-Tools-2026.5~rc1.so missing); using repo-oss Mesa-dri 26.2.8-1.1 for this build only..."
-    $ZYP al "Mesa-dri = 26.2.8-1.2" "Mesa-dri-32bit = 26.2.8-1.2" >/dev/null 2>&1 || true
-fi
 $ZYP addlock 'MicroOS-release*' 'patterns-microos-*' || true
 
 # Build full install list matching AutoYaST software selection
@@ -83,6 +76,42 @@ for pat in "${DISTRO_PATTERNS[@]}"; do
 done
 for pkg in "${DISTRO_PACKAGES[@]}"; do
     INSTALL_ARGS+=("${pkg}")
+done
+
+# Generic Self-Healing Upstream Mid-Sync Guard (temporary solver root ONLY — installed OS is NEVER pinned!)
+# Probes zypper --dry-run up to 3 passes; if ANY upstream repo temporarily ships a package whose
+# dependency hasn't synced yet ("nothing provides ... needed by the to be installed <pkg>-<ver>-<rel>"),
+# excludes ONLY that exact broken <pkg> = <ver>-<rel> build candidate so zypper cleanly falls back to
+# the working version in repo-oss / prior snapshot. Automatically pulls the new build once synced!
+for _pass in 1 2 3; do
+    PROBE_OUT="$($ZYP --non-interactive in --dry-run "${INSTALL_ARGS[@]}" 2>&1 || true)"
+    BROKEN_LOCKS="$(python3 - "$PROBE_OUT" <<'PYPROBE'
+import re, sys
+txt = sys.argv[1]
+seen = []
+for m in re.finditer(r"nothing provides [^\n]+ needed by the to be installed ([^\s]+)", txt):
+    nevra = m.group(1).strip().rstrip(".,;:")
+    # Strip trailing .arch (e.g., .x86_64, .i586, .noarch)
+    base = re.sub(r"\.(x86_64|i[356]86|noarch|aarch64)$", "", nevra)
+    parts = base.rsplit("-", 2)
+    if len(parts) == 3:
+        name, ver, rel = parts
+        lock = f"{name} = {ver}-{rel}"
+        if lock not in seen:
+            seen.append(lock)
+for l in seen:
+    print(l)
+PYPROBE
+)"
+    if [[ -z "$BROKEN_LOCKS" ]]; then
+        break
+    fi
+    echo "[Self-Heal] Upstream mid-sync detected (pass ${_pass}); skipping broken build-time candidate(s) only (installed OS remains unpinned):"
+    while IFS= read -r lk; do
+        [[ -n "$lk" ]] || continue
+        echo "            -> $lk"
+        $ZYP al "$lk" >/dev/null 2>&1 || true
+    done <<< "$BROKEN_LOCKS"
 done
 
 # Use --download-only so zypper computes exact closure and fetches any missing RPMs

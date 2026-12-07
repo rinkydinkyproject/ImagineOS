@@ -1351,18 +1351,57 @@ class ConflictResolutionDialog(QDialog):
                 "QFrame { background-color: #1e1e2e; border: 1px solid #43376e; border-radius: 8px; padding: 10px; }"
             )
             cl = QVBoxLayout(card)
-            plbl = QLabel(f"Conflict {idx}: {c.get('problem', '')}")
+            prob_txt = str(c.get("problem", ""))
+            is_midsync = "nothing provides" in prob_txt.lower()
+            plbl = QLabel(f"Conflict {idx}: {prob_txt}")
             plbl.setWordWrap(True)
             plbl.setStyleSheet("font-weight: bold; color: #f3ecff; border: none; padding: 0;")
             cl.addWidget(plbl)
 
+            if is_midsync:
+                hint = QLabel(
+                    "Upstream repo mid-sync detected — keeping the current package version is recommended; "
+                    "it will update automatically once the upstream mirror finishes syncing."
+                )
+                hint.setWordWrap(True)
+                hint.setStyleSheet("color: #a6e3a1; font-size: 9pt; border: none; padding: 2px 0 4px 0;")
+                cl.addWidget(hint)
+
+            sols = c.get("solutions", [])
+
+            def _sol_score(sol_obj):
+                t = str(sol_obj.get("text", "")).lower()
+                if "break " in t or "ignoring some of its dependencies" in t:
+                    return -100
+                if "deinstallation" in t or "remove " in t:
+                    return -20
+                if is_midsync and ("keep obsolete" in t or "do not install" in t or t.startswith("keep ")):
+                    return 50
+                if "keep obsolete" in t or "do not install" in t:
+                    return 20
+                return 10
+
+            best_idx = 0
+            if sols:
+                best_idx = max(range(len(sols)), key=lambda i: _sol_score(sols[i]))
+
             grp = QButtonGroup(self)
-            for s_idx, sol in enumerate(c.get("solutions", [])):
+            for s_idx, sol in enumerate(sols):
                 wrapped = "\n".join(textwrap.fill(ln, width=80) for ln in str(sol["text"]).splitlines())
-                rb = QRadioButton(f"Solution {sol['num']}: {wrapped}")
-                rb.setStyleSheet("color: #cdd6f4; border: none; padding: 2px;")
+                low = str(sol["text"]).lower()
+                badge = ""
+                if s_idx == best_idx and is_midsync:
+                    badge = "  [Recommended — safe mid-sync hold]"
+                elif "break " in low or "ignoring some of its dependencies" in low:
+                    badge = "  [Not recommended]"
+                rb = QRadioButton(f"Solution {sol['num']}: {wrapped}{badge}")
+                rb.setStyleSheet(
+                    "color: #a6e3a1; font-weight: 600; border: none; padding: 2px;"
+                    if (s_idx == best_idx and is_midsync)
+                    else ("color: #f38ba8; border: none; padding: 2px;" if "Not recommended" in badge else "color: #cdd6f4; border: none; padding: 2px;")
+                )
                 rb.setProperty("sol_num", str(sol["num"]))
-                if s_idx == 0:
+                if s_idx == best_idx:
                     rb.setChecked(True)
                 grp.addButton(rb)
                 cl.addWidget(rb)
