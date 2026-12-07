@@ -139,8 +139,11 @@ build_pkg "imagineos-tools" \
     "usr/share/applications/imagineos-cockpit.desktop" \
     "usr/share/applications/io.github.prateekmedia.appimagepool.desktop" \
     "usr/share/applications/am-gui.desktop" \
+    "usr/local/bin/imagineos-welcome" \
     "usr/local/bin/imagineos-install-codecs" \
     "usr/local/sbin/imagineos-install-codecs.sh" \
+    "usr/share/imagineos/changelog.json" \
+    "usr/share/applications/imagineos-welcome.desktop" \
     "usr/share/applications/imagineos-install-codecs.desktop" \
     "etc/xdg/autostart/imagineos-codecs-firstboot.desktop" \
     "usr/share/polkit-1/actions/org.imagineos.codecs.policy"

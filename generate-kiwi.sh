@@ -37,14 +37,97 @@ DISTRO_VENDOR_XML="$(xml_esc "$DISTRO_VENDOR")"
 DISTRO_TAGLINE_XML="$(xml_esc "$DISTRO_TAGLINE")"
 
 
-# Generic Self-Healing build-time check: if upstream update-slowroll currently has ANY
-# "nothing provides" mid-sync dependency lag, prefer slowroll-oss (99) over slowroll-update (100)
-# during this KIWI build ONLY. Installed systems still get slowroll-update at priority 80 with ZERO locks!
+# Generic Self-Healing build-time check: run an isolated non-root zypper --root dry-run
+# against the exact KIWI repositories & package list from distro.conf. If upstream
+# slowroll-update (priority 80) currently has ANY mid-sync dependency lag ("nothing provides" /
+# solver Problem), demote slowroll-update to priority 100 (below slowroll-oss 99) during this
+# KIWI build ONLY. config.sh still restores slowroll-update to priority 80 with ZERO locks on
+# installed systems!
 KIWI_SLOWROLL_UPDATE_PRIO="80"
-if zypper --non-interactive --no-refresh dup --dry-run 2>&1 | grep -qi "nothing provides"; then
-    echo "[Self-Heal] Upstream Slowroll mid-sync detected (missing provider in update-slowroll); setting KIWI build-time slowroll-update priority=100 (installed OS remains 80, unpinned)."
-    KIWI_SLOWROLL_UPDATE_PRIO="100"
+PROBE_ROOT="$(mktemp -d /tmp/kiwi-selfheal-XXXXXX)"
+mkdir -p "${PROBE_ROOT}/etc/zypp/repos.d"
+cat <<PROBE_REPOS > "${PROBE_ROOT}/etc/zypp/repos.d/probe.repo"
+[slowroll-oss]
+enabled=1
+autorefresh=1
+baseurl=http://download.opensuse.org/slowroll/repo/oss/
+gpgcheck=0
+priority=99
+
+[slowroll-non-oss]
+enabled=1
+autorefresh=1
+baseurl=http://download.opensuse.org/slowroll/repo/non-oss/
+gpgcheck=0
+priority=99
+
+[slowroll-update]
+enabled=1
+autorefresh=1
+baseurl=http://download.opensuse.org/update/slowroll/repo/oss/
+gpgcheck=0
+priority=80
+
+[openh264]
+enabled=1
+autorefresh=1
+baseurl=http://codecs.opensuse.org/openh264/openSUSE_Tumbleweed/
+gpgcheck=0
+priority=90
+
+[games-tools]
+enabled=1
+autorefresh=1
+baseurl=https://download.opensuse.org/repositories/games:/tools/openSUSE_Slowroll/
+gpgcheck=0
+priority=105
+
+[games]
+enabled=1
+autorefresh=1
+baseurl=https://download.opensuse.org/repositories/games/openSUSE_Slowroll/
+gpgcheck=0
+priority=105
+
+[emulators]
+enabled=1
+autorefresh=1
+baseurl=https://download.opensuse.org/repositories/Emulators/openSUSE_Slowroll/
+gpgcheck=0
+priority=105
+
+[multimedia-apps]
+enabled=1
+autorefresh=1
+baseurl=https://download.opensuse.org/repositories/multimedia:/apps/openSUSE_Slowroll/
+gpgcheck=0
+priority=105
+
+[librewolf]
+enabled=1
+autorefresh=1
+baseurl=https://rpm.librewolf.net/
+gpgcheck=0
+priority=105
+PROBE_REPOS
+
+PROBE_TARGETS=()
+for p in "${DISTRO_PATTERNS[@]}"; do
+    PROBE_TARGETS+=("pattern:${p}")
+done
+PROBE_TARGETS+=("${DISTRO_PACKAGES[@]}" "calamares" "dracut-kiwi-live")
+
+if zypper --root "$PROBE_ROOT" --non-interactive --no-gpg-checks refresh >/dev/null 2>&1; then
+    PROBE_OUT="$(zypper --root "$PROBE_ROOT" --non-interactive --no-gpg-checks install --dry-run --no-recommends "${PROBE_TARGETS[@]}" 2>&1 || true)"
+    if echo "$PROBE_OUT" | grep -Eqi "(nothing provides|cannot be provided|Problem:)"; then
+        echo "[Self-Heal] Upstream Slowroll mid-sync detected in KIWI solver probe:"
+        echo "$PROBE_OUT" | grep -Ei "(Problem:|nothing provides|cannot be provided)" | head -n 8
+        echo "[Self-Heal] Demoting KIWI build-time slowroll-update priority 80 -> 100 (installed OS remains 80, unpinned)."
+        KIWI_SLOWROLL_UPDATE_PRIO="100"
+    fi
 fi
+rm -rf "$PROBE_ROOT"
+
 
 cat <<XML_EOF > "${KIWI_DIR}/config.xml"
 <?xml version="1.0" encoding="utf-8"?>

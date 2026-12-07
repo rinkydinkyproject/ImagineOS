@@ -2432,6 +2432,24 @@ body.login-pf {
 .pf-v6-c-button.pf-m-primary:hover {
     background-color: #9333ea !important;
 }
+
+/* ImagineOS custom Cockpit login copy (removes "server" wording cleanly via pure CSS) */
+#login-note {
+    font-size: 0 !important;
+    line-height: 1.4;
+}
+#login-note::after {
+    content: "Log in with your ImagineOS Login.";
+    font-size: 1rem;
+    color: #d8b4fe;
+}
+#login-details label.control-label {
+    font-size: 0 !important;
+}
+#login-details label.control-label #server-name {
+    font-size: 0.9rem !important;
+    color: #c4b5e0 !important;
+}
 COCKPIT_CSS_EOF
 
 cat <<'COCKPIT_OVR_EOF' > "${OVERLAY_DIR}/usr/share/cockpit/branding/${DISTRO_ID}/css-overrides.css"
@@ -3176,33 +3194,122 @@ cat <<'CODECS_POL_EOF' > "${OVERLAY_DIR}/usr/share/polkit-1/actions/org.imagineo
 </policyconfig>
 CODECS_POL_EOF
 
-cat <<'CODECS_GUI_EOF' > "${OVERLAY_DIR}/usr/local/bin/imagineos-install-codecs"
+mkdir -p "${OVERLAY_DIR}/usr/share/imagineos"
+if [[ -f "${PROJECT_DIR}/website/changelog.json" ]]; then
+    cp -f "${PROJECT_DIR}/website/changelog.json" "${OVERLAY_DIR}/usr/share/imagineos/changelog.json"
+fi
+
+cat <<'WELCOME_GUI_EOF' > "${OVERLAY_DIR}/usr/local/bin/imagineos-welcome"
 #!/usr/bin/env python3
+"""ImagineOS Welcome, What's New Highlights & First-Boot Media Codecs Setup."""
+import html
+import json
 import os
 import shutil
 import subprocess
 import sys
 import time
-from PyQt6.QtCore import Qt, QThread, pyqtSignal
-from PyQt6.QtGui import QIcon, QPixmap
+from pathlib import Path
+
+from PyQt6.QtCore import Qt, QThread, QUrl, pyqtSignal
+from PyQt6.QtGui import QDesktopServices, QIcon, QPixmap
 from PyQt6.QtWidgets import (
     QApplication,
+    QCheckBox,
+    QFrame,
     QHBoxLayout,
     QLabel,
     QMainWindow,
     QPlainTextEdit,
     QProgressBar,
     QPushButton,
+    QScrollArea,
+    QTabWidget,
+    QTextBrowser,
     QVBoxLayout,
     QWidget,
 )
 
-MARKER = os.path.expanduser("~/.config/imagineos/codecs-prompted")
+STATE_FILE = Path(os.path.expanduser("~/.config/imagineos/welcome.json"))
+LEGACY_MARKER = Path(os.path.expanduser("~/.config/imagineos/codecs-prompted"))
+CHANGELOG_PATHS = [
+    Path("/usr/share/imagineos/changelog.json"),
+    Path("/opt/imagineos/changelog.json"),
+]
+WEB_CHANGELOG_URL = "https://rinkydinkyproject.github.io/ImagineOS/changelog.html"
+
+
+def is_live_session() -> bool:
+    return os.path.isdir("/run/overlay/rootfsbase") or os.path.isdir("/run/rootfsbase")
 
 
 def codecs_already_installed() -> bool:
-    r = subprocess.run(["rpm", "-q", "vlc-codecs"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-    return r.returncode == 0
+    try:
+        r = subprocess.run(
+            ["rpm", "-q", "vlc-codecs"],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            timeout=5,
+        )
+        return r.returncode == 0
+    except Exception:
+        return False
+
+
+def load_changelog() -> dict:
+    for p in CHANGELOG_PATHS:
+        if p.is_file():
+            try:
+                data = json.loads(p.read_text(encoding="utf-8"))
+                if isinstance(data, dict) and data.get("releases"):
+                    return data
+            except Exception:
+                pass
+    return {
+        "project": "ImagineOS",
+        "releases": [
+            {
+                "version": "0.9",
+                "tag": "v0.9",
+                "date": "",
+                "channel": "Beta",
+                "title": "Welcome to ImagineOS",
+                "summary": "KDE Plasma 6 desktop built on openSUSE Slowroll with curated apps and automatic updates.",
+                "highlights": [
+                    "Vector-crisp HD ImagineOS branding across desktop, login, Plymouth, and Cockpit",
+                    "Official GPG-signed ImagineOS RPM repository for seamless system updates",
+                    "Adaptive first-boot & x86-64-v3 performance optimization",
+                    "One-click optional Extra Media Codecs installer (Packman Essentials + OpenH264)",
+                ],
+                "sections": {},
+            }
+        ],
+    }
+
+
+def load_state() -> dict:
+    if STATE_FILE.is_file():
+        try:
+            data = json.loads(STATE_FILE.read_text(encoding="utf-8"))
+            if isinstance(data, dict):
+                return data
+        except Exception:
+            pass
+    return {
+        "last_seen_version": "",
+        "show_on_update": True,
+        "codecs_prompted": LEGACY_MARKER.exists(),
+    }
+
+
+def save_state(state: dict) -> None:
+    try:
+        STATE_FILE.parent.mkdir(parents=True, exist_ok=True)
+        STATE_FILE.write_text(json.dumps(state, indent=2) + "\n", encoding="utf-8")
+        if state.get("codecs_prompted"):
+            LEGACY_MARKER.write_text("done\n", encoding="utf-8")
+    except Exception:
+        pass
 
 
 class CodecInstallWorker(QThread):
@@ -3212,7 +3319,9 @@ class CodecInstallWorker(QThread):
 
     def run(self):
         try:
-            pkexec_bin = shutil.which("pkexec") or ("/usr/bin/pkexec" if os.path.exists("/usr/bin/pkexec") else None)
+            pkexec_bin = shutil.which("pkexec") or (
+                "/usr/bin/pkexec" if os.path.exists("/usr/bin/pkexec") else None
+            )
             if not pkexec_bin:
                 self.finished_install.emit(False, "pkexec not found.")
                 return
@@ -3237,115 +3346,422 @@ class CodecInstallWorker(QThread):
                     self.log_line.emit(line)
             rc = proc.wait()
             if rc == 0:
-                self.finished_install.emit(True, "Extra media codecs installed! VLC, browsers, and media players now support H.264/HEVC/AAC.")
+                self.finished_install.emit(
+                    True,
+                    "Extra media codecs installed! VLC, browsers, and media players now support H.264/HEVC/AAC.",
+                )
             else:
-                self.finished_install.emit(False, f"Codec installation cancelled or exited with code {rc}.")
+                self.finished_install.emit(
+                    False,
+                    f"Codec installation cancelled or exited with code {rc}.",
+                )
         except Exception as exc:
             self.finished_install.emit(False, str(exc))
 
 
-class CodecInstallerWindow(QMainWindow):
-    def __init__(self, first_boot=False):
+def build_changelog_html(changelog: dict) -> str:
+    section_colors = {
+        "Added": "#a855f7",
+        "Improved": "#38bdf8",
+        "Fixed": "#4ade80",
+        "Security & Licensing": "#fbbf24",
+    }
+    blocks = []
+    for idx, rel in enumerate(changelog.get("releases", [])):
+        ver = html.escape(str(rel.get("version", "")))
+        title = html.escape(str(rel.get("title", "")))
+        date = html.escape(str(rel.get("date", "")))
+        channel = html.escape(str(rel.get("channel", "Release")))
+        summary = html.escape(str(rel.get("summary", "")))
+        latest_badge = (
+            '<span style="background:#7c3aed;color:#fff;padding:2px 8px;border-radius:10px;font-size:8.5pt;font-weight:bold;margin-left:8px;">LATEST</span>'
+            if idx == 0
+            else ""
+        )
+        parts = [
+            '<div style="background:#17122a;border:1px solid #352a5c;border-radius:10px;padding:14px 16px;margin-bottom:14px;">',
+            f'<div style="margin-bottom:6px;"><span style="font-size:12.5pt;font-weight:bold;color:#f3e8ff;">ImagineOS {ver}</span>'
+            f'{latest_badge}'
+            f'<span style="color:#a79bc4;font-size:9pt;margin-left:10px;">{channel}'
+            + (f" · {date}" if date else "")
+            + "</span></div>",
+        ]
+        if title:
+            parts.append(f'<div style="color:#d8b4fe;font-weight:600;margin-bottom:4px;">{title}</div>')
+        if summary:
+            parts.append(f'<div style="color:#c4b5e0;font-size:9.5pt;margin-bottom:10px;">{summary}</div>')
+
+        sections = rel.get("sections") or {}
+        for sec_name, items in sections.items():
+            if not items:
+                continue
+            color = section_colors.get(sec_name, "#c084fc")
+            parts.append(
+                f'<div style="color:{color};font-weight:bold;font-size:9.5pt;margin-top:8px;margin-bottom:4px;">{html.escape(str(sec_name))}</div>'
+            )
+            parts.append('<ul style="margin:0 0 6px 18px;padding:0;color:#e6e1f5;font-size:9.5pt;">')
+            for item in items:
+                parts.append(f'<li style="margin-bottom:3px;">{html.escape(str(item))}</li>')
+            parts.append("</ul>")
+        parts.append("</div>")
+        blocks.append("".join(parts))
+
+    return (
+        '<html><body style="background-color:#120e21;color:#e6e1f5;font-family:\'Noto Sans\',sans-serif;margin:8px;">'
+        + "".join(blocks)
+        + "</body></html>"
+    )
+
+
+class WelcomeSetupWindow(QMainWindow):
+    def __init__(self, changelog: dict, state: dict, first_boot: bool = False, focus_codecs: bool = False):
         super().__init__()
+        self.changelog = changelog
+        self.state = state
         self.first_boot = first_boot
         self._worker = None
-        self.setWindowTitle("ImagineOS — Install Extra Media Codecs")
-        self.resize(620, 340)
+
+        releases = changelog.get("releases") or []
+        self.latest = releases[0] if releases else {}
+        self.latest_ver = str(self.latest.get("version", "0.9"))
+        self.codecs_installed = codecs_already_installed()
+
+        self.setWindowTitle(f"ImagineOS {self.latest_ver} — Welcome & What's New")
+        self.resize(740, 640)
+        self.setMinimumSize(640, 520)
+
         for icon_path in ("/usr/share/pixmaps/imagineos-start.png", "/usr/share/pixmaps/distributor-logo.png"):
             if os.path.exists(icon_path):
                 self.setWindowIcon(QIcon(icon_path))
                 break
 
         self.setStyleSheet("""
-            QMainWindow, QWidget { background-color: #1e1e2e; color: #e6e1f5; font-family: "Noto Sans", sans-serif; font-size: 10pt; }
-            QPushButton { background-color: #2a2146; color: #f3ecff; border: 1px solid #43376e; border-radius: 6px; padding: 8px 15px; font-weight: 600; }
-            QPushButton:hover { background-color: #3b2672; border-color: #a855f7; }
-            QPushButton#primaryBtn { background-color: #7c3aed; color: #ffffff; border: 1px solid #a855f7; }
-            QPushButton#primaryBtn:hover { background-color: #8b5cf6; }
-            QPushButton:disabled { background-color: #242438; color: #6c7086; border-color: #313244; }
-            QProgressBar { background-color: #161128; border: 1px solid #342a57; border-radius: 6px; text-align: center; color: #ffffff; height: 20px; }
-            QProgressBar::chunk { background-color: #7c3aed; border-radius: 5px; }
-            QPlainTextEdit { background-color: #120e21; color: #c4b5e0; border: 1px solid #342a57; border-radius: 6px; font-family: "Hack", monospace; font-size: 9pt; }
+            QMainWindow, QWidget {
+                background-color: #1a162b;
+                color: #ede9fe;
+                font-family: "Noto Sans", sans-serif;
+                font-size: 10pt;
+            }
+            QFrame#card {
+                background-color: #211b38;
+                border: 1px solid #3c2f68;
+                border-radius: 10px;
+            }
+            QFrame#codecCard {
+                background-color: #1e1936;
+                border: 1px solid #5b3fa8;
+                border-radius: 10px;
+            }
+            QTabWidget::pane {
+                border: 1px solid #352a5c;
+                border-radius: 8px;
+                background-color: #161226;
+                padding: 4px;
+            }
+            QTabBar::tab {
+                background-color: #221c3a;
+                color: #b9add6;
+                border: 1px solid #352a5c;
+                border-bottom: none;
+                border-top-left-radius: 7px;
+                border-top-right-radius: 7px;
+                padding: 7px 16px;
+                margin-right: 4px;
+                font-weight: 600;
+            }
+            QTabBar::tab:selected {
+                background-color: #7c3aed;
+                color: #ffffff;
+                border-color: #a855f7;
+            }
+            QPushButton {
+                background-color: #2a2146;
+                color: #f3ecff;
+                border: 1px solid #493b7a;
+                border-radius: 6px;
+                padding: 7px 14px;
+                font-weight: 600;
+            }
+            QPushButton:hover {
+                background-color: #3b2672;
+                border-color: #a855f7;
+            }
+            QPushButton#primaryBtn {
+                background-color: #7c3aed;
+                color: #ffffff;
+                border: 1px solid #a855f7;
+                padding: 8px 16px;
+            }
+            QPushButton#primaryBtn:hover {
+                background-color: #8b5cf6;
+            }
+            QPushButton#linkBtn {
+                background-color: transparent;
+                color: #c084fc;
+                border: 1px solid #493b7a;
+                padding: 5px 11px;
+                font-size: 9.2pt;
+            }
+            QPushButton#linkBtn:hover {
+                background-color: #2c214f;
+                color: #e9d5ff;
+            }
+            QPushButton:disabled {
+                background-color: #242138;
+                color: #6c6885;
+                border-color: #322e4a;
+            }
+            QProgressBar {
+                background-color: #130f24;
+                border: 1px solid #3c2f68;
+                border-radius: 6px;
+                text-align: center;
+                color: #ffffff;
+                height: 20px;
+            }
+            QProgressBar::chunk {
+                background-color: #7c3aed;
+                border-radius: 5px;
+            }
+            QPlainTextEdit, QTextBrowser {
+                background-color: #120e21;
+                color: #d8cef2;
+                border: 1px solid #342a57;
+                border-radius: 6px;
+            }
+            QPlainTextEdit {
+                font-family: "Hack", "DejaVu Sans Mono", monospace;
+                font-size: 8.8pt;
+            }
+            QCheckBox {
+                color: #c4b5e0;
+                spacing: 8px;
+            }
+            QScrollArea {
+                border: none;
+                background-color: transparent;
+            }
         """)
 
         central = QWidget()
         self.setCentralWidget(central)
-        layout = QVBoxLayout(central)
-        layout.setContentsMargins(20, 18, 20, 18)
-        layout.setSpacing(12)
+        root = QVBoxLayout(central)
+        root.setContentsMargins(18, 16, 18, 16)
+        root.setSpacing(12)
 
+        # Header
         hdr = QHBoxLayout()
+        hdr.setSpacing(12)
         logo = QLabel()
         for icon_path in ("/usr/share/pixmaps/imagineos-start.png", "/usr/share/pixmaps/distributor-logo.png"):
             if os.path.exists(icon_path):
-                logo.setPixmap(QPixmap(icon_path).scaled(46, 46, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation))
+                logo.setPixmap(
+                    QPixmap(icon_path).scaled(
+                        52,
+                        52,
+                        Qt.AspectRatioMode.KeepAspectRatio,
+                        Qt.TransformationMode.SmoothTransformation,
+                    )
+                )
                 break
         hdr.addWidget(logo)
-        tb = QVBoxLayout()
-        t = QLabel("Install Extra Media Codecs")
-        t.setStyleSheet("font-size: 14pt; font-weight: bold; color: #e9d5ff;")
-        self.status_lbl = QLabel("Optional patented multimedia codecs (H.264, HEVC, AAC, VLC & FFmpeg)")
-        self.status_lbl.setStyleSheet("color: #b9add6;")
-        tb.addWidget(t)
-        tb.addWidget(self.status_lbl)
-        hdr.addLayout(tb, 1)
-        layout.addLayout(hdr)
 
-        desc = QLabel(
-            "To keep ImagineOS installation ISOs clean of software-patented codecs, patented multimedia codecs "
-            "(vlc-codecs, Packman Essentials FFmpeg/GStreamer plugins, and Cisco OpenH264) are installed on demand "
-            "from your configured repositories. You can also run this anytime from the Application Menu."
+        title_col = QVBoxLayout()
+        title_col.setSpacing(2)
+        heading = QLabel("Welcome to ImagineOS")
+        heading.setStyleSheet("font-size: 16pt; font-weight: bold; color: #f5f3ff;")
+        date_str = str(self.latest.get("date", "")).strip()
+        channel_str = str(self.latest.get("channel", "Beta")).strip()
+        sub_text = f"Build {self.latest_ver}  ·  {channel_str}" + (f"  ·  {date_str}" if date_str else "")
+        sub = QLabel(sub_text)
+        sub.setStyleSheet("color: #c4b5fd; font-size: 9.8pt; font-weight: 600;")
+        title_col.addWidget(heading)
+        title_col.addWidget(sub)
+        hdr.addLayout(title_col, 1)
+        root.addLayout(hdr)
+
+        # Tabs
+        self.tabs = QTabWidget()
+        root.addWidget(self.tabs, 1)
+
+        # --- Tab 1: Welcome & Setup ---
+        tab1_scroll = QScrollArea()
+        tab1_scroll.setWidgetResizable(True)
+        tab1_content = QWidget()
+        tab1_content.setStyleSheet("background-color: #161226;")
+        t1 = QVBoxLayout(tab1_content)
+        t1.setContentsMargins(10, 10, 10, 10)
+        t1.setSpacing(12)
+
+        # Highlights card
+        hi_card = QFrame()
+        hi_card.setObjectName("card")
+        hi_lay = QVBoxLayout(hi_card)
+        hi_lay.setContentsMargins(16, 14, 16, 14)
+        hi_lay.setSpacing(8)
+
+        hi_top = QHBoxLayout()
+        hi_title = QLabel(f"What's New in ImagineOS {self.latest_ver}")
+        hi_title.setStyleSheet("font-size: 12pt; font-weight: bold; color: #e9d5ff; background: transparent;")
+        hi_top.addWidget(hi_title)
+        hi_top.addStretch(1)
+
+        full_btn = QPushButton("Detailed Changelog →")
+        full_btn.setObjectName("linkBtn")
+        full_btn.clicked.connect(lambda: self.tabs.setCurrentIndex(1))
+        hi_top.addWidget(full_btn)
+
+        web_btn = QPushButton("Open on Web ↗")
+        web_btn.setObjectName("linkBtn")
+        web_btn.clicked.connect(lambda: QDesktopServices.openUrl(QUrl(WEB_CHANGELOG_URL)))
+        hi_top.addWidget(web_btn)
+        hi_lay.addLayout(hi_top)
+
+        summary = str(self.latest.get("summary", "")).strip()
+        if summary:
+            sum_lbl = QLabel(summary)
+            sum_lbl.setWordWrap(True)
+            sum_lbl.setStyleSheet("color: #c4b5e0; font-size: 9.5pt; background: transparent;")
+            hi_lay.addWidget(sum_lbl)
+
+        highlights = self.latest.get("highlights") or []
+        for item in highlights[:7]:
+            row_lbl = QLabel(f"<span style='color:#a855f7;font-weight:bold;'>✦</span>&nbsp;&nbsp;{html.escape(str(item))}")
+            row_lbl.setWordWrap(True)
+            row_lbl.setTextFormat(Qt.TextFormat.RichText)
+            row_lbl.setStyleSheet("color: #f3ecff; font-size: 9.8pt; padding: 1px 0; background: transparent;")
+            hi_lay.addWidget(row_lbl)
+
+        t1.addWidget(hi_card)
+
+        # Extra Media Codecs Setup card
+        codec_card = QFrame()
+        codec_card.setObjectName("codecCard")
+        c_lay = QVBoxLayout(codec_card)
+        c_lay.setContentsMargins(16, 14, 16, 14)
+        c_lay.setSpacing(9)
+
+        c_top = QHBoxLayout()
+        c_title = QLabel("Extra Media Codecs Setup")
+        c_title.setStyleSheet("font-size: 11.5pt; font-weight: bold; color: #f3e8ff; background: transparent;")
+        c_top.addWidget(c_title)
+        c_top.addStretch(1)
+
+        self.codec_badge = QLabel()
+        self._refresh_codec_badge()
+        c_top.addWidget(self.codec_badge)
+        c_lay.addLayout(c_top)
+
+        self.codec_status_lbl = QLabel(
+            "Install optional patented multimedia codecs (H.264, HEVC, AAC, MP3, VLC & FFmpeg via Packman Essentials "
+            "and Cisco OpenH264). Kept separate from the base ISO for clean licensing — one click installs them anytime."
         )
-        desc.setWordWrap(True)
-        desc.setStyleSheet("color: #cdd6f4;")
-        layout.addWidget(desc)
+        self.codec_status_lbl.setWordWrap(True)
+        self.codec_status_lbl.setStyleSheet("color: #cfc6ea; font-size: 9.4pt; background: transparent;")
+        c_lay.addWidget(self.codec_status_lbl)
 
         self.progress = QProgressBar()
         self.progress.setRange(0, 100)
         self.progress.setValue(0)
         self.progress.setVisible(False)
-        layout.addWidget(self.progress)
+        c_lay.addWidget(self.progress)
 
         self.log_box = QPlainTextEdit()
         self.log_box.setReadOnly(True)
         self.log_box.setVisible(False)
-        self.log_box.setMaximumHeight(150)
-        layout.addWidget(self.log_box)
+        self.log_box.setMaximumHeight(130)
+        c_lay.addWidget(self.log_box)
 
-        row = QHBoxLayout()
-        self.details_btn = QPushButton("Show Details")
+        c_btns = QHBoxLayout()
+        self.details_btn = QPushButton("Show Output")
         self.details_btn.setCheckable(True)
         self.details_btn.setVisible(False)
         self.details_btn.toggled.connect(self.log_box.setVisible)
-        row.addWidget(self.details_btn)
-        row.addStretch(1)
+        c_btns.addWidget(self.details_btn)
+        c_btns.addStretch(1)
 
-        self.skip_btn = QPushButton("Not Now (Don't Ask Again)" if first_boot else "Close")
-        self.skip_btn.clicked.connect(self.on_skip)
-        row.addWidget(self.skip_btn)
+        self.install_btn = QPushButton(
+            "Reinstall / Refresh Codecs" if self.codecs_installed else "Install Extra Media Codecs"
+        )
+        self.install_btn.setObjectName("primaryBtn" if not self.codecs_installed else "")
+        self.install_btn.clicked.connect(self.on_install_codecs)
+        c_btns.addWidget(self.install_btn)
+        c_lay.addLayout(c_btns)
 
-        self.install_btn = QPushButton("Install Extra Codecs")
-        self.install_btn.setObjectName("primaryBtn")
-        self.install_btn.clicked.connect(self.on_install)
-        row.addWidget(self.install_btn)
-        layout.addLayout(row)
+        t1.addWidget(codec_card)
+        t1.addStretch(1)
+        tab1_scroll.setWidget(tab1_content)
+        self.tabs.addTab(tab1_scroll, "What's New & Setup")
 
-    def _mark_prompted(self):
-        os.makedirs(os.path.dirname(MARKER), exist_ok=True)
-        open(MARKER, "w").write("done\n")
+        # --- Tab 2: Detailed Changelog ---
+        tab2 = QWidget()
+        tab2.setStyleSheet("background-color: #161226;")
+        t2 = QVBoxLayout(tab2)
+        t2.setContentsMargins(8, 8, 8, 8)
+        t2.setSpacing(8)
 
-    def on_skip(self):
-        self._mark_prompted()
-        self.close()
+        browser = QTextBrowser()
+        browser.setOpenExternalLinks(True)
+        browser.setHtml(build_changelog_html(self.changelog))
+        t2.addWidget(browser, 1)
+        self.tabs.addTab(tab2, "Full Changelog")
 
-    def on_install(self):
-        self._mark_prompted()
+        # Footer
+        foot = QHBoxLayout()
+        self.show_updates_cb = QCheckBox("Show What's New after future updates")
+        self.show_updates_cb.setChecked(bool(self.state.get("show_on_update", True)))
+        self.show_updates_cb.toggled.connect(self._persist_preferences)
+        foot.addWidget(self.show_updates_cb)
+        foot.addStretch(1)
+
+        if shutil.which("imagineos-updater") or os.path.exists("/usr/local/bin/imagineos-updater"):
+            upd_btn = QPushButton("System Updater")
+            upd_btn.clicked.connect(self._open_updater)
+            foot.addWidget(upd_btn)
+
+        self.close_btn = QPushButton("Done")
+        self.close_btn.clicked.connect(self.close)
+        foot.addWidget(self.close_btn)
+        root.addLayout(foot)
+
+        if focus_codecs:
+            self.install_btn.setFocus()
+
+    def _refresh_codec_badge(self):
+        if self.codecs_installed:
+            self.codec_badge.setText("✓ Installed")
+            self.codec_badge.setStyleSheet(
+                "background:#14532d;color:#bbf7d0;border:1px solid #22c55e;"
+                "border-radius:10px;padding:2px 10px;font-size:8.8pt;font-weight:bold;"
+            )
+        else:
+            self.codec_badge.setText("Recommended on First Boot")
+            self.codec_badge.setStyleSheet(
+                "background:#3b1d7a;color:#e9d5ff;border:1px solid #a855f7;"
+                "border-radius:10px;padding:2px 10px;font-size:8.8pt;font-weight:bold;"
+            )
+
+    def _persist_preferences(self):
+        self.state["last_seen_version"] = self.latest_ver
+        self.state["show_on_update"] = self.show_updates_cb.isChecked()
+        self.state["codecs_prompted"] = True
+        save_state(self.state)
+
+    def _open_updater(self):
+        cmd = shutil.which("imagineos-updater") or "/usr/local/bin/imagineos-updater"
+        try:
+            subprocess.Popen([cmd], start_new_session=True)
+        except Exception:
+            pass
+
+    def on_install_codecs(self):
+        self._persist_preferences()
         self.install_btn.setEnabled(False)
-        self.skip_btn.setEnabled(False)
+        self.close_btn.setEnabled(False)
         self.progress.setVisible(True)
         self.details_btn.setVisible(True)
         self.progress.setValue(5)
-        self.status_lbl.setText("Authenticating and installing extra multimedia codecs...")
+        self.codec_status_lbl.setText("Authenticating and installing extra multimedia codecs...")
         w = CodecInstallWorker()
         w.progress.connect(self._on_progress)
         w.log_line.connect(self.log_box.appendPlainText)
@@ -3353,35 +3769,92 @@ class CodecInstallerWindow(QMainWindow):
         self._worker = w
         w.start()
 
-    def _on_progress(self, pct, msg):
+    def _on_progress(self, pct: int, msg: str):
         self.progress.setValue(pct)
-        self.status_lbl.setText(msg)
+        self.codec_status_lbl.setText(msg)
 
-    def _on_done(self, ok, msg):
+    def _on_done(self, ok: bool, msg: str):
         self.progress.setValue(100 if ok else 0)
-        self.status_lbl.setText(msg)
-        self.skip_btn.setText("Close")
-        self.skip_btn.setEnabled(True)
-        if not ok:
+        self.codec_status_lbl.setText(msg)
+        self.close_btn.setEnabled(True)
+        if ok:
+            self.codecs_installed = True
+            self._refresh_codec_badge()
+            self.install_btn.setText("Reinstall / Refresh Codecs")
+            self.install_btn.setObjectName("")
+            self.install_btn.setEnabled(True)
+        else:
             self.install_btn.setEnabled(True)
             self.details_btn.setChecked(True)
+
+    def closeEvent(self, event):
+        if self._worker is not None and self._worker.isRunning():
+            event.ignore()
+            return
+        self._persist_preferences()
+        event.accept()
+
+
+def should_show_on_autostart(changelog: dict, state: dict) -> bool:
+    if is_live_session():
+        return False
+    releases = changelog.get("releases") or []
+    latest_ver = str(releases[0].get("version", "")) if releases else ""
+    last_seen = str(state.get("last_seen_version", ""))
+    codecs_prompted = bool(state.get("codecs_prompted", False))
+    show_on_update = bool(state.get("show_on_update", True))
+
+    # Always show once on genuine first boot (never seen welcome and never prompted for codecs)
+    if not last_seen and not codecs_prompted:
+        return True
+    # Show on login after updating to a newer ImagineOS release if user kept updates popup enabled
+    if show_on_update and latest_ver and last_seen != latest_ver:
+        return True
+    return False
 
 
 if __name__ == "__main__":
     first_boot = "--first-boot" in sys.argv
+    focus_codecs = "--focus-codecs" in sys.argv
+    changelog = load_changelog()
+    state = load_state()
+
     if first_boot:
-        # Never prompt on Live CD, if already prompted, or if codecs are already installed
-        if os.path.isdir("/run/overlay/rootfsbase") or os.path.isdir("/run/rootfsbase"):
+        if not should_show_on_autostart(changelog, state):
             sys.exit(0)
-        if os.path.exists(MARKER) or codecs_already_installed():
-            sys.exit(0)
-        time.sleep(12)
+        time.sleep(10)
+
     app = QApplication(sys.argv)
-    win = CodecInstallerWindow(first_boot=first_boot)
+    win = WelcomeSetupWindow(
+        changelog=changelog,
+        state=state,
+        first_boot=first_boot,
+        focus_codecs=focus_codecs,
+    )
     win.show()
     sys.exit(app.exec())
-CODECS_GUI_EOF
+
+WELCOME_GUI_EOF
+chmod +x "${OVERLAY_DIR}/usr/local/bin/imagineos-welcome"
+
+cat <<'CODECS_WRAPPER_EOF' > "${OVERLAY_DIR}/usr/local/bin/imagineos-install-codecs"
+#!/usr/bin/env bash
+exec /usr/local/bin/imagineos-welcome --focus-codecs "$@"
+CODECS_WRAPPER_EOF
 chmod +x "${OVERLAY_DIR}/usr/local/bin/imagineos-install-codecs"
+
+cat <<'WELCOME_DESK_EOF' > "${OVERLAY_DIR}/usr/share/applications/imagineos-welcome.desktop"
+[Desktop Entry]
+Type=Application
+Name=ImagineOS Welcome & What's New
+GenericName=Welcome & Release Highlights
+Comment=View what's new in ImagineOS and install optional extra media codecs
+Exec=/usr/local/bin/imagineos-welcome
+Icon=imagineos-start
+Terminal=false
+Categories=System;Utility;
+StartupNotify=true
+WELCOME_DESK_EOF
 
 cat <<'CODECS_DESK_EOF' > "${OVERLAY_DIR}/usr/share/applications/imagineos-install-codecs.desktop"
 [Desktop Entry]
@@ -3399,10 +3872,10 @@ CODECS_DESK_EOF
 cat <<'CODECS_AUTO_EOF' > "${OVERLAY_DIR}/etc/xdg/autostart/imagineos-codecs-firstboot.desktop"
 [Desktop Entry]
 Type=Application
-Name=ImagineOS First-Boot Media Codecs Prompt
-Comment=Offers one-click installation of optional extra multimedia codecs on first boot
-Exec=/usr/local/bin/imagineos-install-codecs --first-boot
-Icon=applications-multimedia
+Name=ImagineOS Welcome & First-Boot Setup
+Comment=Shows What's New highlights and optional extra media codecs setup on first boot or after updates
+Exec=/usr/local/bin/imagineos-welcome --first-boot
+Icon=imagineos-start
 Terminal=false
 X-KDE-autostart-phase=2
 CODECS_AUTO_EOF
