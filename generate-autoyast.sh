@@ -383,6 +383,7 @@ AMGUI_APP="\${STAGE_DIR}/extras/am-gui.AppImage"
 if [ -s "\$AMGUI_APP" ]; then
     mkdir -p /opt/appimages
     install -Dm755 "\$AMGUI_APP" /opt/appimages/AM-GUI.AppImage
+    [ -x /usr/local/sbin/imagineos-setup-amgui.sh ] && /usr/local/sbin/imagineos-setup-amgui.sh /opt/appimages/AM-GUI.AppImage || true
 fi
 AM_TAR="\${STAGE_DIR}/extras/am-cli.tar.gz"
 if [ -s "\$AM_TAR" ]; then
@@ -454,6 +455,9 @@ systemctl enable NetworkManager.service || true
 systemctl enable tailscaled.service 2>/dev/null || true
 systemctl enable rustdesk.service 2>/dev/null || true
 systemctl enable cockpit.socket 2>/dev/null || true
+if command -v flatpak >/dev/null 2>&1; then
+    flatpak override --system --filesystem=xdg-config/gtk-4.0:ro --filesystem=xdg-config/gtk-3.0:ro --env=GTK_THEME=Breeze-Dark 2>/dev/null || true
+fi
 systemctl enable irqbalance.service 2>/dev/null || true
 systemctl enable fstrim.timer 2>/dev/null || true
 systemctl enable --force display-manager-legacy.service || true

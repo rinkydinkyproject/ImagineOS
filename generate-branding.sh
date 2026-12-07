@@ -1376,27 +1376,244 @@ if [[ -s "${PROJECT_DIR}/assets/am-gui.png" ]]; then
     cp "${OVERLAY_DIR}/usr/share/icons/hicolor/256x256/apps/am-gui.png" "${OVERLAY_DIR}/usr/share/pixmaps/am-gui.png"
 fi
 
-mkdir -p "${OVERLAY_DIR}/etc/skel/.config/AM-GUI" "${OVERLAY_DIR}/etc/skel/.config/am-gui"
+mkdir -p "${OVERLAY_DIR}/etc/skel/.config/AM-GUI" \
+         "${OVERLAY_DIR}/etc/skel/.config/am-gui" \
+         "${OVERLAY_DIR}/etc/skel/.local/share/AM" \
+         "${OVERLAY_DIR}/etc/skel/.config/gtk-3.0" \
+         "${OVERLAY_DIR}/etc/skel/.config/gtk-4.0"
+
 cat <<'AMGUI_GPU_EOF' > "${OVERLAY_DIR}/etc/skel/.config/AM-GUI/gpu-pref.json"
 {"disableGpu": true}
 AMGUI_GPU_EOF
 cp -f "${OVERLAY_DIR}/etc/skel/.config/AM-GUI/gpu-pref.json" "${OVERLAY_DIR}/etc/skel/.config/am-gui/gpu-pref.json"
+touch "${OVERLAY_DIR}/etc/skel/.local/share/AM/disable-dependencies-prompt"
+
+# System-Wide Consistent Dark-Purple Theme for GTK3, GTK4 & Libadwaita (Bazaar, AppImagePool, Gear Lever, rttx, Proton VPN, Trayscale, Flatpaks)
+cat <<'GTK_SET_EOF' > "${OVERLAY_DIR}/etc/skel/.config/gtk-3.0/settings.ini"
+[Settings]
+gtk-application-prefer-dark-theme=1
+gtk-theme-name=Breeze-Dark
+gtk-icon-theme-name=breeze-dark
+gtk-cursor-theme-name=breeze_cursors
+gtk-font-name=Noto Sans 10
+GTK_SET_EOF
+cp -f "${OVERLAY_DIR}/etc/skel/.config/gtk-3.0/settings.ini" "${OVERLAY_DIR}/etc/skel/.config/gtk-4.0/settings.ini"
+
+cat <<'GTK4_CSS_EOF' > "${OVERLAY_DIR}/etc/skel/.config/gtk-4.0/gtk.css"
+/* ImagineOS Unified Dark-Purple Theme for GTK4 & Libadwaita Apps */
+@define-color accent_bg_color #7c3aed;
+@define-color accent_fg_color #ffffff;
+@define-color accent_color #c084fc;
+@define-color window_bg_color #1e1e2e;
+@define-color window_fg_color #cdd6f4;
+@define-color view_bg_color #181825;
+@define-color view_fg_color #cdd6f4;
+@define-color headerbar_bg_color #161128;
+@define-color headerbar_fg_color #e9d5ff;
+@define-color headerbar_border_color rgba(192, 132, 252, 0.22);
+@define-color sidebar_bg_color #161128;
+@define-color sidebar_fg_color #cdd6f4;
+@define-color secondary_sidebar_bg_color #141024;
+@define-color card_bg_color #241d3a;
+@define-color card_fg_color #cdd6f4;
+@define-color dialog_bg_color #1e1834;
+@define-color dialog_fg_color #cdd6f4;
+@define-color popover_bg_color #1e1834;
+@define-color popover_fg_color #cdd6f4;
+@define-color shade_color rgba(10, 6, 20, 0.45);
+GTK4_CSS_EOF
+
+cat <<'GTK3_CSS_EOF' > "${OVERLAY_DIR}/etc/skel/.config/gtk-3.0/gtk.css"
+/* ImagineOS Unified Dark-Purple Accents for GTK3 Apps */
+@define-color theme_selected_bg_color #7c3aed;
+@define-color theme_selected_fg_color #ffffff;
+@define-color accent_bg_color #7c3aed;
+@define-color accent_color #c084fc;
+@define-color theme_bg_color #1e1e2e;
+@define-color theme_base_color #181825;
+@define-color theme_fg_color #cdd6f4;
+@define-color theme_text_color #cdd6f4;
+@define-color headerbar_bg_color #161128;
+@define-color headerbar_fg_color #e9d5ff;
+GTK3_CSS_EOF
+
+# Build-time / post-install AM-GUI extractor & patcher:
+# 1) Extracts AM-GUI.AppImage into /opt/am-gui (fast launch, no FUSE mount)
+# 2) Patches Node.js exec() maxBuffer to 50 MiB in src/main/appList.js (fixes 1.37 MB appman -l > 1 MiB bug!)
+# 3) Applies ImagineOS Dark-Purple theme to AM-GUI style.css
+cat <<'AMGUI_SETUP_EOF' > "${OVERLAY_DIR}/usr/local/sbin/imagineos-setup-amgui.sh"
+#!/usr/bin/env bash
+set -euo pipefail
+
+APPIMAGE="${1:-/opt/appimages/AM-GUI.AppImage}"
+TARGET="/opt/am-gui"
+[ -s "$APPIMAGE" ] || exit 0
+
+TMP_EXT="$(mktemp -d)"
+trap 'rm -rf "$TMP_EXT"' EXIT
+
+(cd "$TMP_EXT" && "$APPIMAGE" --appimage-extract >/dev/null 2>&1)
+[ -d "$TMP_EXT/squashfs-root" ] || exit 1
+
+REAL_SRC="$(readlink -f "$TMP_EXT/squashfs-root")"
+rm -rf "$TARGET"
+mkdir -p "$TARGET"
+cp -a "${REAL_SRC}/." "$TARGET/"
+chmod -R a+rX "$TARGET" 2>/dev/null || true
+
+RES_DIR="${TARGET}/bin/resources"
+if [ -f "${RES_DIR}/app.asar" ]; then
+    python3 - "${RES_DIR}" <<'PYASAR'
+import json
+import os
+import shutil
+import struct
+import sys
+from pathlib import Path
+
+res_dir = Path(sys.argv[1])
+asar_path = res_dir / "app.asar"
+app_dir = res_dir / "app"
+unpacked_dir = res_dir / "app.asar.unpacked"
+
+data = asar_path.read_bytes()
+hdr_len = struct.unpack("<I", data[12:16])[0]
+hdr = json.loads(data[16:16 + hdr_len].decode("utf-8"))
+base = 16 + hdr_len + ((4 - hdr_len % 4) % 4)
+
+def extract(node, dest: Path):
+    dest.mkdir(parents=True, exist_ok=True)
+    for name, entry in node.get("files", {}).items():
+        target = dest / name
+        if "files" in entry:
+            extract(entry, target)
+        elif entry.get("unpacked"):
+            continue
+        elif "link" in entry:
+            try:
+                if target.exists() or target.is_symlink():
+                    target.unlink()
+                target.symlink_to(entry["link"])
+            except Exception:
+                pass
+        elif "offset" in entry and "size" in entry:
+            off = base + int(entry["offset"])
+            size = int(entry["size"])
+            target.write_bytes(data[off:off + size])
+            if entry.get("executable"):
+                os.chmod(target, 0o755)
+
+if app_dir.exists():
+    shutil.rmtree(app_dir)
+extract(hdr, app_dir)
+
+if unpacked_dir.exists():
+    shutil.copytree(unpacked_dir, app_dir, dirs_exist_ok=True)
+    shutil.rmtree(unpacked_dir)
+
+asar_path.unlink()
+
+# Patch 1: Increase Node.js exec() maxBuffer to 50 MiB so appman -l (1.37+ MiB) never truncates!
+applist = app_dir / "src" / "main" / "appList.js"
+if applist.exists():
+    s = applist.read_text(encoding="utf-8")
+    s = s.replace(
+        "exec(`${pm} -l`, { env: { ...process.env, XDG_CACHE_HOME: tmpDir1 } }",
+        "exec(`${pm} -l`, { maxBuffer: 50 * 1024 * 1024, env: { ...process.env, XDG_CACHE_HOME: tmpDir1 } }",
+    )
+    s = s.replace(
+        "exec(`${pm} -f`, { env: { ...process.env, XDG_CACHE_HOME: tmpDir2 } }",
+        "exec(`${pm} -f`, { maxBuffer: 50 * 1024 * 1024, env: { ...process.env, XDG_CACHE_HOME: tmpDir2 } }",
+    )
+    applist.write_text(s, encoding="utf-8")
+
+# Patch 2: Apply ImagineOS Dark-Purple Theme to AM-GUI style.css
+style_css = app_dir / "style.css"
+if style_css.exists():
+    css = style_css.read_text(encoding="utf-8")
+    if "/* ImagineOS Purple Theme */" not in css:
+        css += """
+
+/* ImagineOS Purple Theme */
+:root,
+body,
+body.theme-dark,
+[data-theme="dark"] {
+  --bg: #161128 !important;
+  --card: #1e1834 !important;
+  --card-contrast: #271f42 !important;
+  --border: #3b2d63 !important;
+  --fg: #e6e1f5 !important;
+  --muted: #b4acd0 !important;
+  --primary: #7c3aed !important;
+  --primary-600: #9333ea !important;
+}
+
+body.theme-dark .tab[aria-selected="true"],
+.tab[aria-selected="true"],
+.btn-primary,
+button.primary {
+  background-color: #7c3aed !important;
+  border-color: #9333ea !important;
+  color: #ffffff !important;
+}
+
+body.theme-dark .install-state-badge.installing,
+.install-state-badge.installing {
+  background: linear-gradient(135deg, #7c3aed, #9333ea) !important;
+}
+
+a, .link {
+  color: #c084fc;
+}
+"""
+        style_css.write_text(css, encoding="utf-8")
+print("AMGUI_UNPACKED_AND_PATCHED_OK")
+PYASAR
+fi
+chmod -R a+rX "$TARGET" 2>/dev/null || true
+AMGUI_SETUP_EOF
+chmod +x "${OVERLAY_DIR}/usr/local/sbin/imagineos-setup-amgui.sh"
 
 cat <<'AMGUI_BIN_EOF' > "${OVERLAY_DIR}/usr/local/bin/imagineos-am-gui"
 #!/usr/bin/env bash
 set -euo pipefail
-# Ensure GPU acceleration stays disabled by default and force a clean app-list refresh on open
+# Ensure AppMan rootless config, modules, and zero-prompt flag exist for current user
+mkdir -p "${HOME}/.config/appman" "${HOME}/Applications/appman/modules" "${HOME}/.local/share/AM" "${HOME}/.local/bin"
+[ -f "${HOME}/.config/appman/appman-config" ] || printf 'Applications\n' > "${HOME}/.config/appman/appman-config"
+touch "${HOME}/.local/share/AM/disable-dependencies-prompt"
+if [ -d /etc/skel/Applications/appman/modules ] && [ -z "$(ls -A "${HOME}/Applications/appman/modules" 2>/dev/null || true)" ]; then
+    cp -a /etc/skel/Applications/appman/modules/. "${HOME}/Applications/appman/modules/" 2>/dev/null || true
+fi
+case ":${PATH}:" in
+    *":${HOME}/.local/bin:"*) ;;
+    *) export PATH="${HOME}/.local/bin:${PATH}" ;;
+esac
 for d in "${HOME}/.config/AM-GUI" "${HOME}/.config/am-gui"; do
     mkdir -p "$d"
-    [ -f "$d/gpu-pref.json" ] || printf '{"disableGpu": true}
-' > "$d/gpu-pref.json"
-    rm -f "$d/apps-cache.json"
+    [ -f "$d/gpu-pref.json" ] || printf '{"disableGpu": true}\n' > "$d/gpu-pref.json"
 done
-exec /opt/appimages/AM-GUI.AppImage --no-sandbox --disable-gpu "$@"
+if [ -x /opt/am-gui/AppRun ]; then
+    exec /opt/am-gui/AppRun --no-sandbox --disable-gpu "$@"
+else
+    exec /opt/appimages/AM-GUI.AppImage --no-sandbox --disable-gpu "$@"
+fi
 AMGUI_BIN_EOF
 chmod +x "${OVERLAY_DIR}/usr/local/bin/imagineos-am-gui"
 
 cat <<'AMGUI_DESK_EOF' > "${OVERLAY_DIR}/usr/share/applications/am-gui.desktop"
+[Desktop Entry]
+Type=Application
+Name=AM-GUI
+GenericName=AppMan Package Manager
+Comment=Graphical frontend for AppMan portable AppImage database
+Exec=/usr/local/bin/imagineos-am-gui %U
+Icon=am-gui
+Terminal=false
+StartupWMClass=am-gui
+Categories=System;PackageManager;
+StartupNotify=true
+AMGUI_DESK_EOF' > "${OVERLAY_DIR}/usr/share/applications/am-gui.desktop"
 [Desktop Entry]
 Type=Application
 Name=AM-GUI

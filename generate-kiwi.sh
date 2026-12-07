@@ -226,6 +226,7 @@ if [ -s /tmp/imagineos-extras/artcraft-launcher.AppImage ]; then
 fi
 if [ -s /tmp/imagineos-extras/am-gui.AppImage ]; then
     install -Dm755 /tmp/imagineos-extras/am-gui.AppImage /opt/appimages/AM-GUI.AppImage
+    [ -x /usr/local/sbin/imagineos-setup-amgui.sh ] && /usr/local/sbin/imagineos-setup-amgui.sh /opt/appimages/AM-GUI.AppImage || true
 fi
 if [ -s /tmp/imagineos-extras/am-cli.tar.gz ]; then
     rm -rf /opt/am /usr/local/bin/am /usr/local/bin/appman
@@ -298,6 +299,9 @@ systemctl enable NetworkManager.service
 systemctl enable tailscaled.service 2>/dev/null || true
 systemctl enable rustdesk.service 2>/dev/null || true
 systemctl enable cockpit.socket 2>/dev/null || true
+if command -v flatpak >/dev/null 2>&1; then
+    flatpak override --system --filesystem=xdg-config/gtk-4.0:ro --filesystem=xdg-config/gtk-3.0:ro --env=GTK_THEME=Breeze-Dark 2>/dev/null || true
+fi
 systemctl enable irqbalance.service 2>/dev/null || true
 systemctl enable fstrim.timer 2>/dev/null || true
 systemctl enable --force sddm.service
