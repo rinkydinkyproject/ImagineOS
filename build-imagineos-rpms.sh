@@ -160,7 +160,9 @@ build_pkg "imagineos-branding-themes" \
     "usr/share/imagineos/branding" \
     "usr/local/sbin/imagineos-reapply-branding.sh" \
     "usr/lib/zypp/plugins/commit/imagineos-branding-guard" \
-    "etc/sddm.conf.d/99-imagineos.conf" \
+    "etc/sddm.conf.d/zz-99-imagineos.conf" \
+    "etc/xdg/kscreenlockerrc" \
+    "etc/xdg/ksplashrc" \
     "usr/share/sddm/themes/breeze/theme.conf.user" \
     "etc/plymouth/plymouthd.conf" \
     "etc/xdg/kcm-about-distrorc" \

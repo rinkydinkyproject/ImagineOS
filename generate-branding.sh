@@ -541,8 +541,17 @@ elif [[ -n "$IM_CMD" && -f "$SRC_LOGO_ICON" ]]; then
 else
     cp "${GRUB_BOOT_DIR}/background.png" "$WALLPAPER_OUT"
 fi
+mkdir -p "${OVERLAY_DIR}/usr/share/wallpapers/${DISTRO_ID}/contents/images_dark" \
+         "${OVERLAY_DIR}/usr/share/wallpapers/openSUSEdefault/contents/images" \
+         "${OVERLAY_DIR}/usr/share/wallpapers/openSUSEdefault/contents/images_dark"
+cp "$WALLPAPER_OUT" "${OVERLAY_DIR}/usr/share/wallpapers/${DISTRO_ID}/contents/images_dark/1920x1080.png"
 cp "$WALLPAPER_OUT" "${OVERLAY_DIR}/usr/share/wallpapers/default.png"
-cp "$WALLPAPER_OUT" "${OVERLAY_DIR}/usr/share/wallpapers/openSUSEdefault/contents/images/1920x1080.png"
+cp "$WALLPAPER_OUT" "${OVERLAY_DIR}/usr/share/wallpapers/openSUSEtumbleweed.png"
+for wp_name in 1920x1080.png 1920x1200.png default.png default-dark.png; do
+    cp "$WALLPAPER_OUT" "${OVERLAY_DIR}/usr/share/wallpapers/openSUSEdefault/contents/images/${wp_name}"
+    cp "$WALLPAPER_OUT" "${OVERLAY_DIR}/usr/share/wallpapers/openSUSEdefault/contents/images_dark/${wp_name}"
+done
+cp "$WALLPAPER_OUT" "${OVERLAY_DIR}/usr/share/wallpapers/openSUSEdefault/screenshot.png"
 
 cat <<'SUDO_EOF' > "${OVERLAY_DIR}/etc/sudoers.d/10-imagineos-wheel"
 %wheel ALL=(ALL:ALL) ALL
@@ -4439,8 +4448,8 @@ INNER_EOF
 done
 
 mkdir -p "${OVERLAY_DIR}/etc/sddm.conf.d"
-rm -f "${OVERLAY_DIR}/etc/sddm.conf.d/10-imagineos.conf"
-cat <<INNER_EOF > "${OVERLAY_DIR}/etc/sddm.conf.d/99-imagineos.conf"
+rm -f "${OVERLAY_DIR}/etc/sddm.conf.d/10-imagineos.conf" "${OVERLAY_DIR}/etc/sddm.conf.d/99-imagineos.conf"
+cat <<INNER_EOF > "${OVERLAY_DIR}/etc/sddm.conf.d/zz-99-imagineos.conf"
 [General]
 DefaultSession=/usr/share/wayland-sessions/plasmawayland.desktop
 GreeterEnvironment=QT_WAYLAND_SHELL_INTEGRATION=layer-shell
@@ -4716,6 +4725,14 @@ theme=Breeze
 [ksplashrc][KSplash]
 Engine=KSplashQML
 Theme=org.${DISTRO_ID}.desktop
+
+[kscreenlockerrc][Greeter]
+Theme=org.kde.breeze.desktop
+WallpaperPlugin=org.kde.image
+
+[kscreenlockerrc][Greeter][Wallpaper][org.kde.image][General]
+Image=file:///usr/share/wallpapers/${DISTRO_ID}/contents/images/1920x1080.png
+PreviewImage=file:///usr/share/wallpapers/${DISTRO_ID}/contents/images/1920x1080.png
 INNER_EOF
 
 cat <<INNER_EOF > "${LNF_DIR}/contents/layouts/org.kde.plasma.desktop-layout.js"
@@ -4944,11 +4961,14 @@ cp "${OVERLAY_DIR}/etc/skel/.config/plasmarc" "${OVERLAY_DIR}/etc/xdg/plasmarc"
 
 cat <<INNER_EOF > "${OVERLAY_DIR}/etc/skel/.config/kscreenlockerrc"
 [Greeter]
+Theme=org.kde.breeze.desktop
 WallpaperPlugin=org.kde.image
 
 [Greeter][Wallpaper][org.kde.image][General]
 Image=file:///usr/share/wallpapers/${DISTRO_ID}/contents/images/1920x1080.png
+PreviewImage=file:///usr/share/wallpapers/${DISTRO_ID}/contents/images/1920x1080.png
 INNER_EOF
+cp "${OVERLAY_DIR}/etc/skel/.config/kscreenlockerrc" "${OVERLAY_DIR}/etc/xdg/kscreenlockerrc"
 
 # ==============================================================================
 # E. Calamares Live Installer Branding & Configuration (for KIWI Live ISO)
@@ -5604,7 +5624,9 @@ cp -f "${OVERLAY_DIR}/etc/issue" "${BRAND_VAULT}/issue"
 cp -f "${OVERLAY_DIR}/etc/products.d/${DISTRO_ID}.prod" "${BRAND_VAULT}/${DISTRO_ID}.prod"
 cp -f "${OVERLAY_DIR}/etc/xdg/kcm-about-distrorc" "${BRAND_VAULT}/kcm-about-distrorc"
 cp -f "${OVERLAY_DIR}/etc/plymouth/plymouthd.conf" "${BRAND_VAULT}/plymouthd.conf"
-cp -f "${OVERLAY_DIR}/etc/sddm.conf.d/99-imagineos.conf" "${BRAND_VAULT}/sddm/99-imagineos.conf"
+cp -f "${OVERLAY_DIR}/etc/sddm.conf.d/zz-99-imagineos.conf" "${BRAND_VAULT}/sddm/zz-99-imagineos.conf"
+cp -f "${OVERLAY_DIR}/etc/xdg/kscreenlockerrc" "${BRAND_VAULT}/kscreenlockerrc"
+cp -f "${OVERLAY_DIR}/etc/xdg/ksplashrc" "${BRAND_VAULT}/ksplashrc"
 cp -f "${OVERLAY_DIR}/usr/share/sddm/themes/breeze/theme.conf.user" "${BRAND_VAULT}/sddm/theme.conf.user"
 cp -f "${GRUB_BOOT_DIR}/logo.png" "${BRAND_VAULT}/logo.png"
 [[ -f "$WALLPAPER_OUT" ]] && cp -f "$WALLPAPER_OUT" "${BRAND_VAULT}/wallpaper.png"
@@ -5673,11 +5695,48 @@ for sz in 16 22 24 32 48 64 96 128 256; do
     done
 done
 
-# 3. Wallpapers (wallpaper-branding-openSUSE can touch openSUSEdefault/default.png)
+# 2b. Breeze-Dark start-here-branding menu icons
+for sz in 64 48 32; do
+    src_ic="${VAULT}/hicolor/${sz}.png"
+    [[ -f "$src_ic" ]] || continue
+    install -Dm644 "$src_ic" "/usr/share/icons/breeze-dark/places/${sz}/start-here-branding.png" 2>/dev/null || true
+done
+
+# 3. Wallpapers (wallpaper-branding-openSUSE ships default.png, default-dark.png, 1920x1200.png, openSUSEtumbleweed.png!)
 if [[ -f "${VAULT}/wallpaper.png" ]]; then
     install -Dm644 "${VAULT}/wallpaper.png" "/usr/share/wallpapers/${DISTRO_ID}/contents/images/1920x1080.png"
+    install -Dm644 "${VAULT}/wallpaper.png" "/usr/share/wallpapers/${DISTRO_ID}/contents/images_dark/1920x1080.png"
     install -Dm644 "${VAULT}/wallpaper.png" /usr/share/wallpapers/default.png
-    install -Dm644 "${VAULT}/wallpaper.png" /usr/share/wallpapers/openSUSEdefault/contents/images/1920x1080.png
+    install -Dm644 "${VAULT}/wallpaper.png" /usr/share/wallpapers/openSUSEtumbleweed.png
+    for wp_name in 1920x1080.png 1920x1200.png default.png default-dark.png; do
+        install -Dm644 "${VAULT}/wallpaper.png" "/usr/share/wallpapers/openSUSEdefault/contents/images/${wp_name}"
+        install -Dm644 "${VAULT}/wallpaper.png" "/usr/share/wallpapers/openSUSEdefault/contents/images_dark/${wp_name}"
+    done
+    install -Dm644 "${VAULT}/wallpaper.png" /usr/share/wallpapers/openSUSEdefault/screenshot.png
+    # Replace any other image file dropped inside openSUSEdefault/contents/images* by upstream updates
+    for extra_wp in /usr/share/wallpapers/openSUSEdefault/contents/images/* /usr/share/wallpapers/openSUSEdefault/contents/images_dark/*; do
+        [[ -f "$extra_wp" ]] && cp -f "${VAULT}/wallpaper.png" "$extra_wp" 2>/dev/null || true
+    done
+fi
+
+# 3b. KDE Lockscreen (kscreenlockerrc) & KDE Splash (ksplashrc) — system defaults + sanitize openSUSE paths in user configs
+if [[ -f "${VAULT}/kscreenlockerrc" ]]; then
+    install -Dm644 "${VAULT}/kscreenlockerrc" /etc/xdg/kscreenlockerrc
+    install -Dm644 "${VAULT}/kscreenlockerrc" /etc/skel/.config/kscreenlockerrc
+    for uhome in /home/*; do
+        [[ -d "$uhome" ]] || continue
+        u_owner="$(stat -c '%u:%g' "$uhome" 2>/dev/null || true)"
+        uksl="${uhome}/.config/kscreenlockerrc"
+        if [[ ! -f "$uksl" ]] || grep -qiE "(openSUSE|default\.png)" "$uksl" 2>/dev/null; then
+            mkdir -p "${uhome}/.config"
+            cp -f "${VAULT}/kscreenlockerrc" "$uksl"
+            [[ -n "$u_owner" ]] && chown "$u_owner" "$uksl" 2>/dev/null || true
+        fi
+    done
+fi
+if [[ -f "${VAULT}/ksplashrc" ]]; then
+    install -Dm644 "${VAULT}/ksplashrc" /etc/xdg/ksplashrc
+    install -Dm644 "${VAULT}/ksplashrc" /etc/skel/.config/ksplashrc
 fi
 
 # 4. Plymouth Boot Splash
@@ -5687,16 +5746,24 @@ if [[ -f "${VAULT}/logo.png" && -d /usr/share/plymouth/themes/spinner ]]; then
     cp -f "${VAULT}/logo.png" /usr/share/plymouth/themes/spinner/bgrt-fallback.png 2>/dev/null || true
 fi
 
-# 5. SDDM Login Screen (highest precedence 99-imagineos.conf using upstream breeze + ImagineOS wallpaper)
-if [[ -f "${VAULT}/sddm/99-imagineos.conf" ]]; then
-    rm -f /etc/sddm.conf.d/10-imagineos.conf
-    install -Dm644 "${VAULT}/sddm/99-imagineos.conf" /etc/sddm.conf.d/99-imagineos.conf
+# 5. SDDM Login Screen (zz-99-imagineos.conf sorts AFTER kde_settings.conf & 20-breeze-openSUSE.conf!)
+if [[ -f "${VAULT}/sddm/zz-99-imagineos.conf" ]]; then
+    rm -f /etc/sddm.conf.d/10-imagineos.conf /etc/sddm.conf.d/99-imagineos.conf
+    install -Dm644 "${VAULT}/sddm/zz-99-imagineos.conf" /etc/sddm.conf.d/zz-99-imagineos.conf
+fi
+if [[ -f /etc/sddm.conf.d/kde_settings.conf ]]; then
+    sed -i 's/^Current=breeze-openSUSE$/Current=breeze/' /etc/sddm.conf.d/kde_settings.conf 2>/dev/null || true
 fi
 if [[ -f "${VAULT}/sddm/theme.conf.user" ]]; then
     for sddm_theme in breeze breeze-openSUSE; do
         [[ -d "/usr/share/sddm/themes/${sddm_theme}" ]] || continue
         install -Dm644 "${VAULT}/sddm/theme.conf.user" "/usr/share/sddm/themes/${sddm_theme}/theme.conf.user"
     done
+fi
+# Neutralize openSUSE gecko logo inside breeze-openSUSE if that legacy theme exists on an upgraded system
+if [[ -d /usr/share/sddm/themes/breeze-openSUSE ]]; then
+    rm -f /usr/share/sddm/themes/breeze-openSUSE/default-logo.svg 2>/dev/null || true
+    [[ -f "${VAULT}/wallpaper.png" ]] && cp -f "${VAULT}/wallpaper.png" /usr/share/sddm/themes/breeze-openSUSE/preview.png 2>/dev/null || true
 fi
 
 # 6. GRUB2 Branding in /etc/default/grub
@@ -5717,12 +5784,13 @@ if [[ -f /etc/default/grub ]]; then
     fi
 fi
 
-# 7. YaST2 Theme (yast2-theme / yast2-qt-branding-openSUSE overwrite these)
+# 7. YaST2 Theme (yast2-theme / yast2-qt-branding-openSUSE overwrite these & ship openSUSE logo.svg)
 if [[ -f "${VAULT}/yast2/style.qss" ]]; then
     for ydir in /usr/share/YaST2/theme/current/wizard /usr/share/YaST2/theme/openSUSE/wizard; do
         [[ -d "$ydir" ]] || continue
         cp -f "${VAULT}/yast2/style.qss" "${ydir}/style.qss" 2>/dev/null || true
         [[ -f "${VAULT}/yast2/logo.png" ]] && cp -f "${VAULT}/yast2/logo.png" "${ydir}/logo.png" 2>/dev/null || true
+        rm -f "${ydir}/logo.svg" 2>/dev/null || true
     done
 fi
 
@@ -5743,7 +5811,7 @@ fi
 
 # Restore SELinux labels if enabled (fast, targeted)
 if command -v restorecon >/dev/null 2>&1 && selinuxenabled 2>/dev/null; then
-    restorecon -F /usr/lib/os-release /etc/os-release /etc/default/grub /etc/plymouth/plymouthd.conf /etc/sddm.conf.d/99-imagineos.conf >/dev/null 2>&1 || true
+    restorecon -F /usr/lib/os-release /etc/os-release /etc/default/grub /etc/plymouth/plymouthd.conf /etc/sddm.conf.d/zz-99-imagineos.conf /etc/xdg/kscreenlockerrc >/dev/null 2>&1 || true
 fi
 exit 0
 REAPPLY_BRAND_EOF
