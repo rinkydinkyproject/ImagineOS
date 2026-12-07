@@ -329,8 +329,9 @@ SDDM_EOF
 
 # Copy /etc/skel defaults & Install ImagineOS desktop icon for the live user
 USER_HOME="/home/\${LIVE_U}"
-mkdir -p "\${USER_HOME}/.config" "\${USER_HOME}/Desktop"
+mkdir -p "\${USER_HOME}/.config" "\${USER_HOME}/.local" "\${USER_HOME}/Desktop"
 cp -rn /etc/skel/.config/. "\${USER_HOME}/.config/" 2>/dev/null || true
+cp -rn /etc/skel/.local/. "\${USER_HOME}/.local/" 2>/dev/null || true
 # Hide duplicate upstream calamares.desktop so Install ImagineOS is the single Live installer entry
 if [ -f /usr/share/applications/calamares.desktop ]; then
     grep -q "^NoDisplay=" /usr/share/applications/calamares.desktop && sed -i "s/^NoDisplay=.*/NoDisplay=true/" /usr/share/applications/calamares.desktop || echo "NoDisplay=true" >> /usr/share/applications/calamares.desktop

@@ -333,14 +333,15 @@ QPushButton {
     color: ${TEXT_COLOR};
     border: 1px solid ${ACCENT_COLOR};
     border-radius: 5px;
-    padding: 6px 14px;
-    min-height: 22px;
+    padding: 5px 10px;
+    min-height: 24px;
+    min-width: 92px;
+    font-weight: 600;
 }
 
 QPushButton:hover, QPushButton:focus {
     background-color: ${ACCENT_COLOR};
     color: ${PANEL_COLOR};
-    font-weight: bold;
 }
 
 QPushButton:disabled {
@@ -2701,25 +2702,97 @@ cat <<'CR_POL_EOF' > "${OVERLAY_DIR}/etc/chromium/policies/managed/imagineos-ext
 }
 CR_POL_EOF
 
-# 3. Euro-Office ImagineOS Purple Dark Theme (dark mode default + Purple Dark CSS variable overrides across all 5 editors)
-mkdir -p "${OVERLAY_DIR}/etc/skel/.config/euro-office" "${OVERLAY_DIR}/etc/skel/.config/onlyoffice"
+# 3. Euro-Office ImagineOS Purple Dark Theme (Start Screen index.html + all 6 editor app.css + dark config defaults)
+mkdir -p "${OVERLAY_DIR}/etc/skel/.config/euro-office" \
+         "${OVERLAY_DIR}/etc/skel/.config/Euro-Office" \
+         "${OVERLAY_DIR}/etc/skel/.config/onlyoffice" \
+         "${OVERLAY_DIR}/etc/skel/.local/share/euro-office/desktopeditors"
 cat <<'EO_CONF_EOF' > "${OVERLAY_DIR}/etc/skel/.config/euro-office/DesktopEditors.conf"
 [General]
 UITheme=theme-dark
 uitheme=theme-dark
 EO_CONF_EOF
+cp "${OVERLAY_DIR}/etc/skel/.config/euro-office/DesktopEditors.conf" "${OVERLAY_DIR}/etc/skel/.config/Euro-Office/DesktopEditors.conf"
 cp "${OVERLAY_DIR}/etc/skel/.config/euro-office/DesktopEditors.conf" "${OVERLAY_DIR}/etc/skel/.config/onlyoffice/DesktopEditors.conf"
+cp "${OVERLAY_DIR}/etc/skel/.config/euro-office/DesktopEditors.conf" "${OVERLAY_DIR}/etc/skel/.local/share/euro-office/desktopeditors/app.conf"
 
 cat <<'EO_THEME_SCRIPT_EOF' > "${OVERLAY_DIR}/usr/local/sbin/imagineos-theme-euro-office.sh"
 #!/usr/bin/env bash
 set -euo pipefail
 
-EO_APPS_DIR="/opt/euro-office/euro-office/editors/web-apps/apps"
-[[ -d "$EO_APPS_DIR" ]] || exit 0
+EO_ROOT="/opt/euro-office/euro-office"
+EO_APPS_DIR="${EO_ROOT}/editors/web-apps/apps"
+[[ -d "$EO_ROOT" ]] || exit 0
 
+# A. Patch Euro-Office Start Screen / Portal (/opt/euro-office/euro-office/index.html)
+EO_INDEX="${EO_ROOT}/index.html"
+if [[ -f "$EO_INDEX" ]] && ! grep -q "IMAGINEOS_PURPLE_PORTAL" "$EO_INDEX"; then
+    python3 - "$EO_INDEX" <<'PYINDEX'
+import sys
+from pathlib import Path
+
+p = Path(sys.argv[1])
+html = p.read_text(encoding="utf-8", errors="ignore")
+style = """<style id="IMAGINEOS_PURPLE_PORTAL">
+:root, .theme-dark, .theme-contrast-dark, .theme-night, .theme-type-dark, .theme-system {
+  --background-normal: #1e1e2e !important;
+  --background-tabbar: #161128 !important;
+  --background-button: #2a2146 !important;
+  --background-primary-button: #7c3aed !important;
+  --background-accent-button: #7c3aed !important;
+  --background-scroll-thumb: #4c2d8a !important;
+  --background-action-panel: #161128 !important;
+  --background-icon-normal: #261f42 !important;
+  --background-normal-element-light: #261f42 !important;
+  --background-normal-element: #1e1e2e !important;
+  --highlight-button-hover: #35295c !important;
+  --highlight-button-pressed: #4c2d8a !important;
+  --highlight-button-pressed-hover: #5b35a6 !important;
+  --highlight-accent-button-hover: #8b5cf6 !important;
+  --highlight-accent-button-pressed: #6d28d9 !important;
+  --highlight-primary-button-hover: #8b5cf6 !important;
+  --highlight-primary-button-pressed: #6d28d9 !important;
+  --highlight-header-button-hover: rgba(192, 132, 252, 0.16) !important;
+  --highlight-text-select: rgba(168, 85, 247, 0.45) !important;
+  --highlight-scroll-thumb-hover: #6d28d9 !important;
+  --highlight-sidebar-item-pressed: #3b2672 !important;
+  --highlight-toolbar-tab-underline-document: #a855f7 !important;
+  --border-tabbar: #342a57 !important;
+  --border-divider: #2d244d !important;
+  --border-regular-control: #43376e !important;
+  --border-control-focus: #a855f7 !important;
+  --border-sidebar: #2d244d !important;
+  --border-sidebar-icon: #4c3d7a !important;
+  --text-normal: #e6e1f5 !important;
+  --text-normal-pressed: #ffffff !important;
+  --text-secondary: #b9add6 !important;
+  --text-tertiary: #8c7db0 !important;
+  --text-link: #c084fc !important;
+  --text-inverse: #ffffff !important;
+  --text-contrast-background: #ffffff !important;
+  --icon-normal: #d8b4fe !important;
+  --chb-background-normal: #161128 !important;
+  --chb-background-checked: #7c3aed !important;
+  --chb-border-normal: #43376e !important;
+  --chb-border-checked: #a855f7 !important;
+}
+html, body {
+  background-color: #1e1e2e !important;
+  color: #e6e1f5 !important;
+}
+</style>"""
+if "</head>" in html:
+    html = html.replace("</head>", style + "</head>", 1)
+else:
+    html = html + style
+p.write_text(html, encoding="utf-8")
+PYINDEX
+fi
+
+# B. Patch all 6 Euro-Office editor stylesheets (.theme-dark, .theme-contrast-dark, .theme-night, .theme-type-dark, :root)
 IMAGINEOS_EO_CSS='
 /* IMAGINEOS_PURPLE_THEME */
-.theme-dark, .theme-contrast-dark {
+:root, .theme-dark, .theme-contrast-dark, .theme-night, .theme-type-dark, .theme-system {
   --toolbar-header-document: #161128 !important;
   --toolbar-header-spreadsheet: #161128 !important;
   --toolbar-header-presentation: #161128 !important;
@@ -2752,6 +2825,8 @@ IMAGINEOS_EO_CSS='
   --border-preview-select: #a855f7 !important;
   --border-control-focus: #a855f7 !important;
   --border-button-pressed-focus: #c084fc !important;
+  --text-normal: #e6e1f5 !important;
+  --text-secondary: #b9add6 !important;
   --text-link: #c084fc !important;
   --text-link-hover: #d8b4fe !important;
   --text-link-active: #a855f7 !important;
@@ -2759,10 +2834,15 @@ IMAGINEOS_EO_CSS='
 }
 '
 
-for css in     "${EO_APPS_DIR}/documenteditor/main/app.css"     "${EO_APPS_DIR}/documenteditor/forms/app.css"     "${EO_APPS_DIR}/spreadsheeteditor/main/app.css"     "${EO_APPS_DIR}/presentationeditor/main/app.css"     "${EO_APPS_DIR}/pdfeditor/main/app.css"     "${EO_APPS_DIR}/visioeditor/main/app.css"; do
+for css in \
+    "${EO_APPS_DIR}/documenteditor/main/app.css" \
+    "${EO_APPS_DIR}/documenteditor/forms/app.css" \
+    "${EO_APPS_DIR}/spreadsheeteditor/main/app.css" \
+    "${EO_APPS_DIR}/presentationeditor/main/app.css" \
+    "${EO_APPS_DIR}/pdfeditor/main/app.css" \
+    "${EO_APPS_DIR}/visioeditor/main/app.css"; do
     if [[ -f "$css" ]] && ! grep -q "IMAGINEOS_PURPLE_THEME" "$css"; then
-        printf '%s
-' "$IMAGINEOS_EO_CSS" >> "$css"
+        printf '%s\n' "$IMAGINEOS_EO_CSS" >> "$css"
     fi
 done
 EO_THEME_SCRIPT_EOF
@@ -3769,8 +3849,8 @@ INNER_EOF
 cat <<INNER_EOF > "${CAL_MOD}/unpackfs.conf"
 ---
 unpack:
-    - source: "/run/rootfsbase"
-      sourcefs: "file"
+    - source: "/run/overlay/rootfsbase"
+      sourcefs: "ext4"
       destination: ""
 INNER_EOF
 
@@ -3861,20 +3941,26 @@ cat <<'CAL_ROOT_EOF' > "${OVERLAY_DIR}/usr/local/sbin/imagineos-calamares-launch
 set -euo pipefail
 
 # Runs as root via pkexec (allow_gui=true) so /etc/calamares/modules/unpackfs.conf is writable.
+# KIWI-NG dracut-kiwi-live mounts the read-only ext4 rootfs at /run/overlay/rootfsbase.
 UNPACK_CONF="/etc/calamares/modules/unpackfs.conf"
-SRC_PATH="/run/rootfsbase"
-SRC_FS="file"
+SRC_PATH="/run/overlay/rootfsbase"
+SRC_FS="ext4"
 
-if [[ -d /run/rootfsbase/usr ]]; then
-    LOOP_DEV="$(findmnt -n -o SOURCE /run/rootfsbase 2>/dev/null || true)"
-    if [[ "$LOOP_DEV" == /dev/loop* ]]; then
-        BACKING="$(losetup -n -O BACK-FILE "$LOOP_DEV" 2>/dev/null || true)"
-        FSTYPE="$(findmnt -n -o FSTYPE /run/rootfsbase 2>/dev/null || true)"
-        if [[ -n "$BACKING" && -f "$BACKING" && "$FSTYPE" == "ext4" ]]; then
-            SRC_PATH="$BACKING"
-            SRC_FS="ext4"
-        fi
-    fi
+if [[ -d /run/overlay/rootfsbase/usr ]]; then
+    SRC_PATH="/run/overlay/rootfsbase"
+    SRC_FS="ext4"
+elif [[ -d /run/rootfsbase/usr ]]; then
+    SRC_PATH="/run/rootfsbase"
+    SRC_FS="ext4"
+elif [[ -f /run/overlay/squashfs_container/LiveOS/rootfs.img ]]; then
+    SRC_PATH="/run/overlay/squashfs_container/LiveOS/rootfs.img"
+    SRC_FS="ext4"
+elif [[ -f /run/overlay/live/LiveOS/squashfs.img ]]; then
+    SRC_PATH="/run/overlay/live/LiveOS/squashfs.img"
+    SRC_FS="squashfs"
+elif [[ -f /run/initramfs/live/LiveOS/squashfs.img ]]; then
+    SRC_PATH="/run/initramfs/live/LiveOS/squashfs.img"
+    SRC_FS="squashfs"
 fi
 
 cat <<YAML > "$UNPACK_CONF"
