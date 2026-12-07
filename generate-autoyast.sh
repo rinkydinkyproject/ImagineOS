@@ -588,6 +588,9 @@ WantedBy=timers.target
 RR_TMR_EOF
 systemctl enable imagineos-repo-refresh.timer || true
 
+# 10b. Lock in ImagineOS branding from vault
+[ -x /usr/local/sbin/imagineos-reapply-branding.sh ] && /usr/local/sbin/imagineos-reapply-branding.sh || true
+
 # 11. Ensure /var/lib/wtmpdb exists and apply SELinux contexts cleanly offline
 mkdir -p /var/lib/wtmpdb
 if command -v setfiles >/dev/null 2>&1 && [ -f /etc/selinux/targeted/contexts/files/file_contexts ]; then

@@ -438,6 +438,9 @@ chown -R "\${LIVE_U}:users" "\${USER_HOME}" || true
 # 8. Plymouth theme
 plymouth-set-default-theme ${DISTRO_ID} || plymouth-set-default-theme spinner || true
 
+# 9. Lock in ImagineOS branding from vault
+[ -x /usr/local/sbin/imagineos-reapply-branding.sh ] && /usr/local/sbin/imagineos-reapply-branding.sh || true
+
 exit 0
 CONFIG_SH_EOF
 chmod +x "${KIWI_DIR}/config.sh"

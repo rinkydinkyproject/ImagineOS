@@ -149,14 +149,21 @@ build_pkg "imagineos-tools" \
     "usr/share/polkit-1/actions/org.imagineos.codecs.policy"
 
 build_pkg "imagineos-branding-themes" \
-    "ImagineOS Purple Dark System Themes (Cockpit, Browsers, Euro-Office, Terminals, GTK)" \
+    "ImagineOS Purple Dark System Themes & Permanent Branding Guard (OS Identity, SDDM, Plymouth, GRUB, YaST2, Cockpit, Browsers, Euro-Office)" \
     "Requires: imagineos-tools" \
     "%post
-[ -x /usr/local/sbin/imagineos-theme-euro-office.sh ] && /usr/local/sbin/imagineos-theme-euro-office.sh >/dev/null 2>&1 || true
+[ -x /usr/local/sbin/imagineos-reapply-branding.sh ] && /usr/local/sbin/imagineos-reapply-branding.sh >/dev/null 2>&1 || true
 " \
-    "%triggerin -- euro-office-euro-office
-[ -x /usr/local/sbin/imagineos-theme-euro-office.sh ] && /usr/local/sbin/imagineos-theme-euro-office.sh >/dev/null 2>&1 || true
+    "%triggerin -- openSUSE-release, branding-openSUSE, distribution-logos-openSUSE-Tumbleweed, distribution-logos-openSUSE-Slowroll, distribution-logos-openSUSE-Aeon, grub2-branding-openSUSE, grub2-branding-upstream, plymouth-branding-openSUSE, plymouth-branding-upstream, sddm-qt6, sddm-branding-openSUSE, sddm-qt6-branding-openSUSE, plasma6-sddm-theme-openSUSE, wallpaper-branding-openSUSE, desktop-data-openSUSE, yast2-theme, yast2-qt-branding-openSUSE, cockpit-ws, euro-office-euro-office
+[ -x /usr/local/sbin/imagineos-reapply-branding.sh ] && /usr/local/sbin/imagineos-reapply-branding.sh >/dev/null 2>&1 || true
 " \
+    "usr/share/imagineos/branding" \
+    "usr/local/sbin/imagineos-reapply-branding.sh" \
+    "usr/lib/zypp/plugins/commit/imagineos-branding-guard" \
+    "etc/sddm.conf.d/99-imagineos.conf" \
+    "usr/share/sddm/themes/breeze/theme.conf.user" \
+    "etc/plymouth/plymouthd.conf" \
+    "etc/xdg/kcm-about-distrorc" \
     "usr/share/cockpit/branding/imagineos" \
     "usr/share/cockpit/branding/opensuse" \
     "usr/share/cockpit/branding/suse" \

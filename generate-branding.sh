@@ -759,6 +759,11 @@ if command -v flatpak >/dev/null 2>&1; then
     flatpak update --system -y --noninteractive 2>&1 || true
 fi
 
+echo "PROGRESS:95:Preserving ImagineOS branding across updated packages..."
+if [[ -x /usr/local/sbin/imagineos-reapply-branding.sh ]]; then
+    /usr/local/sbin/imagineos-reapply-branding.sh >/dev/null 2>&1 || true
+fi
+
 if [[ "$ZYP_RC" -eq 0 || "$ZYP_RC" -eq 102 || "$ZYP_RC" -eq 103 ]]; then
     if [[ "$ZYP_RC" -eq 102 ]]; then
         echo "REBOOT_RECOMMENDED=1"
@@ -4421,11 +4426,12 @@ fi
 REPO_CFG_EOF
 chmod +x "${OVERLAY_DIR}/usr/local/sbin/imagineos-configure-repos.sh"
 
-# SDDM Login Screen (uses the new ImagineOS logo wallpaper!)
+# SDDM Login Screen (uses upstream KDE breeze + untouched ImagineOS wallpaper path!)
 for sddm_theme in breeze breeze-openSUSE; do
+mkdir -p "${OVERLAY_DIR}/usr/share/sddm/themes/${sddm_theme}"
 cat <<INNER_EOF > "${OVERLAY_DIR}/usr/share/sddm/themes/${sddm_theme}/theme.conf.user"
 [General]
-background=/usr/share/wallpapers/default.png
+background=/usr/share/wallpapers/${DISTRO_ID}/contents/images/1920x1080.png
 type=image
 color=${BG_COLOR}
 showlogo=hidden
@@ -4433,13 +4439,14 @@ INNER_EOF
 done
 
 mkdir -p "${OVERLAY_DIR}/etc/sddm.conf.d"
-cat <<INNER_EOF > "${OVERLAY_DIR}/etc/sddm.conf.d/10-imagineos.conf"
+rm -f "${OVERLAY_DIR}/etc/sddm.conf.d/10-imagineos.conf"
+cat <<INNER_EOF > "${OVERLAY_DIR}/etc/sddm.conf.d/99-imagineos.conf"
 [General]
 DefaultSession=/usr/share/wayland-sessions/plasmawayland.desktop
 GreeterEnvironment=QT_WAYLAND_SHELL_INTEGRATION=layer-shell
 
 [Theme]
-Current=breeze-openSUSE
+Current=breeze
 CursorTheme=breeze_cursors
 
 [Wayland]
@@ -5581,6 +5588,215 @@ cat <<OS_DRACUT_CONF > "${OVERLAY_DIR}/etc/dracut.conf.d/10-imagineos-plymouth.c
 add_dracutmodules+=" plymouth "
 add_drivers+=" simpledrm "
 OS_DRACUT_CONF
+
+# ==============================================================================
+# ImagineOS Persistent Branding Vault, Reapply Guard & Native libzypp Commit Plugin
+# Guarantees upstream openSUSE updates (openSUSE-release, cockpit-ws, yast2-theme,
+# distribution-logos-openSUSE-*, wallpaper-branding-openSUSE, etc.) NEVER revert
+# ImagineOS branding back to openSUSE!
+# ==============================================================================
+BRAND_VAULT="${OVERLAY_DIR}/usr/share/imagineos/branding"
+mkdir -p "${BRAND_VAULT}/cockpit" "${BRAND_VAULT}/sddm" "${BRAND_VAULT}/yast2" "${BRAND_VAULT}/hicolor"
+
+cp -f "${OVERLAY_DIR}/usr/lib/os-release" "${BRAND_VAULT}/os-release"
+cp -f "${OVERLAY_DIR}/etc/SUSE-brand" "${BRAND_VAULT}/SUSE-brand"
+cp -f "${OVERLAY_DIR}/etc/issue" "${BRAND_VAULT}/issue"
+cp -f "${OVERLAY_DIR}/etc/products.d/${DISTRO_ID}.prod" "${BRAND_VAULT}/${DISTRO_ID}.prod"
+cp -f "${OVERLAY_DIR}/etc/xdg/kcm-about-distrorc" "${BRAND_VAULT}/kcm-about-distrorc"
+cp -f "${OVERLAY_DIR}/etc/plymouth/plymouthd.conf" "${BRAND_VAULT}/plymouthd.conf"
+cp -f "${OVERLAY_DIR}/etc/sddm.conf.d/99-imagineos.conf" "${BRAND_VAULT}/sddm/99-imagineos.conf"
+cp -f "${OVERLAY_DIR}/usr/share/sddm/themes/breeze/theme.conf.user" "${BRAND_VAULT}/sddm/theme.conf.user"
+cp -f "${GRUB_BOOT_DIR}/logo.png" "${BRAND_VAULT}/logo.png"
+[[ -f "$WALLPAPER_OUT" ]] && cp -f "$WALLPAPER_OUT" "${BRAND_VAULT}/wallpaper.png"
+[[ -f "${YAST_CURRENT}/style.qss" ]] && cp -f "${YAST_CURRENT}/style.qss" "${BRAND_VAULT}/yast2/style.qss"
+[[ -f "${YAST_CURRENT}/logo.png" ]] && cp -f "${YAST_CURRENT}/logo.png" "${BRAND_VAULT}/yast2/logo.png"
+cp -f "${OVERLAY_DIR}/usr/share/cockpit/branding/${DISTRO_ID}/branding.css" "${BRAND_VAULT}/cockpit/branding.css" 2>/dev/null || true
+cp -f "${OVERLAY_DIR}/usr/share/cockpit/branding/${DISTRO_ID}/css-overrides.css" "${BRAND_VAULT}/cockpit/css-overrides.css" 2>/dev/null || true
+cp -f "${OVERLAY_DIR}/usr/share/cockpit/branding/${DISTRO_ID}/logo.png" "${BRAND_VAULT}/cockpit/logo.png" 2>/dev/null || true
+
+for sz in 16 22 24 32 48 64 96 128 256; do
+    if [[ -f "${OVERLAY_DIR}/usr/share/icons/hicolor/${sz}x${sz}/apps/imagineos-start.png" ]]; then
+        cp -f "${OVERLAY_DIR}/usr/share/icons/hicolor/${sz}x${sz}/apps/imagineos-start.png" "${BRAND_VAULT}/hicolor/${sz}.png"
+    fi
+done
+
+cat <<GRUB_VAULT_EOF > "${BRAND_VAULT}/grub.env"
+IMAGINEOS_DISTRO_NAME="${DISTRO_NAME}"
+IMAGINEOS_DISTRO_ID="${DISTRO_ID}"
+IMAGINEOS_DISTRO_VERSION="${DISTRO_VERSION}"
+IMAGINEOS_GRUB_DISTRIBUTOR="${DISTRO_NAME} ${DISTRO_VERSION}"
+IMAGINEOS_GRUB_THEME="/boot/grub2/themes/${DISTRO_ID}/theme.txt"
+GRUB_VAULT_EOF
+
+cat <<'REAPPLY_BRAND_EOF' > "${OVERLAY_DIR}/usr/local/sbin/imagineos-reapply-branding.sh"
+#!/usr/bin/env bash
+# Idempotent, sub-second ImagineOS branding guard.
+# Restores ImagineOS identity, logos, wallpapers, SDDM, Plymouth, GRUB, YaST2, Cockpit, and Euro-Office
+# whenever upstream openSUSE/third-party packages update.
+set -uo pipefail
+
+VAULT="/usr/share/imagineos/branding"
+[[ -d "$VAULT" ]] || exit 0
+[[ -f "${VAULT}/grub.env" ]] && source "${VAULT}/grub.env"
+DISTRO_ID="${IMAGINEOS_DISTRO_ID:-imagineos}"
+
+# 1. OS Identity (openSUSE-release overwrites /usr/lib/os-release on Slowroll snapshots)
+if [[ -f "${VAULT}/os-release" ]]; then
+    install -Dm644 "${VAULT}/os-release" /usr/lib/os-release
+    ln -sfn ../usr/lib/os-release /etc/os-release
+fi
+[[ -f "${VAULT}/SUSE-brand" ]] && install -Dm644 "${VAULT}/SUSE-brand" /etc/SUSE-brand
+if [[ -f "${VAULT}/issue" ]]; then
+    install -Dm644 "${VAULT}/issue" /etc/issue
+    install -Dm644 "${VAULT}/issue" /etc/issue.net
+fi
+if [[ -f "${VAULT}/${DISTRO_ID}.prod" ]]; then
+    install -Dm644 "${VAULT}/${DISTRO_ID}.prod" "/etc/products.d/${DISTRO_ID}.prod"
+    ln -sfn "${DISTRO_ID}.prod" /etc/products.d/baseproduct
+fi
+[[ -f "${VAULT}/kcm-about-distrorc" ]] && install -Dm644 "${VAULT}/kcm-about-distrorc" /etc/xdg/kcm-about-distrorc
+
+# 2. Distributor & Start Icons (distribution-logos-openSUSE-* overwrites these)
+if [[ -f "${VAULT}/logo.png" ]]; then
+    mkdir -p /usr/share/pixmaps
+    for icon_name in imagineos-start distributor-logo opensuse-logo suse-logo start-here-branding; do
+        cp -f "${VAULT}/logo.png" "/usr/share/pixmaps/${icon_name}.png" 2>/dev/null || true
+    done
+fi
+for sz in 16 22 24 32 48 64 96 128 256; do
+    src_ic="${VAULT}/hicolor/${sz}.png"
+    [[ -f "$src_ic" ]] || continue
+    dst_dir="/usr/share/icons/hicolor/${sz}x${sz}/apps"
+    mkdir -p "$dst_dir"
+    for icon_name in imagineos-start distributor-logo opensuse-logo suse-logo start-here-branding; do
+        cp -f "$src_ic" "${dst_dir}/${icon_name}.png" 2>/dev/null || true
+    done
+done
+
+# 3. Wallpapers (wallpaper-branding-openSUSE can touch openSUSEdefault/default.png)
+if [[ -f "${VAULT}/wallpaper.png" ]]; then
+    install -Dm644 "${VAULT}/wallpaper.png" "/usr/share/wallpapers/${DISTRO_ID}/contents/images/1920x1080.png"
+    install -Dm644 "${VAULT}/wallpaper.png" /usr/share/wallpapers/default.png
+    install -Dm644 "${VAULT}/wallpaper.png" /usr/share/wallpapers/openSUSEdefault/contents/images/1920x1080.png
+fi
+
+# 4. Plymouth Boot Splash
+[[ -f "${VAULT}/plymouthd.conf" ]] && install -Dm644 "${VAULT}/plymouthd.conf" /etc/plymouth/plymouthd.conf
+if [[ -f "${VAULT}/logo.png" && -d /usr/share/plymouth/themes/spinner ]]; then
+    cp -f "${VAULT}/logo.png" /usr/share/plymouth/themes/spinner/watermark.png 2>/dev/null || true
+    cp -f "${VAULT}/logo.png" /usr/share/plymouth/themes/spinner/bgrt-fallback.png 2>/dev/null || true
+fi
+
+# 5. SDDM Login Screen (highest precedence 99-imagineos.conf using upstream breeze + ImagineOS wallpaper)
+if [[ -f "${VAULT}/sddm/99-imagineos.conf" ]]; then
+    rm -f /etc/sddm.conf.d/10-imagineos.conf
+    install -Dm644 "${VAULT}/sddm/99-imagineos.conf" /etc/sddm.conf.d/99-imagineos.conf
+fi
+if [[ -f "${VAULT}/sddm/theme.conf.user" ]]; then
+    for sddm_theme in breeze breeze-openSUSE; do
+        [[ -d "/usr/share/sddm/themes/${sddm_theme}" ]] || continue
+        install -Dm644 "${VAULT}/sddm/theme.conf.user" "/usr/share/sddm/themes/${sddm_theme}/theme.conf.user"
+    done
+fi
+
+# 6. GRUB2 Branding in /etc/default/grub
+if [[ -f /etc/default/grub ]]; then
+    if [[ -n "${IMAGINEOS_GRUB_DISTRIBUTOR:-}" ]]; then
+        if grep -q '^GRUB_DISTRIBUTOR=' /etc/default/grub; then
+            sed -i "s|^GRUB_DISTRIBUTOR=.*|GRUB_DISTRIBUTOR=\"${IMAGINEOS_GRUB_DISTRIBUTOR}\"|" /etc/default/grub
+        else
+            echo "GRUB_DISTRIBUTOR=\"${IMAGINEOS_GRUB_DISTRIBUTOR}\"" >> /etc/default/grub
+        fi
+    fi
+    if [[ -n "${IMAGINEOS_GRUB_THEME:-}" && -f "${IMAGINEOS_GRUB_THEME}" ]]; then
+        if grep -q '^GRUB_THEME=' /etc/default/grub; then
+            sed -i "s|^GRUB_THEME=.*|GRUB_THEME=\"${IMAGINEOS_GRUB_THEME}\"|" /etc/default/grub
+        else
+            echo "GRUB_THEME=\"${IMAGINEOS_GRUB_THEME}\"" >> /etc/default/grub
+        fi
+    fi
+fi
+
+# 7. YaST2 Theme (yast2-theme / yast2-qt-branding-openSUSE overwrite these)
+if [[ -f "${VAULT}/yast2/style.qss" ]]; then
+    for ydir in /usr/share/YaST2/theme/current/wizard /usr/share/YaST2/theme/openSUSE/wizard; do
+        [[ -d "$ydir" ]] || continue
+        cp -f "${VAULT}/yast2/style.qss" "${ydir}/style.qss" 2>/dev/null || true
+        [[ -f "${VAULT}/yast2/logo.png" ]] && cp -f "${VAULT}/yast2/logo.png" "${ydir}/logo.png" 2>/dev/null || true
+    done
+fi
+
+# 8. Cockpit Web Console (cockpit-ws overwrites opensuse/suse/default on updates)
+if [[ -f "${VAULT}/cockpit/branding.css" ]]; then
+    for bdir in "/usr/share/cockpit/branding/${DISTRO_ID}" /usr/share/cockpit/branding/opensuse /usr/share/cockpit/branding/suse /usr/share/cockpit/branding/default; do
+        [[ -d "$bdir" ]] || continue
+        cp -f "${VAULT}/cockpit/branding.css" "${bdir}/branding.css" 2>/dev/null || true
+        [[ -f "${VAULT}/cockpit/css-overrides.css" ]] && cp -f "${VAULT}/cockpit/css-overrides.css" "${bdir}/css-overrides.css" 2>/dev/null || true
+        [[ -f "${VAULT}/cockpit/logo.png" ]] && cp -f "${VAULT}/cockpit/logo.png" "${bdir}/logo.png" 2>/dev/null || true
+    done
+fi
+
+# 9. Euro-Office Purple Dark Theme
+if [[ -x /usr/local/sbin/imagineos-theme-euro-office.sh ]]; then
+    /usr/local/sbin/imagineos-theme-euro-office.sh >/dev/null 2>&1 || true
+fi
+
+# Restore SELinux labels if enabled (fast, targeted)
+if command -v restorecon >/dev/null 2>&1 && selinuxenabled 2>/dev/null; then
+    restorecon -F /usr/lib/os-release /etc/os-release /etc/default/grub /etc/plymouth/plymouthd.conf /etc/sddm.conf.d/99-imagineos.conf >/dev/null 2>&1 || true
+fi
+exit 0
+REAPPLY_BRAND_EOF
+chmod +x "${OVERLAY_DIR}/usr/local/sbin/imagineos-reapply-branding.sh"
+
+# Native libzypp commit plugin: fires automatically at the end of EVERY zypper / Myrlyn / System Updater transaction!
+mkdir -p "${OVERLAY_DIR}/usr/lib/zypp/plugins/commit"
+cat <<'ZYPP_PLUGIN_EOF' > "${OVERLAY_DIR}/usr/lib/zypp/plugins/commit/imagineos-branding-guard"
+#!/usr/bin/env python3
+"""Native libzypp commit plugin that re-applies ImagineOS branding after every package transaction."""
+import os
+import subprocess
+import sys
+
+
+def respond(header: str) -> None:
+    sys.stdout.buffer.write(f"{header}\n\n\x00".encode("ascii"))
+    sys.stdout.buffer.flush()
+
+
+def main() -> int:
+    stdin = sys.stdin.buffer
+    buf = bytearray()
+    while True:
+        chunk = stdin.read(1)
+        if not chunk:
+            break
+        if chunk != b"\x00":
+            buf.extend(chunk)
+            continue
+        frame = buf.decode("utf-8", errors="replace")
+        buf.clear()
+        cmd = frame.splitlines()[0].strip().split()[0] if frame.strip() else ""
+        if cmd == "COMMITEND":
+            guard = "/usr/local/sbin/imagineos-reapply-branding.sh"
+            if os.path.isfile(guard) and os.access(guard, os.X_OK):
+                try:
+                    subprocess.run([guard], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=30)
+                except Exception:
+                    pass
+            respond("ACK")
+        elif cmd == "_DISCONNECT":
+            respond("ACK")
+            break
+        else:
+            respond("_ENOMETHOD")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
+ZYPP_PLUGIN_EOF
+chmod +x "${OVERLAY_DIR}/usr/lib/zypp/plugins/commit/imagineos-branding-guard"
 
 # Repack branding-overlay.tar.gz so installed systems get the custom ImagineOS Plymouth boot logo
 tar --owner=0 --group=0 \
