@@ -77,12 +77,12 @@ run_timed "Build Live ISO (kiwi-ng)" sudo kiwi-ng system build \
 # Move & rename generated ISO cleanly into out-kiwi-live/
 BUILT_ISO="$(ls -1t "${BUILD_WORK_DIR}"/*.iso 2>/dev/null | head -n 1 || true)"
 if [[ -n "$BUILT_ISO" ]]; then
-    FINAL_ISO="${TARGET_DIR}/${DISTRO_NAME}-${BUILD_DATE}-Live-x86_64.iso"
+    FINAL_ISO="${TARGET_DIR}/${DISTRO_NAME}-${DISTRO_VERSION}-Live-x86_64.iso"
     sudo mv -f "$BUILT_ISO" "$FINAL_ISO"
     sudo chown "$(id -un):$(id -gn)" "$FINAL_ISO"
     echo ""
     echo "[+] Live + Calamares ISO ready:"
-    print_build_summary "${DISTRO_NAME} ${BUILD_DATE} Live" "$FINAL_ISO"
+    print_build_summary "${DISTRO_NAME} ${DISTRO_VERSION} Live" "$FINAL_ISO"
 else
     echo "[!] Build completed but no .iso found in ${BUILD_WORK_DIR}" >&2
     exit 1

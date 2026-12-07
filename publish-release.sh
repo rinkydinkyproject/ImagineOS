@@ -99,6 +99,7 @@ fi
 
 # Unified build timestamp across both DVD-USB and Live ISOs
 export BUILD_DATE="${BUILD_DATE:-$(date +%Y.%m.%d-%H%M)}"
+export DISTRO_VERSION="${DISTRO_VERSION:-${DISTRO_RELEASE:-0.9}-${BUILD_DATE}}"
 source "${PROJECT_DIR}/distro.conf"
 
 # Scheduled guard: skip unnecessary rebuilds if git HEAD & Slowroll/extra cache unchanged
@@ -126,14 +127,14 @@ LIVE_ISO=""
 
 if [[ "$FROM_EXISTING" -eq 0 ]]; then
     if [[ "$TARGET" == "both" || "$TARGET" == "dvd-usb" ]]; then
-        echo "[*] Building DVD-USB Installer ISO (${BUILD_DATE})..."
+        echo "[*] Building DVD-USB Installer ISO (${DISTRO_VERSION})..."
         "${PROJECT_DIR}/build-dvd-remaster.sh"
-        DVD_ISO="${PROJECT_DIR}/out-dvd-remaster/${DISTRO_NAME}-${BUILD_DATE}-DVD-USB-x86_64.iso"
+        DVD_ISO="${PROJECT_DIR}/out-dvd-remaster/${DISTRO_NAME}-${DISTRO_VERSION}-DVD-USB-x86_64.iso"
     fi
     if [[ "$TARGET" == "both" || "$TARGET" == "live" ]]; then
-        echo "[*] Building Live + Calamares ISO (${BUILD_DATE})..."
+        echo "[*] Building Live + Calamares ISO (${DISTRO_VERSION})..."
         "${PROJECT_DIR}/build-kiwi-live.sh"
-        LIVE_ISO="${PROJECT_DIR}/out-kiwi-live/${DISTRO_NAME}-${BUILD_DATE}-Live-x86_64.iso"
+        LIVE_ISO="${PROJECT_DIR}/out-kiwi-live/${DISTRO_NAME}-${DISTRO_VERSION}-Live-x86_64.iso"
     fi
 else
     if [[ "$TARGET" == "both" || "$TARGET" == "dvd-usb" ]]; then
@@ -186,10 +187,10 @@ fi
 
 # Derive release version tag from the newest ISO filename (preserves YYYY.MM.DD-HHMM cadence)
 FIRST_BASE="$(basename "${ISOS[0]}")"
-if [[ "$FIRST_BASE" =~ ([0-9]{4}\.[0-9]{2}\.[0-9]{2}-[0-9]{4}) ]]; then
+if [[ "$FIRST_BASE" =~ (([0-9]+\.[0-9]+-)?[0-9]{4}\.[0-9]{2}\.[0-9]{2}-[0-9]{4}) ]]; then
     RELEASE_VER="${BASH_REMATCH[1]}"
 else
-    RELEASE_VER="${BUILD_DATE}"
+    RELEASE_VER="${DISTRO_VERSION}"
 fi
 RELEASE_TAG="v${RELEASE_VER}"
 

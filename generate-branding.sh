@@ -3906,11 +3906,14 @@ defaults:
     GRUB_CMDLINE_LINUX_DEFAULT: "splash=silent quiet security=${KERNEL_SECURITY} mitigations=auto ${KERNEL_VT_ARGS}"
     GRUB_DISTRIBUTOR: "${DISTRO_NAME} ${DISTRO_VERSION}"
     GRUB_THEME: "/boot/grub2/themes/${DISTRO_ID}/theme.txt"
+    SUSE_BTRFS_SNAPSHOT_BOOTING: "false"
 INNER_EOF
 
 cat <<INNER_EOF > "${CAL_MOD}/dracut.conf"
 ---
-initramfsName: /boot/initrd
+options:
+    - "--regenerate-all"
+    - "--force"
 INNER_EOF
 
 cat <<INNER_EOF > "${CAL_MOD}/shellprocess_cleanup_live.conf"
@@ -3919,6 +3922,7 @@ dontChroot: false
 timeout: 120
 script:
     - "rm -f /etc/dracut.conf.d/*live* /etc/dracut.conf.d/*kiwi*"
+    - "sed -i 's/^SUSE_BTRFS_SNAPSHOT_BOOTING=.*/SUSE_BTRFS_SNAPSHOT_BOOTING=false/' /etc/default/grub 2>/dev/null || true"
     - "rm -f /etc/sddm.conf.d/autologin.conf /etc/sudoers.d/live-user"
     - "userdel -r ${LIVE_USER} 2>/dev/null || true"
     - "rm -f /usr/local/bin/imagineos-installer /usr/local/sbin/imagineos-calamares-launch /usr/share/applications/imagineos-installer.desktop /usr/share/polkit-1/actions/org.imagineos.calamares.policy /usr/share/polkit-1/rules.d/48-imagineos-calamares-live.rules"
@@ -3932,6 +3936,7 @@ dontChroot: false
 timeout: 120
 script:
     - "/usr/local/sbin/imagineos-hardware-tuning.sh || true"
+    - "sed -i 's/^SUSE_BTRFS_SNAPSHOT_BOOTING=.*/SUSE_BTRFS_SNAPSHOT_BOOTING=false/' /etc/default/grub 2>/dev/null || true"
     - "grub2-mkconfig -o /boot/grub2/grub.cfg || true"
     - "touch /.autorelabel"
 INNER_EOF

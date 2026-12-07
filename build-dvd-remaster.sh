@@ -17,7 +17,7 @@ if [[ -z "$SOURCE_ISO" || ! -f "$SOURCE_ISO" ]]; then
     exit 1
 fi
 
-OUTPUT_ISO="${PROJECT_DIR}/out-dvd-remaster/${DISTRO_NAME}-${BUILD_DATE}-DVD-USB-x86_64.iso"
+OUTPUT_ISO="${PROJECT_DIR}/out-dvd-remaster/${DISTRO_NAME}-${DISTRO_VERSION}-DVD-USB-x86_64.iso"
 mkdir -p "$(dirname "$OUTPUT_ISO")"
 
 # 1. Fetch cached extras/GPG keys first, then regenerate branding overlay, build local offline RPM repo, and generate autoinst.xml
@@ -263,4 +263,4 @@ run_timed "Build remastered DVD ISO (mksusecd)" sudo mksusecd --create "$OUTPUT_
     "$ISO_OVERLAY"
 
 sudo chown "$(id -un):$(id -gn)" "$OUTPUT_ISO"
-print_build_summary "${DISTRO_NAME} ${BUILD_DATE} DVD" "$OUTPUT_ISO"
+print_build_summary "${DISTRO_NAME} ${DISTRO_VERSION} DVD" "$OUTPUT_ISO"
