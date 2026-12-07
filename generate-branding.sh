@@ -3371,7 +3371,7 @@ def build_changelog_html(changelog: dict) -> str:
         ver = html.escape(str(rel.get("version", "")))
         title = html.escape(str(rel.get("title", "")))
         date = html.escape(str(rel.get("date", "")))
-        channel = html.escape(str(rel.get("channel", "Release")))
+        channel = html.escape(str(rel.get("status") or rel.get("channel") or "Release"))
         summary = html.escape(str(rel.get("summary", "")))
         latest_badge = (
             '<span style="background:#7c3aed;color:#fff;padding:2px 8px;border-radius:10px;font-size:8.5pt;font-weight:bold;margin-left:8px;">LATEST</span>'
@@ -3390,6 +3390,37 @@ def build_changelog_html(changelog: dict) -> str:
             parts.append(f'<div style="color:#d8b4fe;font-weight:600;margin-bottom:4px;">{title}</div>')
         if summary:
             parts.append(f'<div style="color:#c4b5e0;font-size:9.5pt;margin-bottom:10px;">{summary}</div>')
+
+        tag_colors = {
+            "new": "#a855f7",
+            "visual": "#ec4899",
+            "improved": "#38bdf8",
+            "fixed": "#4ade80",
+            "licensing": "#fbbf24",
+        }
+        highlights = rel.get("highlights") or []
+        if highlights:
+            parts.append('<div style="color:#d8b4fe;font-weight:bold;font-size:9.5pt;margin-top:6px;margin-bottom:4px;">Highlights</div>')
+            parts.append('<ul style="margin:0 0 8px 18px;padding:0;color:#f3ecff;font-size:9.5pt;">')
+            for item in highlights:
+                if isinstance(item, dict):
+                    t_key = str(item.get("tag", "")).strip().lower()
+                    t_lbl = html.escape(t_key.upper()) if t_key else ""
+                    t_col = tag_colors.get(t_key, "#c084fc")
+                    txt = html.escape(str(item.get("text", "")))
+                    prefix = f'<span style="color:{t_col};font-weight:bold;">[{t_lbl}]</span> ' if t_lbl else ""
+                    parts.append(f'<li style="margin-bottom:3px;">{prefix}{txt}</li>')
+                else:
+                    parts.append(f'<li style="margin-bottom:3px;">{html.escape(str(item))}</li>')
+            parts.append("</ul>")
+
+        details = rel.get("details") or []
+        if details:
+            parts.append('<div style="color:#38bdf8;font-weight:bold;font-size:9.5pt;margin-top:8px;margin-bottom:4px;">Detailed Technical Changes</div>')
+            parts.append('<ul style="margin:0 0 6px 18px;padding:0;color:#d8cef2;font-size:9.2pt;">')
+            for item in details:
+                parts.append(f'<li style="margin-bottom:3px;">{html.escape(str(item))}</li>')
+            parts.append("</ul>")
 
         sections = rel.get("sections") or {}
         for sec_name, items in sections.items():
@@ -3571,7 +3602,7 @@ class WelcomeSetupWindow(QMainWindow):
         heading = QLabel("Welcome to ImagineOS")
         heading.setStyleSheet("font-size: 16pt; font-weight: bold; color: #f5f3ff;")
         date_str = str(self.latest.get("date", "")).strip()
-        channel_str = str(self.latest.get("channel", "Beta")).strip()
+        channel_str = str(self.latest.get("status") or self.latest.get("channel") or "Beta").strip()
         sub_text = f"Build {self.latest_ver}  ·  {channel_str}" + (f"  ·  {date_str}" if date_str else "")
         sub = QLabel(sub_text)
         sub.setStyleSheet("color: #c4b5fd; font-size: 9.8pt; font-weight: 600;")
@@ -3624,12 +3655,27 @@ class WelcomeSetupWindow(QMainWindow):
             sum_lbl.setStyleSheet("color: #c4b5e0; font-size: 9.5pt; background: transparent;")
             hi_lay.addWidget(sum_lbl)
 
+        tag_colors = {
+            "new": "#c084fc",
+            "visual": "#f472b6",
+            "improved": "#38bdf8",
+            "fixed": "#4ade80",
+            "licensing": "#fbbf24",
+        }
         highlights = self.latest.get("highlights") or []
-        for item in highlights[:7]:
-            row_lbl = QLabel(f"<span style='color:#a855f7;font-weight:bold;'>✦</span>&nbsp;&nbsp;{html.escape(str(item))}")
+        for item in highlights[:8]:
+            if isinstance(item, dict):
+                t_key = str(item.get("tag", "")).strip().lower()
+                t_col = tag_colors.get(t_key, "#c084fc")
+                t_lbl = html.escape(t_key.upper()) if t_key else "NEW"
+                txt = html.escape(str(item.get("text", "")))
+                markup = f"<span style='color:{t_col};font-weight:bold;'>[{t_lbl}]</span>&nbsp;&nbsp;{txt}"
+            else:
+                markup = f"<span style='color:#a855f7;font-weight:bold;'>✦</span>&nbsp;&nbsp;{html.escape(str(item))}"
+            row_lbl = QLabel(markup)
             row_lbl.setWordWrap(True)
             row_lbl.setTextFormat(Qt.TextFormat.RichText)
-            row_lbl.setStyleSheet("color: #f3ecff; font-size: 9.8pt; padding: 1px 0; background: transparent;")
+            row_lbl.setStyleSheet("color: #f3ecff; font-size: 9.6pt; padding: 1px 0; background: transparent;")
             hi_lay.addWidget(row_lbl)
 
         t1.addWidget(hi_card)
