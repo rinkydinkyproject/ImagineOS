@@ -3130,6 +3130,283 @@ fi
 BOOT_OPT_NOTIFY_EOF
 chmod +x "${OVERLAY_DIR}/usr/local/bin/imagineos-boot-opt-notify"
 
+# ImagineOS First-Boot & On-Demand Extra Media Codecs Installer (keeps ISOs patent-clean!)
+cat <<'CODECS_APPLY_EOF' > "${OVERLAY_DIR}/usr/local/sbin/imagineos-install-codecs.sh"
+#!/usr/bin/env bash
+set -uo pipefail
+
+echo "PROGRESS:10:Refreshing Packman Essentials & OpenH264 repositories..."
+zypper --non-interactive --gpg-auto-import-keys refresh packman-slowroll openh264 slowroll-update slowroll-oss 2>&1 || true
+
+echo "PROGRESS:35:Installing VLC, GStreamer & OpenH264 multimedia codecs..."
+zypper --non-interactive --no-refresh in --allow-vendor-change --auto-agree-with-licenses \
+    vlc-codecs gstreamer-plugins-libav gstreamer-plugins-ugly gstreamer-plugin-openh264 2>&1
+RC1=$?
+
+echo "PROGRESS:70:Switching FFmpeg/libav multimedia libraries to Packman Essentials..."
+zypper --non-interactive --no-refresh dup --from packman-slowroll --allow-vendor-change --auto-agree-with-licenses 2>&1 || true
+
+if [[ "$RC1" -eq 0 || "$RC1" -eq 102 || "$RC1" -eq 103 ]]; then
+    echo "PROGRESS:100:Extra media codecs installed successfully!"
+    exit 0
+fi
+echo "PROGRESS:100:Finished with warnings (exit code ${RC1})."
+exit "$RC1"
+CODECS_APPLY_EOF
+chmod +x "${OVERLAY_DIR}/usr/local/sbin/imagineos-install-codecs.sh"
+
+cat <<'CODECS_POL_EOF' > "${OVERLAY_DIR}/usr/share/polkit-1/actions/org.imagineos.codecs.policy"
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE policyconfig PUBLIC "-//freedesktop//DTD PolicyKit Policy Configuration 1.0//EN"
+ "http://www.freedesktop.org/standards/PolicyKit/1/policyconfig.dtd">
+<policyconfig>
+  <vendor>ImagineOS Project</vendor>
+  <vendor_url>https://imagineos.net</vendor_url>
+  <action id="org.imagineos.codecs.install">
+    <description>Install Extra Multimedia Codecs</description>
+    <message>Authentication is required to install extra multimedia codecs (H.264, HEVC, AAC, VLC codecs).</message>
+    <icon_name>applications-multimedia</icon_name>
+    <defaults>
+      <allow_any>auth_admin</allow_any>
+      <allow_inactive>auth_admin_keep</allow_inactive>
+      <allow_active>auth_admin_keep</allow_active>
+    </defaults>
+    <annotate key="org.freedesktop.policykit.exec.path">/usr/local/sbin/imagineos-install-codecs.sh</annotate>
+  </action>
+</policyconfig>
+CODECS_POL_EOF
+
+cat <<'CODECS_GUI_EOF' > "${OVERLAY_DIR}/usr/local/bin/imagineos-install-codecs"
+#!/usr/bin/env python3
+import os
+import shutil
+import subprocess
+import sys
+import time
+from PyQt6.QtCore import Qt, QThread, pyqtSignal
+from PyQt6.QtGui import QIcon, QPixmap
+from PyQt6.QtWidgets import (
+    QApplication,
+    QHBoxLayout,
+    QLabel,
+    QMainWindow,
+    QPlainTextEdit,
+    QProgressBar,
+    QPushButton,
+    QVBoxLayout,
+    QWidget,
+)
+
+MARKER = os.path.expanduser("~/.config/imagineos/codecs-prompted")
+
+
+def codecs_already_installed() -> bool:
+    r = subprocess.run(["rpm", "-q", "vlc-codecs"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    return r.returncode == 0
+
+
+class CodecInstallWorker(QThread):
+    progress = pyqtSignal(int, str)
+    log_line = pyqtSignal(str)
+    finished_install = pyqtSignal(bool, str)
+
+    def run(self):
+        try:
+            pkexec_bin = shutil.which("pkexec") or ("/usr/bin/pkexec" if os.path.exists("/usr/bin/pkexec") else None)
+            if not pkexec_bin:
+                self.finished_install.emit(False, "pkexec not found.")
+                return
+            proc = subprocess.Popen(
+                [pkexec_bin, "/usr/local/sbin/imagineos-install-codecs.sh"],
+                stdout=subprocess.PIPE,
+                stderr=subprocess.STDOUT,
+                text=True,
+                bufsize=1,
+            )
+            assert proc.stdout is not None
+            for raw in proc.stdout:
+                line = raw.rstrip("\r\n")
+                if line.startswith("PROGRESS:"):
+                    parts = line.split(":", 2)
+                    if len(parts) == 3:
+                        try:
+                            self.progress.emit(int(parts[1]), parts[2])
+                        except ValueError:
+                            pass
+                elif line.strip():
+                    self.log_line.emit(line)
+            rc = proc.wait()
+            if rc == 0:
+                self.finished_install.emit(True, "Extra media codecs installed! VLC, browsers, and media players now support H.264/HEVC/AAC.")
+            else:
+                self.finished_install.emit(False, f"Codec installation cancelled or exited with code {rc}.")
+        except Exception as exc:
+            self.finished_install.emit(False, str(exc))
+
+
+class CodecInstallerWindow(QMainWindow):
+    def __init__(self, first_boot=False):
+        super().__init__()
+        self.first_boot = first_boot
+        self._worker = None
+        self.setWindowTitle("ImagineOS — Install Extra Media Codecs")
+        self.resize(620, 340)
+        for icon_path in ("/usr/share/pixmaps/imagineos-start.png", "/usr/share/pixmaps/distributor-logo.png"):
+            if os.path.exists(icon_path):
+                self.setWindowIcon(QIcon(icon_path))
+                break
+
+        self.setStyleSheet("""
+            QMainWindow, QWidget { background-color: #1e1e2e; color: #e6e1f5; font-family: "Noto Sans", sans-serif; font-size: 10pt; }
+            QPushButton { background-color: #2a2146; color: #f3ecff; border: 1px solid #43376e; border-radius: 6px; padding: 8px 15px; font-weight: 600; }
+            QPushButton:hover { background-color: #3b2672; border-color: #a855f7; }
+            QPushButton#primaryBtn { background-color: #7c3aed; color: #ffffff; border: 1px solid #a855f7; }
+            QPushButton#primaryBtn:hover { background-color: #8b5cf6; }
+            QPushButton:disabled { background-color: #242438; color: #6c7086; border-color: #313244; }
+            QProgressBar { background-color: #161128; border: 1px solid #342a57; border-radius: 6px; text-align: center; color: #ffffff; height: 20px; }
+            QProgressBar::chunk { background-color: #7c3aed; border-radius: 5px; }
+            QPlainTextEdit { background-color: #120e21; color: #c4b5e0; border: 1px solid #342a57; border-radius: 6px; font-family: "Hack", monospace; font-size: 9pt; }
+        """)
+
+        central = QWidget()
+        self.setCentralWidget(central)
+        layout = QVBoxLayout(central)
+        layout.setContentsMargins(20, 18, 20, 18)
+        layout.setSpacing(12)
+
+        hdr = QHBoxLayout()
+        logo = QLabel()
+        for icon_path in ("/usr/share/pixmaps/imagineos-start.png", "/usr/share/pixmaps/distributor-logo.png"):
+            if os.path.exists(icon_path):
+                logo.setPixmap(QPixmap(icon_path).scaled(46, 46, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation))
+                break
+        hdr.addWidget(logo)
+        tb = QVBoxLayout()
+        t = QLabel("Install Extra Media Codecs")
+        t.setStyleSheet("font-size: 14pt; font-weight: bold; color: #e9d5ff;")
+        self.status_lbl = QLabel("Optional patented multimedia codecs (H.264, HEVC, AAC, VLC & FFmpeg)")
+        self.status_lbl.setStyleSheet("color: #b9add6;")
+        tb.addWidget(t)
+        tb.addWidget(self.status_lbl)
+        hdr.addLayout(tb, 1)
+        layout.addLayout(hdr)
+
+        desc = QLabel(
+            "To keep ImagineOS installation ISOs clean of software-patented codecs, patented multimedia codecs "
+            "(vlc-codecs, Packman Essentials FFmpeg/GStreamer plugins, and Cisco OpenH264) are installed on demand "
+            "from your configured repositories. You can also run this anytime from the Application Menu."
+        )
+        desc.setWordWrap(True)
+        desc.setStyleSheet("color: #cdd6f4;")
+        layout.addWidget(desc)
+
+        self.progress = QProgressBar()
+        self.progress.setRange(0, 100)
+        self.progress.setValue(0)
+        self.progress.setVisible(False)
+        layout.addWidget(self.progress)
+
+        self.log_box = QPlainTextEdit()
+        self.log_box.setReadOnly(True)
+        self.log_box.setVisible(False)
+        self.log_box.setMaximumHeight(150)
+        layout.addWidget(self.log_box)
+
+        row = QHBoxLayout()
+        self.details_btn = QPushButton("Show Details")
+        self.details_btn.setCheckable(True)
+        self.details_btn.setVisible(False)
+        self.details_btn.toggled.connect(self.log_box.setVisible)
+        row.addWidget(self.details_btn)
+        row.addStretch(1)
+
+        self.skip_btn = QPushButton("Not Now (Don't Ask Again)" if first_boot else "Close")
+        self.skip_btn.clicked.connect(self.on_skip)
+        row.addWidget(self.skip_btn)
+
+        self.install_btn = QPushButton("Install Extra Codecs")
+        self.install_btn.setObjectName("primaryBtn")
+        self.install_btn.clicked.connect(self.on_install)
+        row.addWidget(self.install_btn)
+        layout.addLayout(row)
+
+    def _mark_prompted(self):
+        os.makedirs(os.path.dirname(MARKER), exist_ok=True)
+        open(MARKER, "w").write("done\n")
+
+    def on_skip(self):
+        self._mark_prompted()
+        self.close()
+
+    def on_install(self):
+        self._mark_prompted()
+        self.install_btn.setEnabled(False)
+        self.skip_btn.setEnabled(False)
+        self.progress.setVisible(True)
+        self.details_btn.setVisible(True)
+        self.progress.setValue(5)
+        self.status_lbl.setText("Authenticating and installing extra multimedia codecs...")
+        w = CodecInstallWorker()
+        w.progress.connect(self._on_progress)
+        w.log_line.connect(self.log_box.appendPlainText)
+        w.finished_install.connect(self._on_done)
+        self._worker = w
+        w.start()
+
+    def _on_progress(self, pct, msg):
+        self.progress.setValue(pct)
+        self.status_lbl.setText(msg)
+
+    def _on_done(self, ok, msg):
+        self.progress.setValue(100 if ok else 0)
+        self.status_lbl.setText(msg)
+        self.skip_btn.setText("Close")
+        self.skip_btn.setEnabled(True)
+        if not ok:
+            self.install_btn.setEnabled(True)
+            self.details_btn.setChecked(True)
+
+
+if __name__ == "__main__":
+    first_boot = "--first-boot" in sys.argv
+    if first_boot:
+        # Never prompt on Live CD, if already prompted, or if codecs are already installed
+        if os.path.isdir("/run/overlay/rootfsbase") or os.path.isdir("/run/rootfsbase"):
+            sys.exit(0)
+        if os.path.exists(MARKER) or codecs_already_installed():
+            sys.exit(0)
+        time.sleep(12)
+    app = QApplication(sys.argv)
+    win = CodecInstallerWindow(first_boot=first_boot)
+    win.show()
+    sys.exit(app.exec())
+CODECS_GUI_EOF
+chmod +x "${OVERLAY_DIR}/usr/local/bin/imagineos-install-codecs"
+
+cat <<'CODECS_DESK_EOF' > "${OVERLAY_DIR}/usr/share/applications/imagineos-install-codecs.desktop"
+[Desktop Entry]
+Type=Application
+Name=Install Media Codecs
+GenericName=Multimedia Codecs Installer
+Comment=Install optional patented H.264, HEVC, AAC, and VLC multimedia codecs on demand
+Exec=/usr/local/bin/imagineos-install-codecs
+Icon=applications-multimedia
+Terminal=false
+Categories=AudioVideo;System;Settings;
+StartupNotify=true
+CODECS_DESK_EOF
+
+cat <<'CODECS_AUTO_EOF' > "${OVERLAY_DIR}/etc/xdg/autostart/imagineos-codecs-firstboot.desktop"
+[Desktop Entry]
+Type=Application
+Name=ImagineOS First-Boot Media Codecs Prompt
+Comment=Offers one-click installation of optional extra multimedia codecs on first boot
+Exec=/usr/local/bin/imagineos-install-codecs --first-boot
+Icon=applications-multimedia
+Terminal=false
+X-KDE-autostart-phase=2
+CODECS_AUTO_EOF
+
 cat <<'BOOT_OPT_AUTOSTART_EOF' > "${OVERLAY_DIR}/etc/xdg/autostart/imagineos-boot-opt-notify.desktop"
 [Desktop Entry]
 Type=Application

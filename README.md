@@ -128,3 +128,8 @@ Donations are welcome and help cover the time and effort put into ImagineOS—bu
 | **PayPal** | [`@tonyserrata`](https://paypal.me/tonyserrata) | <img src="website/images/qr-paypal.png" alt="PayPal @tonyserrata QR Code" width="120" /> |
 | **Venmo** | [`@AntonioSerrata`](https://venmo.com/u/AntonioSerrata) | <img src="website/images/qr-venmo.png" alt="Venmo @AntonioSerrata QR Code" width="120" /> |
 | **Liberapay** *(International)* | [<img alt="Donate using Liberapay" src="https://liberapay.com/assets/widgets/donate.svg">](https://liberapay.com/rinkydinkyproject/donate) | <img src="website/images/qr-liberapay.png" alt="Liberapay rinkydinkyproject QR Code" width="120" /> |
+
+## Licensing & Trademark Notice
+- ImagineOS scripts, themes, System Updater, Boot Optimizer, and configuration overlays are open source (**GPL-3.0-or-later**). See [`LICENSES.md`](LICENSES.md) for full third-party component licenses and upstream source code links.
+- Patent-encumbered multimedia codecs (`vlc-codecs` / Packman FFmpeg) are **not** bundled inside ImagineOS installation ISOs; installed systems include a one-click first-boot **Install Media Codecs** prompt to fetch them on demand.
+- **Trademark Notice**: ImagineOS is an independent project based on openSUSE Slowroll and is not affiliated with or endorsed by SUSE LLC or the openSUSE Project.

@@ -90,10 +90,7 @@ cat <<XML_EOF > "${KIWI_DIR}/config.xml"
         <source path="http://download.opensuse.org/update/slowroll/repo/oss/"/>
     </repository>
 
-    <!-- 2. Packman Essentials for Slowroll (Codecs & FFmpeg; priority 90 < slowroll-update 80 so Mesa/DRI stay consistent) -->
-    <repository type="rpm-md" alias="packman-slowroll" imageinclude="true" priority="90">
-        <source path="https://ftp.gwdg.de/pub/linux/misc/packman/suse/openSUSE_Slowroll/Essentials/"/>
-    </repository>
+    <!-- 2. Packman Essentials intentionally excluded from ISO image (offered on-demand via first-boot Media Codecs prompt) -->
 
     <!-- 3. OpenH264 (90) & Slowroll Community/OBS Repos (105 so core Slowroll libraries always take precedence) -->
     <repository type="rpm-md" alias="openh264" imageinclude="true" priority="90">

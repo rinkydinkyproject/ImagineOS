@@ -36,7 +36,7 @@ sudo mount -o loop,ro "$SOURCE_ISO" "$DVD_MNT"
 
 # Seed zypper cache from existing KIWI cache & local cache so downloads are near-instant
 echo "[*] Seeding local zypper cache from cached RPMs..."
-for repo in slowroll-oss slowroll-non-oss slowroll-update packman-slowroll games-tools librewolf; do
+for repo in slowroll-oss slowroll-non-oss slowroll-update games-tools librewolf; do
     if [[ -d "/var/cache/kiwi/packages/${repo}" ]]; then
         sudo mkdir -p "${PKG_CACHE}/${repo}"
         sudo cp -ru "/var/cache/kiwi/packages/${repo}/." "${PKG_CACHE}/${repo}/" 2>/dev/null || true
@@ -55,7 +55,7 @@ $ZYP ar --priority 99 --no-gpgcheck "dir://${DVD_MNT}" dvd-local
 $ZYP ar --priority 99 "http://download.opensuse.org/slowroll/repo/oss/" slowroll-oss
 $ZYP ar --priority 99 "http://download.opensuse.org/slowroll/repo/non-oss/" slowroll-non-oss
 $ZYP ar --priority 80 "http://download.opensuse.org/update/slowroll/repo/oss/" slowroll-update
-$ZYP ar --priority 90 "https://ftp.gwdg.de/pub/linux/misc/packman/suse/openSUSE_Slowroll/Essentials/" packman-slowroll
+# Packman Essentials intentionally excluded from ISO payload (offered on-demand via first-boot Media Codecs prompt)
 $ZYP ar --priority 105 "https://download.opensuse.org/repositories/games:/tools/openSUSE_Slowroll/" games-tools
 $ZYP ar --priority 105 --no-gpgcheck "https://rpm.librewolf.net/" librewolf
 $ZYP refresh
