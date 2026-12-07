@@ -670,6 +670,87 @@ exit "$ZYP_RC"
 APPLY_UPD_EOF
 chmod +x "${OVERLAY_DIR}/usr/local/sbin/imagineos-apply-updates.sh"
 
+cat <<'REFRESH_UPD_EOF' > "${OVERLAY_DIR}/usr/local/sbin/imagineos-refresh-repos.sh"
+#!/usr/bin/env bash
+set -uo pipefail
+
+echo "STATUS:Refreshing system RPM repositories (zypper)..."
+zypper --non-interactive --gpg-auto-import-keys refresh 2>&1 | sed 's/^/LOG:/' || true
+
+if command -v flatpak >/dev/null 2>&1; then
+    echo "STATUS:Refreshing system Flatpak remotes (Flathub & remotes)..."
+    flatpak update --appstream --system -y --noninteractive 2>&1 | sed 's/^/LOG:/' || true
+fi
+
+echo "STATUS:Checking Slowroll & 3rd party RPM updates (zypper dup)..."
+python3 - <<'PYCHECK'
+import subprocess
+import xml.etree.ElementTree as ET
+
+seen = {}
+
+# 1. Primary: zypper dup --dry-run (authoritative on openSUSE Slowroll)
+try:
+    res = subprocess.run(
+        ["zypper", "--non-interactive", "--no-refresh", "--xmlout", "dup", "--dry-run"],
+        capture_output=True,
+        text=True,
+        timeout=120,
+    )
+    xml_text = res.stdout.strip()
+    if xml_text:
+        idx = xml_text.find("<stream>")
+        if idx >= 0:
+            root = ET.fromstring(xml_text[idx:])
+            for section in ("to-upgrade", "to-install", "to-change-vendor", "to-downgrade"):
+                for node in root.findall(f".//{section}/solvable"):
+                    if node.attrib.get("type", "package") != "package":
+                        continue
+                    name = node.attrib.get("name", "").strip()
+                    new_ver = node.attrib.get("edition", "").strip()
+                    old_ver = node.attrib.get("edition-old", "").strip()
+                    if not name or not new_ver:
+                        continue
+                    ver_disp = f"{old_ver} -> {new_ver}" if old_ver and old_ver != new_ver else new_ver
+                    if section == "to-install" and not old_ver:
+                        ver_disp = f"New ({new_ver})"
+                    seen[name] = ver_disp
+except Exception as exc:
+    print(f"LOG:zypper dup check warning: {exc}")
+
+# 2. Supplement: zypper list-updates (catches any pending repo package updates)
+try:
+    res = subprocess.run(
+        ["zypper", "--non-interactive", "--no-refresh", "--xmlout", "list-updates"],
+        capture_output=True,
+        text=True,
+        timeout=90,
+    )
+    xml_text = res.stdout.strip()
+    if xml_text:
+        idx = xml_text.find("<stream>")
+        if idx >= 0:
+            root = ET.fromstring(xml_text[idx:])
+            for node in root.findall(".//update"):
+                if node.attrib.get("kind", "package") != "package":
+                    continue
+                name = node.attrib.get("name", "").strip()
+                new_ver = node.attrib.get("edition", "").strip()
+                old_ver = node.attrib.get("edition-old", "").strip()
+                if not name or not new_ver or name in seen:
+                    continue
+                ver_disp = f"{old_ver} -> {new_ver}" if old_ver and old_ver != new_ver else new_ver
+                seen[name] = ver_disp
+except Exception as exc:
+    print(f"LOG:zypper list-updates warning: {exc}")
+
+for name in sorted(seen.keys(), key=str.lower):
+    print(f"RPM_UPDATE|{name}|{seen[name]}")
+PYCHECK
+exit 0
+REFRESH_UPD_EOF
+chmod +x "${OVERLAY_DIR}/usr/local/sbin/imagineos-refresh-repos.sh"
+
 cat <<'POLKIT_UPD_EOF' > "${OVERLAY_DIR}/usr/share/polkit-1/actions/org.imagineos.updater.policy"
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE policyconfig PUBLIC "-//freedesktop//DTD PolicyKit Policy Configuration 1.0//EN"
@@ -677,9 +758,20 @@ cat <<'POLKIT_UPD_EOF' > "${OVERLAY_DIR}/usr/share/polkit-1/actions/org.imagineo
 <policyconfig>
   <vendor>ImagineOS Project</vendor>
   <vendor_url>https://imagineos.net</vendor_url>
+  <action id="org.imagineos.updater.refresh">
+    <description>Refresh ImagineOS Package Repositories</description>
+    <message>Refresh system repository metadata and check for available updates.</message>
+    <icon_name>system-software-update</icon_name>
+    <defaults>
+      <allow_any>auth_admin</allow_any>
+      <allow_inactive>auth_admin</allow_inactive>
+      <allow_active>yes</allow_active>
+    </defaults>
+    <annotate key="org.freedesktop.policykit.exec.path">/usr/local/sbin/imagineos-refresh-repos.sh</annotate>
+  </action>
   <action id="org.imagineos.updater.apply">
     <description>Update ImagineOS System Packages</description>
-    <message>Authentication is required to refresh repositories and install ImagineOS system updates.</message>
+    <message>Authentication is required to install ImagineOS system updates.</message>
     <icon_name>system-software-update</icon_name>
     <defaults>
       <allow_any>auth_admin</allow_any>
@@ -696,6 +788,7 @@ cat <<'UPDATER_GUI_EOF' > "${OVERLAY_DIR}/usr/local/bin/imagineos-updater"
 import os
 import subprocess
 import sys
+import xml.etree.ElementTree as ET
 from PyQt6.QtCore import Qt, QThread, pyqtSignal
 from PyQt6.QtGui import QIcon, QPixmap
 from PyQt6.QtWidgets import (
@@ -715,55 +808,117 @@ from PyQt6.QtWidgets import (
 
 
 class CheckUpdatesWorker(QThread):
+    status_update = pyqtSignal(str)
+    log_line = pyqtSignal(str)
     finished_check = pyqtSignal(list, str)
 
-    def __init__(self, refresh_repos=False):
+    def __init__(self, refresh_repos=True):
         super().__init__()
         self.refresh_repos = refresh_repos
 
     def run(self):
         updates = []
+        rpm_seen = {}
         note = ""
+
+        # 1. Refresh & check System RPM repos (zypper dup + list-updates) via passwordless read-only Polkit helper
         if self.refresh_repos:
-            r = subprocess.run(
-                ["pkexec", "/usr/local/sbin/imagineos-apply-updates.sh", "--refresh-only"],
-                capture_output=True,
-                text=True,
-            )
-            if r.returncode != 0:
-                note = "Repository refresh was cancelled or failed; showing cached package data."
+            self.status_update.emit("Refreshing zypper & Flatpak repositories...")
+            try:
+                proc = subprocess.Popen(
+                    ["pkexec", "/usr/local/sbin/imagineos-refresh-repos.sh"],
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.STDOUT,
+                    text=True,
+                    bufsize=1,
+                )
+                assert proc.stdout is not None
+                for raw in proc.stdout:
+                    line = raw.rstrip("\r\n")
+                    if line.startswith("STATUS:"):
+                        self.status_update.emit(line[7:].strip())
+                    elif line.startswith("RPM_UPDATE|"):
+                        parts = line.split("|", 2)
+                        if len(parts) == 3 and parts[1]:
+                            rpm_seen[parts[1]] = parts[2]
+                    elif line.startswith("LOG:"):
+                        txt = line[4:].strip()
+                        if txt:
+                            self.log_line.emit(txt)
+                    elif line.strip():
+                        self.log_line.emit(line.strip())
+                rc = proc.wait()
+                if rc != 0:
+                    note = "Repository refresh returned warnings; showing available cached data."
+            except Exception as exc:
+                note = f"Refresh helper warning: {exc}"
 
-        try:
-            res = subprocess.run(
-                ["zypper", "--non-interactive", "--no-refresh", "list-updates"],
-                capture_output=True,
-                text=True,
-                timeout=60,
-            )
-            for line in res.stdout.splitlines():
-                if line.startswith("v "):
-                    parts = [p.strip() for p in line.split("|")]
-                    if len(parts) >= 5:
-                        updates.append((parts[2], "System RPM", parts[4]))
-        except Exception as exc:
-            note = f"RPM check warning: {exc}"
+        # Fallback non-root XML check if refresh helper returned nothing or refresh_repos=False
+        if not rpm_seen:
+            self.status_update.emit("Checking cached RPM package metadata...")
+            try:
+                res = subprocess.run(
+                    ["zypper", "--non-interactive", "--no-refresh", "--xmlout", "list-updates"],
+                    capture_output=True,
+                    text=True,
+                    timeout=60,
+                )
+                xml_text = res.stdout.strip()
+                idx = xml_text.find("<stream>")
+                if idx >= 0:
+                    root = ET.fromstring(xml_text[idx:])
+                    for node in root.findall(".//update"):
+                        if node.attrib.get("kind", "package") != "package":
+                            continue
+                        name = node.attrib.get("name", "").strip()
+                        new_ver = node.attrib.get("edition", "").strip()
+                        old_ver = node.attrib.get("edition-old", "").strip()
+                        if name and new_ver:
+                            rpm_seen[name] = f"{old_ver} -> {new_ver}" if old_ver and old_ver != new_ver else new_ver
+            except Exception as exc:
+                if not note:
+                    note = f"RPM check warning: {exc}"
 
-        try:
-            res = subprocess.run(
-                ["flatpak", "remote-ls", "--updates", "--columns=name,application,version"],
-                capture_output=True,
-                text=True,
-                timeout=60,
-            )
-            seen = set()
-            for line in res.stdout.splitlines():
-                cols = [c.strip() for c in line.split("\t")]
-                if cols and cols[0] and cols[0] not in seen:
-                    seen.add(cols[0])
+        for name in sorted(rpm_seen.keys(), key=str.lower):
+            updates.append((name, "System RPM", rpm_seen[name]))
+
+        # 2. Refresh user Flatpak appstream & check BOTH system and user Flatpak updates
+        self.status_update.emit("Checking Flatpak & Flathub updates...")
+        if self.refresh_repos:
+            try:
+                fp_ref = subprocess.run(
+                    ["flatpak", "update", "--appstream", "--user", "-y", "--noninteractive"],
+                    capture_output=True,
+                    text=True,
+                    timeout=90,
+                )
+                if fp_ref.stdout.strip():
+                    self.log_line.emit(fp_ref.stdout.strip())
+            except Exception:
+                pass
+
+        fp_seen = set()
+        for scope_flag, scope_label in (("--system", "Flatpak (System)"), ("--user", "Flatpak (User)")):
+            try:
+                res = subprocess.run(
+                    ["flatpak", "remote-ls", scope_flag, "--updates", "--columns=name,application,version"],
+                    capture_output=True,
+                    text=True,
+                    timeout=60,
+                )
+                for line in res.stdout.splitlines():
+                    cols = [c.strip() for c in line.split("\t")]
+                    if not cols or not cols[0]:
+                        continue
+                    app_id = cols[1] if len(cols) >= 2 and cols[1] else cols[0]
+                    key = (app_id, scope_flag)
+                    if key in fp_seen:
+                        continue
+                    fp_seen.add(key)
                     ver = cols[2] if len(cols) >= 3 and cols[2] else "Latest"
-                    updates.append((cols[0], "Flatpak", ver))
-        except Exception:
-            pass
+                    updates.append((cols[0], scope_label, ver))
+            except Exception:
+                pass
 
         self.finished_check.emit(updates, note)
 
@@ -820,8 +975,8 @@ class ImagineOSUpdaterWindow(QMainWindow):
     def __init__(self):
         super().__init__()
         self.setWindowTitle("ImagineOS System Updater")
-        self.resize(760, 520)
-        self.setMinimumSize(640, 420)
+        self.resize(800, 540)
+        self.setMinimumSize(660, 440)
         for icon_path in ("/usr/share/pixmaps/imagineos-start.png", "/usr/share/pixmaps/distributor-logo.png"):
             if os.path.exists(icon_path):
                 self.setWindowIcon(QIcon(icon_path))
@@ -878,9 +1033,9 @@ class ImagineOSUpdaterWindow(QMainWindow):
                 background-color: #181825;
                 border: 1px solid #313244;
                 border-radius: 6px;
-                height: 16px;
                 text-align: center;
                 color: #ffffff;
+                height: 18px;
             }
             QProgressBar::chunk {
                 background-color: #7c3aed;
@@ -888,10 +1043,10 @@ class ImagineOSUpdaterWindow(QMainWindow):
             }
             QPlainTextEdit {
                 background-color: #11111b;
-                color: #cdd6f4;
+                color: #a6adc8;
                 border: 1px solid #313244;
                 border-radius: 6px;
-                font-family: monospace;
+                font-family: "Hack", monospace;
                 font-size: 9pt;
             }
         """)
@@ -903,24 +1058,22 @@ class ImagineOSUpdaterWindow(QMainWindow):
         layout.setSpacing(12)
 
         # Header
-        header = QHBoxLayout()
-        logo = QLabel()
+        hdr_row = QHBoxLayout()
+        logo_lbl = QLabel()
         for icon_path in ("/usr/share/pixmaps/imagineos-start.png", "/usr/share/pixmaps/distributor-logo.png"):
             if os.path.exists(icon_path):
-                logo.setPixmap(QPixmap(icon_path).scaled(48, 48, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation))
+                logo_lbl.setPixmap(QPixmap(icon_path).scaled(40, 40, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation))
                 break
-        header.addWidget(logo)
-
+        hdr_row.addWidget(logo_lbl)
         title_box = QVBoxLayout()
-        title_box.setSpacing(2)
-        title = QLabel("ImagineOS System Updater")
-        title.setStyleSheet("font-size: 16pt; font-weight: bold; color: #c084fc;")
-        self.status_lbl = QLabel("Checking for system and Flatpak updates...")
+        title_lbl = QLabel("ImagineOS System Updater")
+        title_lbl.setStyleSheet("font-size: 15pt; font-weight: bold; color: #e9d5ff;")
+        self.status_lbl = QLabel("Refreshing repositories and checking for updates...")
         self.status_lbl.setStyleSheet("color: #a6adc8;")
-        title_box.addWidget(title)
+        title_box.addWidget(title_lbl)
         title_box.addWidget(self.status_lbl)
-        header.addLayout(title_box, 1)
-        layout.addLayout(header)
+        hdr_row.addLayout(title_box, 1)
+        layout.addLayout(hdr_row)
 
         # Progress bar
         self.progress = QProgressBar()
@@ -929,7 +1082,7 @@ class ImagineOSUpdaterWindow(QMainWindow):
 
         # Updates table
         self.table = QTableWidget(0, 3)
-        self.table.setHorizontalHeaderLabels(["Package / Application", "Source", "Available Version"])
+        self.table.setHorizontalHeaderLabels(["Package", "Source", "Version"])
         self.table.setAlternatingRowColors(True)
         self.table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
         self.table.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
@@ -943,7 +1096,7 @@ class ImagineOSUpdaterWindow(QMainWindow):
         # Expandable details log
         self.log_box = QPlainTextEdit()
         self.log_box.setReadOnly(True)
-        self.log_box.setMaximumHeight(150)
+        self.log_box.setMaximumHeight(160)
         self.log_box.setVisible(False)
         layout.addWidget(self.log_box)
 
@@ -976,7 +1129,8 @@ class ImagineOSUpdaterWindow(QMainWindow):
 
         layout.addLayout(btn_row)
         self.worker = None
-        self.start_check(refresh_repos=False)
+        # Automatically refresh both zypper & Flatpak repos on startup (passwordless metadata check)
+        self.start_check(refresh_repos=True)
 
     def toggle_details(self, checked):
         self.log_box.setVisible(checked)
@@ -991,10 +1145,13 @@ class ImagineOSUpdaterWindow(QMainWindow):
         else:
             self.progress.setRange(0, 100)
 
-    def start_check(self, refresh_repos=False):
-        self.set_busy(True, "Refreshing repositories and checking for updates..." if refresh_repos else "Checking for system and Flatpak updates...")
+    def start_check(self, refresh_repos=True):
+        self.log_box.clear()
+        self.set_busy(True, "Refreshing zypper & Flatpak repositories..." if refresh_repos else "Checking for system and Flatpak updates...")
         self.table.setRowCount(0)
         self.worker = CheckUpdatesWorker(refresh_repos=refresh_repos)
+        self.worker.status_update.connect(self.status_lbl.setText)
+        self.worker.log_line.connect(self.log_box.appendPlainText)
         self.worker.finished_check.connect(self.on_check_done)
         self.worker.start()
 
@@ -1003,7 +1160,7 @@ class ImagineOSUpdaterWindow(QMainWindow):
         self.progress.setValue(100)
         self.table.setRowCount(len(updates))
         rpm_n = sum(1 for _, src, _ in updates if src == "System RPM")
-        fp_n = sum(1 for _, src, _ in updates if src == "Flatpak")
+        fp_n = sum(1 for _, src, _ in updates if src.startswith("Flatpak"))
         for row, (pkg, src, ver) in enumerate(updates):
             self.table.setItem(row, 0, QTableWidgetItem(pkg))
             self.table.setItem(row, 1, QTableWidgetItem(src))
@@ -1012,7 +1169,7 @@ class ImagineOSUpdaterWindow(QMainWindow):
             msg = f"{len(updates)} updates available ({rpm_n} System RPM, {fp_n} Flatpak)."
             self.install_btn.setEnabled(True)
         else:
-            msg = "Your ImagineOS system is up to date! Click Refresh Repos to check online mirrors."
+            msg = "Your ImagineOS system is up to date! Both zypper & Flatpak repos were checked."
             self.install_btn.setEnabled(False)
         if note:
             msg = f"{msg}  ({note})"
@@ -1039,7 +1196,7 @@ class ImagineOSUpdaterWindow(QMainWindow):
         if ok:
             if reboot_needed:
                 self.status_lbl.setText("Updates installed! A reboot is recommended to activate kernel/system updates.")
-            self.start_check(refresh_repos=False)
+            self.start_check(refresh_repos=True)
         else:
             self.details_btn.setChecked(True)
 
@@ -1968,13 +2125,13 @@ sleep 90
 if ! command -v notify-send >/dev/null 2>&1; then
     exit 0
 fi
-RPM_COUNT=0
+RPM_COUNT="$(pkexec /usr/local/sbin/imagineos-refresh-repos.sh 2>/dev/null | grep -c '^RPM_UPDATE|' || true)"
 FP_COUNT=0
-if zypper --non-interactive --no-refresh list-updates 2>/dev/null | grep -q '^v '; then
-    RPM_COUNT="$(zypper --non-interactive --no-refresh list-updates 2>/dev/null | grep -c '^v ' || true)"
-fi
 if command -v flatpak >/dev/null 2>&1; then
-    FP_COUNT="$(flatpak remote-ls --updates --columns=application 2>/dev/null | grep -c . || true)"
+    flatpak update --appstream --user -y --noninteractive >/dev/null 2>&1 || true
+    FP_SYS="$(flatpak remote-ls --system --updates --columns=application 2>/dev/null | grep -c . || true)"
+    FP_USR="$(flatpak remote-ls --user --updates --columns=application 2>/dev/null | grep -c . || true)"
+    FP_COUNT=$((FP_SYS + FP_USR))
 fi
 TOTAL=$((RPM_COUNT + FP_COUNT))
 if [ "$TOTAL" -gt 0 ]; then
