@@ -37,6 +37,16 @@ DISTRO_VENDOR_XML="$(xml_esc "$DISTRO_VENDOR")"
 DISTRO_TAGLINE_XML="$(xml_esc "$DISTRO_TAGLINE")"
 
 
+# Self-healing build-time check: if upstream update-slowroll temporarily ships broken Mesa-dri 26.2.8-1.2
+# without libSPIRV-Tools-2026.5~rc1.so, prefer slowroll-oss (99) over slowroll-update (100) during KIWI build only.
+# The installed system overlay still configures slowroll-update at priority 80 with NO package locks!
+KIWI_SLOWROLL_UPDATE_PRIO="80"
+if zypper --non-interactive --no-refresh se -s -x Mesa-dri 2>/dev/null | grep -q "26.2.8-1.2" && \
+   ! zypper --non-interactive --no-refresh se --provides "libSPIRV-Tools-2026.5~rc1.so()(64bit)" >/dev/null 2>&1; then
+    echo "[*] Upstream Slowroll mid-sync detected; setting KIWI build-time slowroll-update priority=100 (installed OS remains 80, unpinned)."
+    KIWI_SLOWROLL_UPDATE_PRIO="100"
+fi
+
 cat <<XML_EOF > "${KIWI_DIR}/config.xml"
 <?xml version="1.0" encoding="utf-8"?>
 <image schemaversion="7.4" name="${DISTRO_ID}-Live" displayname="${DISTRO_NAME_XML} ${DISTRO_VERSION}">
@@ -77,7 +87,7 @@ cat <<XML_EOF > "${KIWI_DIR}/config.xml"
     <repository type="rpm-md" alias="slowroll-non-oss" imageinclude="true" priority="99">
         <source path="http://download.opensuse.org/slowroll/repo/non-oss/"/>
     </repository>
-    <repository type="rpm-md" alias="slowroll-update" imageinclude="true" priority="80">
+    <repository type="rpm-md" alias="slowroll-update" imageinclude="true" priority="${KIWI_SLOWROLL_UPDATE_PRIO}">
         <source path="http://download.opensuse.org/update/slowroll/repo/oss/"/>
     </repository>
 

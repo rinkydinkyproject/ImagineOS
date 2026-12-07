@@ -59,6 +59,14 @@ $ZYP ar --priority 90 "https://ftp.gwdg.de/pub/linux/misc/packman/suse/openSUSE_
 $ZYP ar --priority 105 "https://download.opensuse.org/repositories/games:/tools/openSUSE_Slowroll/" games-tools
 $ZYP ar --priority 105 --no-gpgcheck "https://rpm.librewolf.net/" librewolf
 $ZYP refresh
+
+# Self-healing build-time guard: if upstream Slowroll update-slowroll temporarily ships
+# Mesa-dri 26.2.8-1.2 before libSPIRV-Tools-2026.5~rc1.so is synced, skip ONLY that broken
+# build-time candidate in the temporary solver root (installed OS is NEVER pinned).
+if ! $ZYP se --provides "libSPIRV-Tools-2026.5~rc1.so()(64bit)" >/dev/null 2>&1; then
+    echo "[*] Upstream Slowroll mid-sync detected (libSPIRV-Tools-2026.5~rc1.so missing); using repo-oss Mesa-dri 26.2.8-1.1 for this build only..."
+    $ZYP al "Mesa-dri = 26.2.8-1.2" "Mesa-dri-32bit = 26.2.8-1.2" >/dev/null 2>&1 || true
+fi
 $ZYP addlock 'MicroOS-release*' 'patterns-microos-*' || true
 
 # Build full install list matching AutoYaST software selection
