@@ -162,18 +162,17 @@
 					</div>
 
 					<div class="dl-grid">
-						<!-- Primary: Archive.org -->
+						<!-- Primary: Fast Mirror (SourceForge) + BitTorrent WebSeeds + Archive.org Fallback -->
 						<div class="dl-card">
-							<span class="dl-badge">Primary · Single Full ISO (Archive.org)</span>
+							<span class="dl-badge" id="primary-dl-badge">Primary · Fast Direct Full ISO</span>
 							<h3>Direct Unsplit ISO Downloads</h3>
-							<p>Fast single-file ISO downloads hosted on Internet Archive with automatic BitTorrent mirroring and GPG-signed checksums.</p>
+							<p id="primary-dl-desc">Full single-file ISO downloads via fast global mirrors, BitTorrent with HTTP WebSeeds, and permanent Internet Archive fallback.</p>
 							<ul class="actions stacked">
 								<li><a id="btn-dvd-primary" href="https://github.com/rinkydinkyproject/ImagineOS/releases" class="button primary fit" target="_blank" rel="noopener">Download DVD-USB Offline Installer</a></li>
 								<li><a id="btn-live-primary" href="https://github.com/rinkydinkyproject/ImagineOS/releases" class="button fit" target="_blank" rel="noopener">Download Live + Calamares ISO</a></li>
 							</ul>
-							<p class="meta-note" id="archive-meta">
-								
-							</p>
+							<div class="mirror-links" id="mirror-links-box"></div>
+							<p class="meta-note" id="archive-meta"></p>
 						</div>
 
 						<!-- Mirror: GitHub Releases + 1-Line Downloaders -->
@@ -398,20 +397,52 @@
 					if (res.ok) {
 						const data = await res.json();
 						if (data && data.version && data.version !== "pending") {
-							banner.innerHTML = `Latest verified build: <strong>ImagineOS ${data.version}</strong> · Primary downloads hosted on <strong>Internet Archive</strong> with <strong>GitHub Releases</strong> as mirror.`;
+							const badgeEl = document.getElementById("primary-dl-badge");
+							const mirrorBox = document.getElementById("mirror-links-box");
+							const edDvd = data.editions && data.editions.dvd_usb;
+							const edLive = data.editions && data.editions.live;
+							const hasSf = Boolean((edDvd && edDvd.sourceforge_url) || (edLive && edLive.sourceforge_url));
+							const primaryHost = hasSf ? "SourceForge Global Mirror" : "Internet Archive";
+							if (badgeEl) {
+								badgeEl.textContent = hasSf
+									? "Primary · Fast Global Mirror (SourceForge)"
+									: "Primary · Single Full ISO (Archive.org)";
+							}
+							banner.innerHTML = `Latest verified build: <strong>ImagineOS ${data.version}</strong> · Primary downloads via <strong>${primaryHost}</strong> + <strong>BitTorrent (HTTP WebSeeds)</strong> with <strong>Archive.org</strong> &amp; <strong>GitHub Releases</strong> fallbacks.`;
 							if (data.github_release_url) btnGh.href = data.github_release_url;
-							if (data.editions && data.editions.dvd_usb) {
-								const d = data.editions.dvd_usb;
-								btnDvd.href = d.archive_url || data.github_release_url;
-								btnDvd.textContent = `Download DVD-USB (${d.size})`;
+							if (edDvd) {
+								btnDvd.href = edDvd.sourceforge_url || edDvd.archive_url || data.github_release_url;
+								btnDvd.textContent = `Download DVD-USB (${edDvd.size})`;
 							}
-							if (data.editions && data.editions.live) {
-								const l = data.editions.live;
-								btnLive.href = l.archive_url || data.github_release_url;
-								btnLive.textContent = `Download Live + Calamares (${l.size})`;
+							if (edLive) {
+								btnLive.href = edLive.sourceforge_url || edLive.archive_url || data.github_release_url;
+								btnLive.textContent = `Download Live + Calamares (${edLive.size})`;
 							}
-							if (data.archive_item_url) {
-								meta.innerHTML = `Archive.org item &amp; BitTorrent: <a href="${data.archive_item_url}" target="_blank" rel="noopener">${data.archive_item_url}</a>`;
+							if (mirrorBox) {
+								const rows = [];
+								const tLinks = [];
+								if (edDvd && edDvd.torrent_url) {
+									tLinks.push(`<a href="${edDvd.torrent_url}" rel="noopener">DVD-USB .torrent</a>` + (edDvd.magnet_url ? ` (<a href="${edDvd.magnet_url}">Magnet</a>)` : ""));
+								}
+								if (edLive && edLive.torrent_url) {
+									tLinks.push(`<a href="${edLive.torrent_url}" rel="noopener">Live .torrent</a>` + (edLive.magnet_url ? ` (<a href="${edLive.magnet_url}">Magnet</a>)` : ""));
+								}
+								if (tLinks.length) {
+									rows.push(`<div><strong>BitTorrent (WebSeed):</strong> ${tLinks.join(" &middot; ")}</div>`);
+								}
+								const fbLinks = [];
+								if (edDvd && edDvd.archive_url) fbLinks.push(`<a href="${edDvd.archive_url}" target="_blank" rel="noopener">DVD-USB</a>`);
+								if (edLive && edLive.archive_url) fbLinks.push(`<a href="${edLive.archive_url}" target="_blank" rel="noopener">Live</a>`);
+								if (data.archive_item_url) fbLinks.push(`<a href="${data.archive_item_url}" target="_blank" rel="noopener">Item Page</a>`);
+								if (fbLinks.length) {
+									rows.push(`<div><strong>Archive.org Fallback:</strong> ${fbLinks.join(" &middot; ")}</div>`);
+								}
+								mirrorBox.innerHTML = rows.join("");
+							}
+							if (data.sourceforge_project_url) {
+								meta.innerHTML = `SourceForge release folder: <a href="${data.sourceforge_project_url}" target="_blank" rel="noopener">${data.sourceforge_project_url}</a>`;
+							} else if (data.archive_item_url) {
+								meta.innerHTML = `Archive.org permanent mirror: <a href="${data.archive_item_url}" target="_blank" rel="noopener">${data.archive_item_url}</a>`;
 							}
 							return;
 						}

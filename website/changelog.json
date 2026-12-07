@@ -8,7 +8,10 @@
       "badge": "upcoming",
       "summary": "Major polish pass introducing the official ImagineOS GPG-signed RPM repository, vector-crisp HD logo & wallpaper, System Updater conflict resolution, Adaptive Boot & x86-64-v3 Optimizer, patent-clean ISO media with on-demand Media Codecs installer, and cleaner repo priorities.",
       "highlights": [
-        "New Welcome & What's New first-boot popup combining release highlights with one-click Extra Media Codecs setup",
+        {
+          "tag": "new",
+          "text": "New Welcome & What's New first-boot popup combining release highlights with one-click Extra Media Codecs setup"
+        },
         {
           "tag": "new",
           "text": "Official GPG-signed ImagineOS RPM Repository (imagineos-repo) for automatic OTA updates of ImagineOS tools, themes, and repo configs."
@@ -39,6 +42,8 @@
         }
       ],
       "details": [
+        "Cockpit web console login wording polished to read 'Log in with your ImagineOS Login.' and 'ImagineOS System Console' (removed 'Server:' label).",
+        "ImagineOS Welcome & What's New desktop app (imagineos-welcome) \u2014 pops up once on first boot and after future ImagineOS updates with quick highlights, offline full changelog viewer, and one-click Extra Media Codecs setup.",
         "Published 5 GPG-signed noarch RPMs (imagineos-updater, imagineos-boot-optimizer, imagineos-repos, imagineos-tools, imagineos-branding-themes) at https://rinkydinkyproject.github.io/imagineos-repo/ (priority 75, pre-trusted imagineos.key) with RPM %triggerin hooks to preserve Euro-Office purple theming after upstream updates.",
         "Upgraded imagineos-apply-updates.sh to use --no-refresh and PTY-driven solution replay (--solutions=...) paired with passwordless pre-flight conflict probing (--check-conflicts) in imagineos-refresh-repos.sh.",
         "Added imagineos-boot-optimizer.service (runs asynchronously after login on installed systems only; <30 ms check on unchanged hardware; automatically re-optimizes if PCI/storage/GPU/BT/WWAN hardware changes; keeps portable fallback storage/FS/GPU drivers in dracut; masks NetworkManager-wait-online; socket-activates CUPS; caps journald; sets GRUB_TIMEOUT=3).",
@@ -46,15 +51,7 @@
         "Created native PyQt6 imagineos-install-codecs (--first-boot autostart + permanent Application Menu entry) backed by Polkit org.imagineos.codecs.install.",
         "Replaced single-package Mesa guard with a generic 3-pass zypper dry-run self-healing probe in build-local-repo.sh and generate-kiwi.sh (never writes locks to installed systems).",
         "Refined Cockpit login branding.css to display 'Log in with your ImagineOS Login.' and 'ImagineOS System Console' without modifying upstream HTML/JS."
-      ],
-      "sections": {
-        "Added": [
-          "ImagineOS Welcome & What's New desktop app (imagineos-welcome) \u2014 pops up once on first boot and after future ImagineOS updates with quick highlights, offline full changelog viewer, and one-click Extra Media Codecs setup."
-        ],
-        "Improved": [
-          "Cockpit web console login wording polished to read 'Log in with your ImagineOS Login.' and 'ImagineOS System Console' (removed 'Server:' label)."
-        ]
-      }
+      ]
     },
     {
       "version": "0.9-2026.12.06-2337",

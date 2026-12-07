@@ -27,8 +27,24 @@ IA_BIN="${IA_BIN:-$(command -v ia 2>/dev/null || echo "$HOME/.local/bin/ia")}"
 ARCHIVE_ORG_ENABLED="${ARCHIVE_ORG_ENABLED:-1}"
 ARCHIVE_ITEM_PREFIX="${ARCHIVE_ITEM_PREFIX:-imagineos}"
 
-# Optional secondary mirror (e.g., SourceForge rsync over SSH):
+# Primary fast global mirror: SourceForge FRS (configured via ~/.config/imagineos/sourceforge.env)
+# Expected keys in ~/.config/imagineos/sourceforge.env:
+#   SF_USER="your-sf-username"
+#   SF_PROJECT="imagineos"
+#   SF_SSH_KEY="$HOME/.ssh/id_ed25519_sourceforge"
+#   SF_PRUNE_OLD=1   # Keep latest release on SourceForge (within 20-30 GB quota); Archive.org keeps all older releases
+if [[ -f "$HOME/.config/imagineos/sourceforge.env" ]]; then
+    # shellcheck disable=SC1091
+    source "$HOME/.config/imagineos/sourceforge.env"
+fi
+SF_USER="${SF_USER:-}"
+SF_PROJECT="${SF_PROJECT:-}"
+SF_SSH_KEY="${SF_SSH_KEY:-$HOME/.ssh/id_ed25519_sourceforge}"
+SF_PRUNE_OLD="${SF_PRUNE_OLD:-1}"
 SOURCEFORGE_DEST="${SOURCEFORGE_DEST:-}"
+if [[ -z "$SOURCEFORGE_DEST" && -n "$SF_USER" && -n "$SF_PROJECT" ]]; then
+    SOURCEFORGE_DEST="${SF_USER}@frs.sourceforge.net:/home/frs/project/${SF_PROJECT}/releases"
+fi
 MIRROR_BASE_URL="${MIRROR_BASE_URL:-}"
 MIRROR_MODE="${MIRROR_MODE:-keep3}"
 
@@ -313,19 +329,105 @@ if [[ -f "${PROJECT_DIR}/CHANGELOG.md" ]]; then
     CHANGELOG_TOP="$(awk '/^## \[/{if(seen) exit; seen=1} seen{print}' "${PROJECT_DIR}/CHANGELOG.md")"
 fi
 
-# Upload full unsplit ISO(s) + checksums + GPG signature to Internet Archive (Primary Download CDN)
+# ------------------------------------------------------------------------------
+# 1. Primary Fast Global Mirror: SourceForge FRS (rsync over SSH)
+# ------------------------------------------------------------------------------
+SF_UPLOADED=0
+SF_PROJECT_URL=""
+SF_SSH_CMD="ssh -o BatchMode=yes -o StrictHostKeyChecking=accept-new"
+if [[ -f "$SF_SSH_KEY" ]]; then
+    SF_SSH_CMD="ssh -i ${SF_SSH_KEY} -o BatchMode=yes -o StrictHostKeyChecking=accept-new"
+fi
+
+if [[ -n "$SOURCEFORGE_DEST" && -n "$SF_PROJECT" ]]; then
+    SF_PROJECT_URL="https://sourceforge.net/projects/${SF_PROJECT}/files/releases/${RELEASE_TAG}/"
+    if [[ "$DRY_RUN" -eq 0 ]]; then
+        echo "[*] Uploading full unsplit ISO(s) to SourceForge fast mirror (${SOURCEFORGE_DEST%/}/${RELEASE_TAG}/)..."
+        SF_OK=1
+        for iso in "${ISOS[@]}"; do
+            base="$(basename "$iso")"
+            [[ "$base" == *-DVD-x86_64.iso ]] && base="${base/-DVD-x86_64.iso/-DVD-USB-x86_64.iso}"
+            if ! rsync -avP --mkpath -e "$SF_SSH_CMD" "$iso" "${SOURCEFORGE_DEST%/}/${RELEASE_TAG}/${base}"; then
+                SF_OK=0
+                echo "[!] Warning: SourceForge rsync failed for ${base}" >&2
+            fi
+        done
+        if [[ "$SF_OK" -eq 1 ]]; then
+            rsync -avP --mkpath -e "$SF_SSH_CMD" \
+                "$SUMS_FILE" "${STAGE_DIR}/SHA256SUMS.txt.asc" "${STAGE_DIR}/IMAGINEOS-RELEASE-KEY.asc" \
+                "${SOURCEFORGE_DEST%/}/${RELEASE_TAG}/" || true
+            SF_UPLOADED=1
+            echo "[+] SourceForge fast mirror upload complete: ${SF_PROJECT_URL}"
+            # Keep SourceForge storage tidy (within 20-30 GB FOSS guideline); Archive.org retains all past releases
+            if [[ "$SF_PRUNE_OLD" -eq 1 && -n "$SF_USER" ]]; then
+                echo "[*] Pruning older release directories on SourceForge (keeping ${RELEASE_TAG})..."
+                $SF_SSH_CMD "${SF_USER}@frs.sourceforge.net" \
+                    "find /home/frs/project/${SF_PROJECT}/releases -mindepth 1 -maxdepth 1 -type d ! -name '${RELEASE_TAG}' -exec rm -rf {} +" 2>/dev/null || true
+            fi
+        fi
+    else
+        echo "[DRY-RUN] Would rsync full ISOs to SourceForge: ${SOURCEFORGE_DEST%/}/${RELEASE_TAG}/"
+    fi
+else
+    echo "[*] SourceForge mirror not configured yet (~/.config/imagineos/sourceforge.env); using Archive.org + WebSeed Torrents."
+fi
+
+# ------------------------------------------------------------------------------
+# 2. Generate BitTorrent (.torrent) + BEP-19 HTTP WebSeeds (SourceForge + Archive.org)
+# ------------------------------------------------------------------------------
 ARCHIVE_ITEM="${ARCHIVE_ITEM_PREFIX}-${RELEASE_VER//./-}"
 ARCHIVE_PAGE_URL="https://archive.org/details/${ARCHIVE_ITEM}"
+TORRENT_FILES=()
+declare -A EDITION_TORRENT_URL=()
+declare -A EDITION_MAGNET_URL=()
+
+for iso in "${ISOS[@]}"; do
+    base="$(basename "$iso")"
+    [[ "$base" == *-DVD-x86_64.iso ]] && base="${base/-DVD-x86_64.iso/-DVD-USB-x86_64.iso}"
+    t_file="${STAGE_DIR}/${base}.torrent"
+    m_file="${STAGE_DIR}/${base}.magnet"
+    WS_ARGS=()
+    if [[ "$SF_UPLOADED" -eq 1 && -n "$SF_PROJECT" ]]; then
+        WS_ARGS+=(--webseed "https://master.dl.sourceforge.net/project/${SF_PROJECT}/releases/${RELEASE_TAG}/${base}")
+        WS_ARGS+=(--webseed "https://downloads.sourceforge.net/project/${SF_PROJECT}/releases/${RELEASE_TAG}/${base}")
+    fi
+    WS_ARGS+=(--webseed "https://archive.org/download/${ARCHIVE_ITEM}/${base}")
+
+    echo "[*] Building BEP-19 WebSeed torrent for ${base}..."
+    if python3 "${PROJECT_DIR}/tools/make-torrent.py" "$iso" \
+        -o "$t_file" \
+        --magnet-out "$m_file" \
+        --comment "Official ImagineOS ${RELEASE_VER} ISO (${base}) with HTTP WebSeeds" \
+        "${WS_ARGS[@]}" >/dev/null; then
+        TORRENT_FILES+=("$t_file")
+        EDITION_TORRENT_URL["$base"]="https://github.com/${GITHUB_REPO}/releases/download/${RELEASE_TAG}/${base}.torrent"
+        EDITION_MAGNET_URL["$base"]="$(cat "$m_file" 2>/dev/null || true)"
+        if [[ "$SF_UPLOADED" -eq 1 && "$DRY_RUN" -eq 0 ]]; then
+            rsync -avP -e "$SF_SSH_CMD" "$t_file" "${SOURCEFORGE_DEST%/}/${RELEASE_TAG}/" >/dev/null 2>&1 || true
+        fi
+    else
+        echo "[!] Warning: failed to generate .torrent for ${base}" >&2
+    fi
+done
+
+# ------------------------------------------------------------------------------
+# 3. Permanent Fallback & Historical Archive: Internet Archive (archive.org)
+# ------------------------------------------------------------------------------
 ARCHIVE_UPLOADED=0
+PRIMARY_LINKS_MD=""
+TORRENT_LINKS_MD=""
 ARCHIVE_LINKS_MD=""
 ARCHIVE_JSON_ENTRIES=""
 
 if [[ "$ARCHIVE_ORG_ENABLED" -eq 1 && "$DRY_RUN" -eq 0 && -x "$IA_BIN" ]]; then
     if [[ -f "$HOME/.config/internetarchive/ia.ini" || -f "$HOME/.ia" || ( -n "${IAS3_ACCESS_KEY:-}" && -n "${IAS3_SECRET_KEY:-}" ) ]]; then
-        echo "[*] Uploading full unsplit ISO(s) to Internet Archive (${ARCHIVE_PAGE_URL})..."
+        echo "[*] Uploading full unsplit ISO(s) + torrents to Internet Archive fallback (${ARCHIVE_PAGE_URL})..."
         IA_FILES=("$SUMS_FILE" "${STAGE_DIR}/SHA256SUMS.txt.asc" "${STAGE_DIR}/IMAGINEOS-RELEASE-KEY.asc")
         for iso in "${ISOS[@]}"; do
             IA_FILES+=("$iso")
+        done
+        for tf in "${TORRENT_FILES[@]}"; do
+            IA_FILES+=("$tf")
         done
         if "$IA_BIN" upload "$ARCHIVE_ITEM" "${IA_FILES[@]}" \
             --metadata="mediatype:software" \
@@ -336,12 +438,12 @@ if [[ "$ARCHIVE_ORG_ENABLED" -eq 1 && "$DRY_RUN" -eq 0 && -x "$IA_BIN" ]]; then
             --metadata="description:Official ImagineOS ${RELEASE_VER} verified DVD-USB and Live ISO images with GPG-signed SHA256SUMS." \
             --retries 5; then
             ARCHIVE_UPLOADED=1
-            echo "[+] Internet Archive upload complete: ${ARCHIVE_PAGE_URL}"
+            echo "[+] Internet Archive fallback upload complete: ${ARCHIVE_PAGE_URL}"
         else
-            echo "[!] Warning: Internet Archive upload failed; continuing with GitHub Releases mirror." >&2
+            echo "[!] Warning: Internet Archive upload failed; continuing with remaining mirrors." >&2
         fi
     else
-        echo "[*] Internet Archive CLI not configured yet (run '~/.local/bin/ia configure' once to enable primary Archive.org uploads)."
+        echo "[*] Internet Archive CLI not configured yet (run '~/.local/bin/ia configure' once to enable Archive.org fallback)."
     fi
 fi
 
@@ -356,17 +458,37 @@ for iso in "${ISOS[@]}"; do
         edition_label="Live Desktop + Calamares Installer"
         edition_key="live"
     fi
-    dl_url="https://archive.org/download/${ARCHIVE_ITEM}/${base}"
-    if [[ "$ARCHIVE_UPLOADED" -eq 1 ]]; then
-        ARCHIVE_LINKS_MD+="- **${edition_label}** (${size_h}): [Direct ISO Download (Archive.org)](${dl_url}) · [Item Page & Torrent](${ARCHIVE_PAGE_URL})"$'\n'
+    sf_dl_url=""
+    if [[ "$SF_UPLOADED" -eq 1 && -n "$SF_PROJECT" ]]; then
+        sf_dl_url="https://sourceforge.net/projects/${SF_PROJECT}/files/releases/${RELEASE_TAG}/${base}/download"
+        PRIMARY_LINKS_MD+="- **${edition_label}** (${size_h}): [Direct Fast Download (SourceForge)](${sf_dl_url})"$'\n'
     fi
-    ARCHIVE_JSON_ENTRIES+="\"${edition_key}\": {\"filename\": \"${base}\", \"size\": \"${size_h}\", \"sha256\": \"${full_sha}\", \"archive_url\": \"$([ "$ARCHIVE_UPLOADED" -eq 1 ] && echo "$dl_url" || echo "")\"},"
+    t_url="${EDITION_TORRENT_URL[$base]:-}"
+    m_url="${EDITION_MAGNET_URL[$base]:-}"
+    if [[ -n "$t_url" ]]; then
+        TORRENT_LINKS_MD+="- **${edition_label}** (${size_h}): [Download \`.torrent\` (with HTTP WebSeeds)](${t_url})"$'\n'
+    fi
+    ia_dl_url="https://archive.org/download/${ARCHIVE_ITEM}/${base}"
+    if [[ "$ARCHIVE_UPLOADED" -eq 1 ]]; then
+        ARCHIVE_LINKS_MD+="- **${edition_label}** (${size_h}): [Archive.org Fallback Direct ISO](${ia_dl_url}) · [Item Page](${ARCHIVE_PAGE_URL})"$'\n'
+    fi
+    ARCHIVE_JSON_ENTRIES+="\"${edition_key}\": {\"filename\": \"${base}\", \"size\": \"${size_h}\", \"sha256\": \"${full_sha}\", \"sourceforge_url\": \"${sf_dl_url}\", \"torrent_url\": \"${t_url}\", \"magnet_url\": \"${m_url}\", \"archive_url\": \"$([ "$ARCHIVE_UPLOADED" -eq 1 ] && echo "$ia_dl_url" || echo "")\"},"
 done
 
 PRIMARY_DL_SECTION=""
-if [[ "$ARCHIVE_UPLOADED" -eq 1 ]]; then
-    PRIMARY_DL_SECTION="## Primary Download — Full Single ISO (Internet Archive CDN)
-Direct 1-click full ISO downloads (no splitting required, plus auto-generated BitTorrent):
+if [[ -n "$PRIMARY_LINKS_MD" ]]; then
+    PRIMARY_DL_SECTION+="## Primary Fast Download — Full Single ISO (SourceForge Global Mirror)
+${PRIMARY_LINKS_MD}
+"
+fi
+if [[ -n "$TORRENT_LINKS_MD" ]]; then
+    PRIMARY_DL_SECTION+="## BitTorrent Download (with HTTP WebSeeds)
+Fast peer-to-peer downloads backed by embedded HTTP WebSeeds (works at full speed even with zero peers):
+${TORRENT_LINKS_MD}
+"
+fi
+if [[ -n "$ARCHIVE_LINKS_MD" ]]; then
+    PRIMARY_DL_SECTION+="## Fallback Mirror — Internet Archive (Permanent Archive)
 ${ARCHIVE_LINKS_MD}
 "
 fi
@@ -452,21 +574,10 @@ for p in "${STAGE_DIR}"/*.iso.part.*; do
     ASSETS+=("$p")
 done
 
-# Optional: sync unsplit full ISO(s) to SourceForge mirror (rsync over SSH, no 2 GiB cap!)
-if [[ -n "$SOURCEFORGE_DEST" && "$DRY_RUN" -eq 0 ]]; then
-    echo "[*] Syncing full unsplit ISO(s) to SourceForge mirror (${SOURCEFORGE_DEST})..."
-    for iso in "${ISOS[@]}"; do
-        base="$(basename "$iso")"
-        if [[ "$MIRROR_MODE" == "latest" ]]; then
-            target_name="ImagineOS-latest-DVD-USB-x86_64.iso"
-            [[ "$base" == *"-Live-"* ]] && target_name="ImagineOS-latest-Live-x86_64.iso"
-            rsync -avP -e ssh "$iso" "${SOURCEFORGE_DEST%/}/latest/${target_name}" || true
-        else
-            rsync -avP -e ssh "$iso" "${SOURCEFORGE_DEST%/}/${RELEASE_TAG}/${base}" || true
-        fi
-    done
-    rsync -avP -e ssh "$SUMS_FILE" "${STAGE_DIR}/SHA256SUMS.txt.asc" "${STAGE_DIR}/IMAGINEOS-RELEASE-KEY.asc" "${SOURCEFORGE_DEST%/}/${RELEASE_TAG}/" || true
-fi
+# Include WebSeed .torrent files in GitHub Release assets (~25 KB each)
+for tf in "${TORRENT_FILES[@]}"; do
+    [[ -f "$tf" ]] && ASSETS+=("$tf")
+done
 
 if [[ "$DRY_RUN" -eq 1 ]]; then
     echo ""
@@ -494,6 +605,7 @@ if [[ -d "${PROJECT_DIR}/website" ]]; then
   "published_at": "$(date -u +%Y-%m-%dT%H:%M:%SZ)",
   "gpg_fingerprint": "${GPG_FPR}",
   "github_release_url": "https://github.com/${GITHUB_REPO}/releases/tag/${RELEASE_TAG}",
+  "sourceforge_project_url": "$([ "$SF_UPLOADED" -eq 1 ] && echo "$SF_PROJECT_URL" || echo "")",
   "archive_item_url": "$([ "$ARCHIVE_UPLOADED" -eq 1 ] && echo "$ARCHIVE_PAGE_URL" || echo "")",
   "editions": { ${ARCHIVE_JSON_ENTRIES%,} }
 }
