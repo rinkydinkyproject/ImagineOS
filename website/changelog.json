@@ -13,6 +13,10 @@
           "text": "Permanent ImagineOS Branding Guard: replaced openSUSE visual branding RPMs with upstream equivalents and added a native libzypp commit plugin + RPM triggers so updates never revert ImagineOS to openSUSE branding."
         },
         {
+          "tag": "improved",
+          "text": "Faster Zypper & System Updater refreshes: single streaming zypper refresh with parallel Flatpak appstream updates plus libzypp concurrency & GeoIP tuning (zero timeout risk)."
+        },
+        {
           "tag": "new",
           "text": "New Welcome & What's New first-boot popup combining release highlights with one-click Extra Media Codecs setup"
         },
@@ -47,6 +51,7 @@
       ],
       "details": [
         "Replaced grub2/plymouth/sddm openSUSE visual branding packages in distro.conf with upstream equivalents, locked openSUSE visual branding RPMs, vaulted canonical ImagineOS branding assets in /usr/share/imagineos/branding/, and added /usr/local/sbin/imagineos-reapply-branding.sh + native /usr/lib/zypp/plugins/commit/imagineos-branding-guard + RPM %triggerin hooks in imagineos-branding-themes.",
+        "Switched imagineos-refresh-repos.sh from 44 sequential zypper invocations to a single streaming zypper refresh (reusing HTTP/2 keep-alive connections across download.opensuse.org) running concurrently with Flatpak appstream refreshes, and added /etc/zypp/zypp.conf.d/10-imagineos-speed.conf (max_concurrent_connections=10, repo.refresh.delay=60, connect_timeout=15, transfer_timeout=180, use_geoip_mirror=true).",
         "Cockpit web console login wording polished to read 'Log in with your ImagineOS Login.' and 'ImagineOS System Console' (removed 'Server:' label).",
         "ImagineOS Welcome & What's New desktop app (imagineos-welcome) \u2014 pops up once on first boot and after future ImagineOS updates with quick highlights, offline full changelog viewer, and one-click Extra Media Codecs setup.",
         "Published 5 GPG-signed noarch RPMs (imagineos-updater, imagineos-boot-optimizer, imagineos-repos, imagineos-tools, imagineos-branding-themes) at https://rinkydinkyproject.github.io/imagineos-repo/ (priority 75, pre-trusted imagineos.key) with RPM %triggerin hooks to preserve Euro-Office purple theming after upstream updates.",

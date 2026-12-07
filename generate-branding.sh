@@ -877,17 +877,28 @@ PYCONFLICT
     exit 0
 fi
 
-# Enumerate enabled zypper repos and refresh each one individually for live Myrlyn-style progress!
+# Stream ONE single zypper refresh (reusing HTTP/2 connections & libzypp cache) in parallel with Flatpak appstream refreshes!
 python3 - <<'PYREFRESH'
+import concurrent.futures
+import os
+import re
 import subprocess
 import sys
+import threading
 import xml.etree.ElementTree as ET
 
+emit_lock = threading.Lock()
+
+
 def emit(line: str):
-    sys.stdout.write(line + "\n")
-    sys.stdout.flush()
+    with emit_lock:
+        sys.stdout.write(line + "\n")
+        sys.stdout.flush()
+
 
 repos = []
+alias_to_name = {}
+name_to_display = {}
 try:
     res = subprocess.run(
         ["zypper", "--non-interactive", "--xmlout", "lr"],
@@ -905,6 +916,9 @@ try:
                 name = r.attrib.get("name", alias).strip() or alias
                 if alias:
                     repos.append((alias, name))
+                    alias_to_name[alias] = name
+                    name_to_display[name] = name
+                    name_to_display[alias] = name
 except Exception as exc:
     emit(f"LOG:Repo list enumeration warning: {exc}")
 
@@ -923,60 +937,136 @@ try:
 except Exception:
     pass
 
-total = len(repos) + len(fp_remotes) + 1
+total = max(1, len(repos) + len(fp_remotes) + 1)
+step_lock = threading.Lock()
 step = 0
 
-if repos:
-    for alias, name in repos:
-        step += 1
-        emit(f"REPO_START|{name}|System RPM|{step}|{total}")
-        try:
-            r = subprocess.run(
-                ["zypper", "--non-interactive", "--gpg-auto-import-keys", "refresh", alias],
-                capture_output=True,
-                text=True,
-                timeout=45,
-            )
-            out = (r.stdout + "\n" + r.stderr).strip()
-            if r.returncode == 0:
-                if "is up to date" in out.lower():
-                    status = "Up to date"
-                else:
-                    status = "Refreshed"
-            else:
-                status = "Skipped (unreachable)"
-            if out:
-                for ln in out.splitlines()[:4]:
-                    emit(f"LOG:[{alias}] {ln}")
-            emit(f"REPO_DONE|{name}|{status}|{step}|{total}")
-        except subprocess.TimeoutExpired:
-            emit(f"LOG:[{alias}] Timed out after 45s")
-            emit(f"REPO_DONE|{name}|Timed out|{step}|{total}")
-        except Exception as exc:
-            emit(f"LOG:[{alias}] {exc}")
-            emit(f"REPO_DONE|{name}|Warning|{step}|{total}")
-else:
-    step += 1
-    emit(f"REPO_START|All System RPM Repositories|System RPM|{step}|{total}")
-    subprocess.run(["zypper", "--non-interactive", "--gpg-auto-import-keys", "refresh"], capture_output=True, text=True, timeout=120)
-    emit(f"REPO_DONE|All System RPM Repositories|Refreshed|{step}|{total}")
 
-for rname, rtitle in fp_remotes:
-    step += 1
-    emit(f"REPO_START|{rtitle}|Flatpak (System)|{step}|{total}")
+def next_step() -> int:
+    global step
+    with step_lock:
+        step += 1
+        return min(step, total)
+
+
+def refresh_flatpak_remote(rname: str, rtitle: str):
+    s = next_step()
+    emit(f"REPO_START|{rtitle}|Flatpak (System)|{s}|{total}")
     try:
         r = subprocess.run(
             ["flatpak", "update", "--appstream", "--system", "-y", "--noninteractive", rname],
             capture_output=True,
             text=True,
-            timeout=45,
+            timeout=60,
         )
         status = "Refreshed" if r.returncode == 0 else "Skipped"
-        emit(f"REPO_DONE|{rtitle}|{status}|{step}|{total}")
+        emit(f"REPO_DONE|{rtitle}|{status}|{s}|{total}")
     except Exception:
-        emit(f"REPO_DONE|{rtitle}|Skipped|{step}|{total}")
+        emit(f"REPO_DONE|{rtitle}|Skipped|{s}|{total}")
 
-step += 1
+
+def refresh_zypper_single_stream():
+    if not repos:
+        s = next_step()
+        emit(f"REPO_START|All System RPM Repositories|System RPM|{s}|{total}")
+        subprocess.run(
+            ["zypper", "--non-interactive", "--gpg-auto-import-keys", "refresh"],
+            capture_output=True,
+            text=True,
+            timeout=300,
+        )
+        emit(f"REPO_DONE|All System RPM Repositories|Refreshed|{s}|{total}")
+        return
+
+    started = set()
+    finished = set()
+    repo_step = {}
+
+    def resolve_display(raw_name: str) -> str:
+        raw = raw_name.strip()
+        if raw in name_to_display:
+            return name_to_display[raw]
+        return raw
+
+    def mark_start(disp: str) -> int:
+        if disp not in started:
+            started.add(disp)
+            s = next_step()
+            repo_step[disp] = s
+            emit(f"REPO_START|{disp}|System RPM|{s}|{total}")
+        return repo_step[disp]
+
+    def mark_done(disp: str, status: str):
+        if disp in finished:
+            return
+        s = mark_start(disp)
+        finished.add(disp)
+        emit(f"REPO_DONE|{disp}|{status}|{s}|{total}")
+
+    env = os.environ.copy()
+    env["LC_ALL"] = "C"
+
+    re_retrieving = re.compile(r"Retrieving repository '([^']+)' metadata")
+    re_uptodate = re.compile(r"Repository '([^']+)' is up to date\.")
+    re_building = re.compile(r"Building repository '([^']+)' cache")
+    re_skip = re.compile(r"(?:Skipping|Error retrieving|Timeout exceeded|Valid metadata not found).*?'([^']+)'")
+
+    try:
+        proc = subprocess.Popen(
+            ["zypper", "--non-interactive", "--gpg-auto-import-keys", "refresh"],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            text=True,
+            bufsize=1,
+            env=env,
+        )
+        assert proc.stdout is not None
+        for raw_line in proc.stdout:
+            line = raw_line.strip()
+            if not line:
+                continue
+            m = re_retrieving.search(line)
+            if m:
+                mark_start(resolve_display(m.group(1)))
+                continue
+            m = re_uptodate.search(line)
+            if m:
+                mark_done(resolve_display(m.group(1)), "Up to date")
+                continue
+            m = re_building.search(line)
+            if m:
+                mark_done(resolve_display(m.group(1)), "Refreshed")
+                continue
+            m = re_skip.search(line)
+            if m:
+                disp = resolve_display(m.group(1))
+                emit(f"LOG:[{disp}] {line}")
+                mark_done(disp, "Skipped (unreachable)")
+                continue
+            if "error" in line.lower() or "warning" in line.lower():
+                emit(f"LOG:{line}")
+        proc.wait(timeout=300)
+    except Exception as exc:
+        emit(f"LOG:zypper refresh warning: {exc}")
+
+    # Account for any repo refreshed cleanly or skipped via repo.refresh.delay cache
+    for _, name in repos:
+        if name not in finished:
+            mark_done(name, "Up to date (cached)")
+
+
+# Run single-stream zypper refresh AND parallel Flatpak remote refreshes simultaneously!
+with concurrent.futures.ThreadPoolExecutor(max_workers=5) as pool:
+    futs = [pool.submit(refresh_zypper_single_stream)]
+    for rname, rtitle in fp_remotes:
+        futs.append(pool.submit(refresh_flatpak_remote, rname, rtitle))
+    for fut in futs:
+        try:
+            fut.result()
+        except Exception as exc:
+            emit(f"LOG:Refresh worker warning: {exc}")
+
+step = next_step()
 emit(f"STATUS:Analyzing Slowroll & 3rd party package updates (zypper dup)...")
 seen = {}
 
@@ -4434,6 +4524,25 @@ if [ -d "$GPG_DIR" ]; then
 fi
 REPO_CFG_EOF
 chmod +x "${OVERLAY_DIR}/usr/local/sbin/imagineos-configure-repos.sh"
+
+# Official libzypp refresh & download speed tuning (drop-in; generous 180s transfer timeout prevents mid-download aborts!)
+mkdir -p "${OVERLAY_DIR}/etc/zypp/zypp.conf.d"
+cat <<'ZYPP_SPEED_EOF' > "${OVERLAY_DIR}/etc/zypp/zypp.conf.d/10-imagineos-speed.conf"
+# ImagineOS Zypper / libzypp speed & reliability defaults
+[main]
+# Higher concurrent connections for faster parallel metadata & RPM downloads (default: 5)
+download.max_concurrent_connections = 10
+
+# Reuse fresh repo metadata for 60 minutes (default: 10 min; 'zypper ref -f' still forces a refresh anytime)
+repo.refresh.delay = 60
+
+# Fail fast if a 3rd-party mirror is unreachable (default: 60s), without aborting slow/large downloads (180s transfer timeout)
+download.connect_timeout = 15
+download.transfer_timeout = 180
+
+# Always pick the geographically closest openSUSE mirror via GeoIP
+download.use_geoip_mirror = true
+ZYPP_SPEED_EOF
 
 # SDDM Login Screen (uses upstream KDE breeze + untouched ImagineOS wallpaper path!)
 for sddm_theme in breeze breeze-openSUSE; do

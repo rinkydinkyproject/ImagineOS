@@ -120,6 +120,7 @@ for k in /etc/pki/imagineos-gpg/*.key; do
 done
 " "" \
     "etc/zypp/repos.d" \
+    "etc/zypp/zypp.conf.d/10-imagineos-speed.conf" \
     "etc/pki/imagineos-gpg"
 
 build_pkg "imagineos-tools" \
