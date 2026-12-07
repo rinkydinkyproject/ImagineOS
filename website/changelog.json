@@ -9,6 +9,14 @@
       "summary": "Major polish pass introducing the official ImagineOS GPG-signed RPM repository, vector-crisp HD logo & wallpaper, System Updater conflict resolution, Adaptive Boot & x86-64-v3 Optimizer, patent-clean ISO media with on-demand Media Codecs installer, and cleaner repo priorities.",
       "highlights": [
         {
+          "tag": "new",
+          "text": "Added Baobab (Disk Usage Analyzer) and GNOME Disks (gnome-disk-utility) with matching ImagineOS purple-dark GTK3/GTK4/libadwaita themes."
+        },
+        {
+          "tag": "fixed",
+          "text": "Fixed Calamares installer white background (wired stylesheet.qss in branding.desc + root KDE dark palette) and hardened Extra Media Codecs installer to cleanly handle Packman version lag (--allow-downgrade + safe conflict resolver)."
+        },
+        {
           "tag": "fixed",
           "text": "Permanent ImagineOS Branding Guard: replaced openSUSE visual branding RPMs with upstream equivalents and added a native libzypp commit plugin + RPM triggers so updates never revert ImagineOS to openSUSE branding."
         },
@@ -50,6 +58,9 @@
         }
       ],
       "details": [
+        "Upgraded imagineos-install-codecs.sh with --allow-downgrade --allow-vendor-change and an automatic safe PTY solution resolver (never picks break/deinstall) so Packman vs Slowroll FFmpeg/libav version lags (e.g. 8.1.2 vs 8.1.3) resolve cleanly.",
+        "Fixed Calamares installer white background by adding stylesheet: stylesheet.qss in branding.desc, styling all QWidget/QScrollArea/QTableView containers, and exporting root KDE dark palette in imagineos-calamares-launch.",
+        "Added baobab, gnome-disk-utility, gtk3-metatheme-breeze6, and gtk4-metatheme-breeze6 to distro.conf, expanded GTK3/GTK4 purple-dark CSS overrides, and synced them via imagineos-reapply-branding.sh.",
         "Replaced grub2/plymouth/sddm openSUSE visual branding packages in distro.conf with upstream equivalents, locked openSUSE visual branding RPMs, vaulted canonical ImagineOS branding assets in /usr/share/imagineos/branding/, and added /usr/local/sbin/imagineos-reapply-branding.sh + native /usr/lib/zypp/plugins/commit/imagineos-branding-guard + RPM %triggerin hooks in imagineos-branding-themes.",
         "Switched imagineos-refresh-repos.sh from 44 sequential zypper invocations to a single streaming zypper refresh (reusing HTTP/2 keep-alive connections across download.opensuse.org) running concurrently with Flatpak appstream refreshes, and added /etc/zypp/zypp.conf.d/10-imagineos-speed.conf (max_concurrent_connections=10, repo.refresh.delay=60, connect_timeout=15, transfer_timeout=180, use_geoip_mirror=true).",
         "Cockpit web console login wording polished to read 'Log in with your ImagineOS Login.' and 'ImagineOS System Console' (removed 'Server:' label).",

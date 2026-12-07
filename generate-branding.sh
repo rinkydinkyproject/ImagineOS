@@ -2245,7 +2245,7 @@ cat <<'GTK4_CSS_EOF' > "${OVERLAY_DIR}/etc/skel/.config/gtk-4.0/gtk.css"
 GTK4_CSS_EOF
 
 cat <<'GTK3_CSS_EOF' > "${OVERLAY_DIR}/etc/skel/.config/gtk-3.0/gtk.css"
-/* ImagineOS Unified Dark-Purple Accents for GTK3 Apps */
+/* ImagineOS Unified Dark-Purple Theme for GTK3 Apps (GNOME Disks, etc.) */
 @define-color theme_selected_bg_color #7c3aed;
 @define-color theme_selected_fg_color #ffffff;
 @define-color accent_bg_color #7c3aed;
@@ -2256,7 +2256,66 @@ cat <<'GTK3_CSS_EOF' > "${OVERLAY_DIR}/etc/skel/.config/gtk-3.0/gtk.css"
 @define-color theme_text_color #cdd6f4;
 @define-color headerbar_bg_color #161128;
 @define-color headerbar_fg_color #e9d5ff;
+@define-color borders #342a57;
+@define-color unfocused_borders #2a2244;
+
+window, dialog, messagedialog, .background {
+    background-color: #1e1e2e;
+    color: #cdd6f4;
+}
+headerbar, .titlebar {
+    background-color: #161128;
+    background-image: none;
+    color: #e9d5ff;
+    border-bottom: 1px solid #342a57;
+}
+list, treeview.view, iconview.view, textview text, .view {
+    background-color: #181825;
+    color: #cdd6f4;
+}
+list row:selected, treeview.view:selected, .view:selected, selection {
+    background-color: #7c3aed;
+    color: #ffffff;
+}
+entry, combobox button, spinbutton {
+    background-color: #161128;
+    color: #f3ecff;
+    border: 1px solid #3c2f68;
+}
+entry:focus {
+    border-color: #a855f7;
+}
+button {
+    background-color: #261e40;
+    background-image: none;
+    color: #e6e1f5;
+    border: 1px solid #3f3366;
+}
+button:hover {
+    background-color: #352761;
+    border-color: #a855f7;
+}
+button.suggested-action, button:checked {
+    background-color: #7c3aed;
+    color: #ffffff;
+    border-color: #a855f7;
+}
+switch:checked, progressbar progress, scale highlight, checkbutton check:checked, radiobutton radio:checked {
+    background-color: #7c3aed;
+    border-color: #a855f7;
+}
+popover, popover.background, menu {
+    background-color: #1e1834;
+    color: #cdd6f4;
+    border: 1px solid #3c2f68;
+}
 GTK3_CSS_EOF
+
+mkdir -p "${OVERLAY_DIR}/etc/xdg/gtk-3.0" "${OVERLAY_DIR}/etc/xdg/gtk-4.0"
+cp -f "${OVERLAY_DIR}/etc/skel/.config/gtk-3.0/settings.ini" "${OVERLAY_DIR}/etc/xdg/gtk-3.0/settings.ini"
+cp -f "${OVERLAY_DIR}/etc/skel/.config/gtk-3.0/gtk.css" "${OVERLAY_DIR}/etc/xdg/gtk-3.0/gtk.css"
+cp -f "${OVERLAY_DIR}/etc/skel/.config/gtk-4.0/settings.ini" "${OVERLAY_DIR}/etc/xdg/gtk-4.0/settings.ini"
+cp -f "${OVERLAY_DIR}/etc/skel/.config/gtk-4.0/gtk.css" "${OVERLAY_DIR}/etc/xdg/gtk-4.0/gtk.css"
 
 # Build-time / post-install AM-GUI extractor & patcher:
 # 1) Extracts AM-GUI.AppImage into /opt/am-gui (fast launch, no FUSE mount)
@@ -3257,17 +3316,113 @@ cat <<'CODECS_APPLY_EOF' > "${OVERLAY_DIR}/usr/local/sbin/imagineos-install-code
 #!/usr/bin/env bash
 set -uo pipefail
 
+# Helper: run zypper with --allow-vendor-change --allow-downgrade; if Packman lags 1 patch
+# behind Slowroll (e.g. 32-bit libavfilter11 8.1.2 vs 8.1.3), automatically pick the safe
+# non-breaking solution (vendor change / downgrade / keep obsolete — NEVER break or uninstall).
+run_zypper_safe() {
+    python3 - "$@" <<'PYCODEC'
+import os, pty, re, select, subprocess, sys
+
+cmd = sys.argv[1:]
+master_fd, slave_fd = pty.openpty()
+env = os.environ.copy()
+env["LC_ALL"] = "C"
+env["TERM"] = "dumb"
+
+proc = subprocess.Popen(
+    cmd,
+    stdin=slave_fd,
+    stdout=slave_fd,
+    stderr=slave_fd,
+    env=env,
+    close_fds=True,
+)
+os.close(slave_fd)
+
+recent = ""
+sols = []
+try:
+    while True:
+        r, _, _ = select.select([master_fd], [], [], 0.25)
+        if master_fd in r:
+            try:
+                data = os.read(master_fd, 4096).decode("utf-8", errors="replace")
+            except OSError:
+                break
+            if not data:
+                break
+            sys.stdout.write(data)
+            sys.stdout.flush()
+            recent = (recent + data)[-6000:]
+
+            # Collect Solution lines from current problem block
+            for m in re.finditer(r"Solution\s+(\d+):\s*(.+)", data):
+                sols.append((m.group(1), m.group(2).strip()))
+
+            if re.search(r"Choose from above solutions by number", recent, re.IGNORECASE):
+                chosen = None
+                # Priority order: 1) vendor change / downgrade / install from Packman, 2) keep obsolete, 3) do not install optional
+                # NEVER pick "break ..." or "deinstallation of ..."
+                parsed = list(re.finditer(r"Solution\s+(\d+):\s*([^\r\n]+)", recent))
+                # Only look at solutions after the last "Problem:" header
+                last_prob = recent.rfind("Problem:")
+                tail = recent[last_prob:] if last_prob >= 0 else recent
+                cand = [(m.group(1), m.group(2).strip()) for m in re.finditer(r"Solution\s+(\d+):\s*([^\r\n]+)", tail)]
+
+                def is_safe(desc: str) -> bool:
+                    low = desc.lower()
+                    return ("break " not in low) and ("deinstallation of" not in low)
+
+                for num, desc in cand:
+                    low = desc.lower()
+                    if is_safe(desc) and ("vendor change" in low or "downgrade" in low or "install " in low):
+                        chosen = num
+                        break
+                if not chosen:
+                    for num, desc in cand:
+                        low = desc.lower()
+                        if is_safe(desc) and ("keep obsolete" in low or "keep " in low):
+                            chosen = num
+                            break
+                if not chosen:
+                    for num, desc in cand:
+                        if is_safe(desc):
+                            chosen = num
+                            break
+                reply = (chosen or "c") + "\n"
+                os.write(master_fd, reply.encode("ascii"))
+                recent = ""
+                sols.clear()
+            elif re.search(r"Continue\?\s*\[y/n", recent, re.IGNORECASE):
+                os.write(master_fd, b"y\n")
+                recent = ""
+        elif proc.poll() is not None:
+            break
+finally:
+    try:
+        os.close(master_fd)
+    except OSError:
+        pass
+
+sys.exit(proc.wait())
+PYCODEC
+}
+
 echo "PROGRESS:10:Refreshing Packman Essentials & OpenH264 repositories..."
 zypper --non-interactive --gpg-auto-import-keys refresh packman-slowroll openh264 slowroll-update slowroll-oss 2>&1 || true
 
 echo "PROGRESS:35:Installing VLC, GStreamer & OpenH264 multimedia codecs..."
-zypper --non-interactive --no-refresh in --allow-vendor-change --auto-agree-with-licenses \
-    vlc-codecs gstreamer-plugins-libav gstreamer-plugins-ugly gstreamer-plugin-openh264 2>&1
+run_zypper_safe zypper --no-refresh in --oldpackage --allow-vendor-change --auto-agree-with-licenses \
+    vlc-codecs gstreamer-plugins-libav gstreamer-plugins-ugly gstreamer-plugin-openh264
 RC1=$?
 
 echo "PROGRESS:70:Switching FFmpeg/libav multimedia libraries to Packman Essentials..."
-zypper --non-interactive --no-refresh dup --from packman-slowroll --allow-vendor-change --auto-agree-with-licenses 2>&1 || true
+run_zypper_safe zypper --no-refresh dup --from packman-slowroll --allow-vendor-change --allow-downgrade --auto-agree-with-licenses || true
 
+if rpm -q vlc-codecs >/dev/null 2>&1; then
+    echo "PROGRESS:100:Extra media codecs installed successfully!"
+    exit 0
+fi
 if [[ "$RC1" -eq 0 || "$RC1" -eq 102 || "$RC1" -eq 103 ]]; then
     echo "PROGRESS:100:Extra media codecs installed successfully!"
     exit 0
@@ -5120,13 +5275,14 @@ images:
     productIcon:         "logo.png"
     productWelcome:      "welcome.png"
 
+stylesheet:              "stylesheet.qss"
 slideshow:               "show.qml"
 slideshowAPI:            2
 
 style:
     SidebarBackground:        "${PANEL_COLOR}"
     SidebarText:              "${TEXT_COLOR}"
-    SidebarTextCurrent:       "${PANEL_COLOR}"
+    SidebarTextCurrent:       "#ffffff"
     SidebarBackgroundCurrent: "${ACCENT_COLOR}"
 INNER_EOF
 
@@ -5173,11 +5329,27 @@ Presentation {
 INNER_EOF
 
 cat <<'CAL_QSS_EOF' > "${CAL_BRAND}/stylesheet.qss"
-QWidget {
+QMainWindow, QDialog, QWidget, QStackedWidget, QFrame, QScrollArea, QAbstractScrollArea, QScrollArea > QWidget > QWidget {
     background-color: #1e1e2e;
     color: #e6e1f5;
     selection-background-color: #7c3aed;
     selection-color: #ffffff;
+}
+QLabel, QRadioButton, QCheckBox, QGroupBox {
+    background-color: transparent;
+    color: #e6e1f5;
+}
+QHeaderView::section {
+    background-color: #161128;
+    color: #d8b4fe;
+    border: 1px solid #342a57;
+    padding: 4px 8px;
+}
+QTableView, QTreeView, QListView {
+    background-color: #161128;
+    alternate-background-color: #1c1633;
+    color: #f3ecff;
+    border: 1px solid #342a57;
 }
 QPushButton {
     background-color: #2a2146;
@@ -5468,6 +5640,13 @@ unpack:
       destination: ""
 YAML
 
+# Ensure root Qt6 GUI inherits ImagineOS Dark Purple palette (no white fallback!)
+mkdir -p /root/.config
+if [[ -f /etc/xdg/kdeglobals && ! -f /root/.config/kdeglobals ]]; then
+    cp -f /etc/xdg/kdeglobals /root/.config/kdeglobals
+fi
+export XDG_CONFIG_HOME=/root/.config
+export QT_QPA_PLATFORMTHEME=kde
 # On KDE Plasma 6 Wayland/XWayland, root Qt6 GUIs run reliably via XWayland (DISPLAY preserved by allow_gui=true)
 if [[ -n "${DISPLAY:-}" ]]; then
     export QT_QPA_PLATFORM=xcb
@@ -5736,6 +5915,11 @@ cp -f "${OVERLAY_DIR}/etc/plymouth/plymouthd.conf" "${BRAND_VAULT}/plymouthd.con
 cp -f "${OVERLAY_DIR}/etc/sddm.conf.d/zz-99-imagineos.conf" "${BRAND_VAULT}/sddm/zz-99-imagineos.conf"
 cp -f "${OVERLAY_DIR}/etc/xdg/kscreenlockerrc" "${BRAND_VAULT}/kscreenlockerrc"
 cp -f "${OVERLAY_DIR}/etc/xdg/ksplashrc" "${BRAND_VAULT}/ksplashrc"
+mkdir -p "${BRAND_VAULT}/gtk-3.0" "${BRAND_VAULT}/gtk-4.0"
+cp -f "${OVERLAY_DIR}/etc/skel/.config/gtk-3.0/settings.ini" "${BRAND_VAULT}/gtk-3.0/settings.ini"
+cp -f "${OVERLAY_DIR}/etc/skel/.config/gtk-3.0/gtk.css" "${BRAND_VAULT}/gtk-3.0/gtk.css"
+cp -f "${OVERLAY_DIR}/etc/skel/.config/gtk-4.0/settings.ini" "${BRAND_VAULT}/gtk-4.0/settings.ini"
+cp -f "${OVERLAY_DIR}/etc/skel/.config/gtk-4.0/gtk.css" "${BRAND_VAULT}/gtk-4.0/gtk.css"
 cp -f "${OVERLAY_DIR}/usr/share/sddm/themes/breeze/theme.conf.user" "${BRAND_VAULT}/sddm/theme.conf.user"
 cp -f "${GRUB_BOOT_DIR}/logo.png" "${BRAND_VAULT}/logo.png"
 [[ -f "$WALLPAPER_OUT" ]] && cp -f "$WALLPAPER_OUT" "${BRAND_VAULT}/wallpaper.png"
@@ -5910,6 +6094,26 @@ if [[ -f "${VAULT}/cockpit/branding.css" ]]; then
         cp -f "${VAULT}/cockpit/branding.css" "${bdir}/branding.css" 2>/dev/null || true
         [[ -f "${VAULT}/cockpit/css-overrides.css" ]] && cp -f "${VAULT}/cockpit/css-overrides.css" "${bdir}/css-overrides.css" 2>/dev/null || true
         [[ -f "${VAULT}/cockpit/logo.png" ]] && cp -f "${VAULT}/cockpit/logo.png" "${bdir}/logo.png" 2>/dev/null || true
+    done
+fi
+
+# 8b. GTK3 & GTK4/Libadwaita Purple Dark Theme (GNOME Disks, Baobab, Flatpaks, etc.)
+if [[ -f "${VAULT}/gtk-3.0/gtk.css" && -f "${VAULT}/gtk-4.0/gtk.css" ]]; then
+    for gver in gtk-3.0 gtk-4.0; do
+        install -Dm644 "${VAULT}/${gver}/settings.ini" "/etc/xdg/${gver}/settings.ini"
+        install -Dm644 "${VAULT}/${gver}/gtk.css" "/etc/xdg/${gver}/gtk.css"
+        install -Dm644 "${VAULT}/${gver}/settings.ini" "/etc/skel/.config/${gver}/settings.ini"
+        install -Dm644 "${VAULT}/${gver}/gtk.css" "/etc/skel/.config/${gver}/gtk.css"
+    done
+    for uhome in /home/*; do
+        [[ -d "$uhome" ]] || continue
+        u_owner="$(stat -c '%u:%g' "$uhome" 2>/dev/null || true)"
+        for gver in gtk-3.0 gtk-4.0; do
+            mkdir -p "${uhome}/.config/${gver}"
+            cp -f "${VAULT}/${gver}/settings.ini" "${uhome}/.config/${gver}/settings.ini" 2>/dev/null || true
+            cp -f "${VAULT}/${gver}/gtk.css" "${uhome}/.config/${gver}/gtk.css" 2>/dev/null || true
+            [[ -n "$u_owner" ]] && chown -R "$u_owner" "${uhome}/.config/${gver}" 2>/dev/null || true
+        done
     done
 fi
 
