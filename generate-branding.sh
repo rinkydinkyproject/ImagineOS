@@ -481,6 +481,7 @@ mkdir -p "${OVERLAY_DIR}/usr/share/pixmaps" \
          "${OVERLAY_DIR}/usr/local/sbin" \
          "${OVERLAY_DIR}/usr/share/applications" \
          "${OVERLAY_DIR}/usr/share/polkit-1/actions" \
+         "${OVERLAY_DIR}/usr/share/polkit-1/rules.d" \
          "${OVERLAY_DIR}/etc/librewolf/policies" \
          "${OVERLAY_DIR}/etc/chromium/policies/managed" \
          "${OVERLAY_DIR}/usr/share/chromium/extensions" \
@@ -832,6 +833,28 @@ except Exception as exc:
 
 for name in sorted(seen.keys(), key=str.lower):
     emit(f"RPM_UPDATE|{name}|{seen[name]}")
+
+# 3. Check system Flatpak updates as root (prevents any Flatpak Polkit password prompts!)
+try:
+    res = subprocess.run(
+        ["flatpak", "remote-ls", "--system", "--updates", "--columns=name,application,version"],
+        capture_output=True,
+        text=True,
+        timeout=60,
+    )
+    fp_sys_seen = set()
+    for line in res.stdout.splitlines():
+        cols = [c.strip() for c in line.split("\t")]
+        if not cols or not cols[0]:
+            continue
+        app_id = cols[1] if len(cols) >= 2 and cols[1] else cols[0]
+        if app_id in fp_sys_seen:
+            continue
+        fp_sys_seen.add(app_id)
+        ver = cols[2] if len(cols) >= 3 and cols[2] else "Latest"
+        emit(f"FP_SYS_UPDATE|{cols[0]}|{app_id}|{ver}")
+except Exception as exc:
+    emit(f"LOG:System Flatpak check warning: {exc}")
 PYREFRESH
 exit 0
 REFRESH_UPD_EOF
@@ -850,7 +873,7 @@ cat <<'POLKIT_UPD_EOF' > "${OVERLAY_DIR}/usr/share/polkit-1/actions/org.imagineo
     <icon_name>system-software-update</icon_name>
     <defaults>
       <allow_any>auth_admin</allow_any>
-      <allow_inactive>auth_admin</allow_inactive>
+      <allow_inactive>yes</allow_inactive>
       <allow_active>yes</allow_active>
     </defaults>
     <annotate key="org.freedesktop.policykit.exec.path">/usr/local/sbin/imagineos-refresh-repos.sh</annotate>
@@ -861,13 +884,29 @@ cat <<'POLKIT_UPD_EOF' > "${OVERLAY_DIR}/usr/share/polkit-1/actions/org.imagineo
     <icon_name>system-software-update</icon_name>
     <defaults>
       <allow_any>auth_admin</allow_any>
-      <allow_inactive>auth_admin</allow_inactive>
+      <allow_inactive>auth_admin_keep</allow_inactive>
       <allow_active>auth_admin_keep</allow_active>
     </defaults>
     <annotate key="org.freedesktop.policykit.exec.path">/usr/local/sbin/imagineos-apply-updates.sh</annotate>
   </action>
 </policyconfig>
 POLKIT_UPD_EOF
+
+# Polkit rules: read-only repo refresh & Flatpak appstream checks are always passwordless for local users;
+# applying updates prompts ONCE (AUTH_ADMIN_KEEP) and runs all RPM + system Flatpak updates in one call.
+cat <<'POLKIT_UPD_RULES_EOF' > "${OVERLAY_DIR}/usr/share/polkit-1/rules.d/49-imagineos-updater.rules"
+polkit.addRule(function(action, subject) {
+    if ((action.id == "org.imagineos.updater.refresh" ||
+         action.id == "org.freedesktop.Flatpak.appstream-update") &&
+        subject.local) {
+        return polkit.Result.YES;
+    }
+    if (action.id == "org.imagineos.updater.apply" && subject.local) {
+        return polkit.Result.AUTH_ADMIN_KEEP;
+    }
+    return polkit.Result.NOT_HANDLED;
+});
+POLKIT_UPD_RULES_EOF
 
 cat <<'UPDATER_GUI_EOF' > "${OVERLAY_DIR}/usr/local/bin/imagineos-updater"
 #!/usr/bin/env python3
@@ -919,6 +958,7 @@ class CheckUpdatesWorker(QThread):
     def run(self):
         updates = []
         rpm_seen = {}
+        fp_sys_updates = []
         note = ""
         try:
             pkexec_bin = shutil.which("pkexec") or ("/usr/bin/pkexec" if os.path.exists("/usr/bin/pkexec") else None)
@@ -958,6 +998,10 @@ class CheckUpdatesWorker(QThread):
                         parts = line.split("|", 2)
                         if len(parts) == 3 and parts[1]:
                             rpm_seen[parts[1]] = parts[2]
+                    elif line.startswith("FP_SYS_UPDATE|"):
+                        parts = line.split("|", 3)
+                        if len(parts) == 4 and parts[1]:
+                            fp_sys_updates.append((parts[1], parts[2], parts[3]))
                     elif line.startswith("LOG:"):
                         txt = line[4:].strip()
                         if txt:
@@ -1018,28 +1062,33 @@ class CheckUpdatesWorker(QThread):
                     self.repo_done.emit("User Flatpak Remotes", "Skipped")
 
             fp_seen = set()
+            for name, app_id, ver in fp_sys_updates:
+                key = (app_id, "--system")
+                if key not in fp_seen:
+                    fp_seen.add(key)
+                    updates.append((name, "Flatpak (System)", ver or "Latest"))
+
             if shutil.which("flatpak"):
-                for scope_flag, scope_label in (("--system", "Flatpak (System)"), ("--user", "Flatpak (User)")):
-                    try:
-                        res = subprocess.run(
-                            ["flatpak", "remote-ls", scope_flag, "--updates", "--columns=name,application,version"],
-                            capture_output=True,
-                            text=True,
-                            timeout=60,
-                        )
-                        for line in res.stdout.splitlines():
-                            cols = [c.strip() for c in line.split("\t")]
-                            if not cols or not cols[0]:
-                                continue
-                            app_id = cols[1] if len(cols) >= 2 and cols[1] else cols[0]
-                            key = (app_id, scope_flag)
-                            if key in fp_seen:
-                                continue
-                            fp_seen.add(key)
-                            ver = cols[2] if len(cols) >= 3 and cols[2] else "Latest"
-                            updates.append((cols[0], scope_label, ver))
-                    except Exception:
-                        pass
+                try:
+                    res = subprocess.run(
+                        ["flatpak", "remote-ls", "--user", "--updates", "--columns=name,application,version"],
+                        capture_output=True,
+                        text=True,
+                        timeout=60,
+                    )
+                    for line in res.stdout.splitlines():
+                        cols = [c.strip() for c in line.split("\t")]
+                        if not cols or not cols[0]:
+                            continue
+                        app_id = cols[1] if len(cols) >= 2 and cols[1] else cols[0]
+                        key = (app_id, "--user")
+                        if key in fp_seen:
+                            continue
+                        fp_seen.add(key)
+                        ver = cols[2] if len(cols) >= 3 and cols[2] else "Latest"
+                        updates.append((cols[0], "Flatpak (User)", ver))
+                except Exception:
+                    pass
         except Exception as exc:
             self.log_line.emit(traceback.format_exc())
             note = f"Check warning: {exc}"
@@ -1453,6 +1502,71 @@ mimetypes.add_type("application/wasm", ".wasm")
 mimetypes.add_type("application/javascript", ".mjs")
 mimetypes.add_type("image/svg+xml", ".svg")
 
+IMAGINEOS_BENTO_STYLE = r"""<style id="imagineos-purple-theme">
+:root, html, body, body.lp {
+  --lp-bg: #161128 !important;
+  --lp-bg-2: #1e1e2e !important;
+  --lp-bg-3: #2a2146 !important;
+  --lp-well: #161128 !important;
+  --lp-line: rgba(192, 132, 252, 0.18) !important;
+  --lp-line-2: rgba(192, 132, 252, 0.34) !important;
+  --lp-text: #f3ecff !important;
+  --lp-text-2: #c4b5e0 !important;
+  --lp-dim: #9283b8 !important;
+  --lp-accent: #7c3aed !important;
+  --lp-accent-hover: #6d28d9 !important;
+  --lp-accent-2: #a855f7 !important;
+  --lp-accent-3: #c084fc !important;
+  --lp-white: #f3ecff !important;
+  color-scheme: dark;
+}
+html, body {
+  background-color: #161128 !important;
+  color: #e6e1f5 !important;
+}
+body.lp ::selection, ::selection {
+  background: rgba(124, 58, 237, 0.55) !important;
+  color: #ffffff !important;
+}
+.lp-nav, header, nav {
+  background-color: rgba(22, 17, 40, 0.92) !important;
+  border-color: rgba(192, 132, 252, 0.22) !important;
+}
+.bg-gray-950, .bg-zinc-950, .bg-neutral-950, .bg-slate-950 {
+  background-color: #120e21 !important;
+}
+.bg-gray-900, .bg-zinc-900, .bg-neutral-900, .bg-slate-900 {
+  background-color: #161128 !important;
+}
+.bg-gray-800, .bg-zinc-800, .bg-neutral-800, .bg-slate-800 {
+  background-color: #1e1e2e !important;
+}
+.bg-gray-700, .bg-zinc-700, .bg-neutral-700, .bg-slate-700 {
+  background-color: #2a2146 !important;
+}
+.border-gray-800, .border-gray-700, .border-gray-600, .border-slate-700 {
+  border-color: rgba(192, 132, 252, 0.25) !important;
+}
+.bg-indigo-600, .bg-blue-600, .hover\:bg-indigo-700:hover {
+  background-color: #7c3aed !important;
+}
+.bg-indigo-700, .bg-blue-700, .bg-indigo-600:hover {
+  background-color: #6d28d9 !important;
+}
+.text-indigo-400, .text-indigo-300, .text-blue-400 {
+  color: #c084fc !important;
+}
+.text-indigo-500, .text-indigo-600 {
+  color: #a855f7 !important;
+}
+.border-indigo-500, .border-indigo-600, .focus\:border-indigo-500:focus {
+  border-color: #a855f7 !important;
+}
+.ring-indigo-500, .focus\:ring-indigo-500:focus {
+  --tw-ring-color: #a855f7 !important;
+}
+</style>""".encode("utf-8")
+
 
 class BentoHandler(SimpleHTTPRequestHandler):
     def end_headers(self):
@@ -1460,6 +1574,29 @@ class BentoHandler(SimpleHTTPRequestHandler):
         self.send_header("Cross-Origin-Embedder-Policy", "require-corp")
         self.send_header("Cache-Control", "no-store")
         super().end_headers()
+
+    def do_GET(self):
+        path = self.translate_path(self.path)
+        if os.path.isdir(path):
+            index_path = os.path.join(path, "index.html")
+            if os.path.isfile(index_path):
+                path = index_path
+        if os.path.isfile(path) and path.lower().endswith(".html"):
+            try:
+                raw = open(path, "rb").read()
+                if b"</head>" in raw:
+                    raw = raw.replace(b"</head>", IMAGINEOS_BENTO_STYLE + b"</head>", 1)
+                else:
+                    raw = raw + IMAGINEOS_BENTO_STYLE
+                self.send_response(200)
+                self.send_header("Content-Type", "text/html; charset=utf-8")
+                self.send_header("Content-Length", str(len(raw)))
+                self.end_headers()
+                self.wfile.write(raw)
+                return
+            except Exception:
+                pass
+        super().do_GET()
 
     def log_message(self, format, *args):
         pass
@@ -1478,7 +1615,7 @@ os.makedirs(profile_dir, exist_ok=True)
 helium = shutil.which("helium") or ("/opt/helium/helium" if os.path.exists("/opt/helium/helium") else None)
 try:
     if helium:
-        subprocess.run([helium, f"--app={url}", "--class=bentopdf", f"--user-data-dir={profile_dir}"])
+        subprocess.run([helium, f"--app={url}", "--class=bentopdf", "--force-dark-mode", f"--user-data-dir={profile_dir}"])
     elif shutil.which("librewolf"):
         subprocess.run(["librewolf", "--new-window", url])
     else:
@@ -2492,6 +2629,24 @@ cat <<'LW_POL_EOF' > "${OVERLAY_DIR}/etc/librewolf/policies/policies.json"
                 "install_url": "https://addons.mozilla.org/firefox/downloads/latest/sponsorblock/latest.xpi",
                 "installation_mode": "normal_installed",
                 "private_browsing": true
+            },
+            "{76aabc99-c1a8-4c1e-832b-d4f2941d5a7a}": {
+                "install_url": "https://addons.mozilla.org/firefox/downloads/latest/catppuccin-mocha-mauve-git/latest.xpi",
+                "installation_mode": "normal_installed"
+            }
+        },
+        "Preferences": {
+            "extensions.activeThemeID": {
+                "Value": "{76aabc99-c1a8-4c1e-832b-d4f2941d5a7a}",
+                "Status": "default"
+            },
+            "layout.css.prefers-color-scheme.content-override": {
+                "Value": 0,
+                "Status": "default"
+            },
+            "ui.systemUsesDarkTheme": {
+                "Value": 1,
+                "Status": "default"
             }
         },
         "FirefoxHome": {
@@ -2521,9 +2676,18 @@ cat <<'LW_POL_EOF' > "${OVERLAY_DIR}/etc/librewolf/policies/policies.json"
 }
 LW_POL_EOF
 
-# 2. Helium Browser (Chromium-based; already bundles MV2 uBlock Origin natively) + Bitwarden & SponsorBlock
+# LibreWolf system override defaults: ImagineOS dark purple theme & dark web preference
+cat <<'LW_OVR_EOF' > "${OVERLAY_DIR}/etc/librewolf/librewolf.overrides.cfg"
+// ImagineOS Purple Dark defaults (Catppuccin Mocha Mauve signed theme + dark scheme)
+defaultPref("extensions.activeThemeID", "{76aabc99-c1a8-4c1e-832b-d4f2941d5a7a}");
+defaultPref("layout.css.prefers-color-scheme.content-override", 0);
+defaultPref("ui.systemUsesDarkTheme", 1);
+LW_OVR_EOF
+
+# 2. Helium Browser (Chromium-based; already bundles MV2 uBlock Origin natively) + Bitwarden, SponsorBlock & ImagineOS Purple theme
 cat <<'CR_POL_EOF' > "${OVERLAY_DIR}/etc/chromium/policies/managed/imagineos-extensions.json"
 {
+    "BrowserThemeColor": "#7c3aed",
     "ExtensionSettings": {
         "nngceckbapebfimnlniiiahkandclblb": {
             "installation_mode": "normal_installed",
@@ -2536,6 +2700,73 @@ cat <<'CR_POL_EOF' > "${OVERLAY_DIR}/etc/chromium/policies/managed/imagineos-ext
     }
 }
 CR_POL_EOF
+
+# 3. Euro-Office ImagineOS Purple Dark Theme (dark mode default + Purple Dark CSS variable overrides across all 5 editors)
+mkdir -p "${OVERLAY_DIR}/etc/skel/.config/euro-office" "${OVERLAY_DIR}/etc/skel/.config/onlyoffice"
+cat <<'EO_CONF_EOF' > "${OVERLAY_DIR}/etc/skel/.config/euro-office/DesktopEditors.conf"
+[General]
+UITheme=theme-dark
+uitheme=theme-dark
+EO_CONF_EOF
+cp "${OVERLAY_DIR}/etc/skel/.config/euro-office/DesktopEditors.conf" "${OVERLAY_DIR}/etc/skel/.config/onlyoffice/DesktopEditors.conf"
+
+cat <<'EO_THEME_SCRIPT_EOF' > "${OVERLAY_DIR}/usr/local/sbin/imagineos-theme-euro-office.sh"
+#!/usr/bin/env bash
+set -euo pipefail
+
+EO_APPS_DIR="/opt/euro-office/euro-office/editors/web-apps/apps"
+[[ -d "$EO_APPS_DIR" ]] || exit 0
+
+IMAGINEOS_EO_CSS='
+/* IMAGINEOS_PURPLE_THEME */
+.theme-dark, .theme-contrast-dark {
+  --toolbar-header-document: #161128 !important;
+  --toolbar-header-spreadsheet: #161128 !important;
+  --toolbar-header-presentation: #161128 !important;
+  --toolbar-header-pdf: #161128 !important;
+  --toolbar-header-visio: #161128 !important;
+  --text-toolbar-header-on-background-document: #161128 !important;
+  --text-toolbar-header-on-background-spreadsheet: #161128 !important;
+  --text-toolbar-header-on-background-presentation: #161128 !important;
+  --text-toolbar-header-on-background-pdf: #161128 !important;
+  --text-toolbar-header-on-background-visio: #161128 !important;
+  --background-normal: #1e1e2e !important;
+  --background-toolbar: #1b1630 !important;
+  --background-toolbar-tab: #1b1630 !important;
+  --background-toolbar-additional: #261f42 !important;
+  --background-pane: #1b1630 !important;
+  --background-pane-additional: #261f42 !important;
+  --background-contrast-popover: #161128 !important;
+  --background-accent-button: #7c3aed !important;
+  --background-primary-dialog-button: #7c3aed !important;
+  --background-notification-popover: #2a2146 !important;
+  --highlight-button-hover: #35295c !important;
+  --highlight-button-pressed: #4c2d8a !important;
+  --highlight-button-pressed-hover: #5b35a6 !important;
+  --highlight-primary-dialog-button-hover: #8b5cf6 !important;
+  --highlight-text-select: rgba(168, 85, 247, 0.45) !important;
+  --border-toolbar: #342a57 !important;
+  --border-divider: #2d244d !important;
+  --border-regular-control: #43376e !important;
+  --border-preview-hover: #7c3aed !important;
+  --border-preview-select: #a855f7 !important;
+  --border-control-focus: #a855f7 !important;
+  --border-button-pressed-focus: #c084fc !important;
+  --text-link: #c084fc !important;
+  --text-link-hover: #d8b4fe !important;
+  --text-link-active: #a855f7 !important;
+  --text-link-visited: #c084fc !important;
+}
+'
+
+for css in     "${EO_APPS_DIR}/documenteditor/main/app.css"     "${EO_APPS_DIR}/documenteditor/forms/app.css"     "${EO_APPS_DIR}/spreadsheeteditor/main/app.css"     "${EO_APPS_DIR}/presentationeditor/main/app.css"     "${EO_APPS_DIR}/pdfeditor/main/app.css"     "${EO_APPS_DIR}/visioeditor/main/app.css"; do
+    if [[ -f "$css" ]] && ! grep -q "IMAGINEOS_PURPLE_THEME" "$css"; then
+        printf '%s
+' "$IMAGINEOS_EO_CSS" >> "$css"
+    fi
+done
+EO_THEME_SCRIPT_EOF
+chmod +x "${OVERLAY_DIR}/usr/local/sbin/imagineos-theme-euro-office.sh"
 
 cat <<'UPDATER_DESK_EOF' > "${OVERLAY_DIR}/usr/share/applications/imagineos-updater.desktop"
 [Desktop Entry]
@@ -2556,14 +2787,15 @@ sleep 90
 if ! command -v notify-send >/dev/null 2>&1; then
     exit 0
 fi
-RPM_COUNT="$(pkexec /usr/local/sbin/imagineos-refresh-repos.sh 2>/dev/null | grep -c '^RPM_UPDATE|' || true)"
-FP_COUNT=0
+REFRESH_OUT="$(pkexec /usr/local/sbin/imagineos-refresh-repos.sh 2>/dev/null || true)"
+RPM_COUNT="$(printf '%s\n' "$REFRESH_OUT" | grep -c '^RPM_UPDATE|' || true)"
+FP_SYS="$(printf '%s\n' "$REFRESH_OUT" | grep -c '^FP_SYS_UPDATE|' || true)"
+FP_USR=0
 if command -v flatpak >/dev/null 2>&1; then
     flatpak update --appstream --user -y --noninteractive >/dev/null 2>&1 || true
-    FP_SYS="$(flatpak remote-ls --system --updates --columns=application 2>/dev/null | grep -c . || true)"
     FP_USR="$(flatpak remote-ls --user --updates --columns=application 2>/dev/null | grep -c . || true)"
-    FP_COUNT=$((FP_SYS + FP_USR))
 fi
+FP_COUNT=$((FP_SYS + FP_USR))
 TOTAL=$((RPM_COUNT + FP_COUNT))
 if [ "$TOTAL" -gt 0 ]; then
     notify-send -i system-software-update -a "ImagineOS Updater" \
@@ -3368,9 +3600,62 @@ Presentation {
 }
 INNER_EOF
 
+cat <<'CAL_QSS_EOF' > "${CAL_BRAND}/stylesheet.qss"
+QWidget {
+    background-color: #1e1e2e;
+    color: #e6e1f5;
+    selection-background-color: #7c3aed;
+    selection-color: #ffffff;
+}
+QPushButton {
+    background-color: #2a2146;
+    color: #f3ecff;
+    border: 1px solid #43376e;
+    border-radius: 6px;
+    padding: 6px 14px;
+}
+QPushButton:hover {
+    background-color: #3b2672;
+    border-color: #a855f7;
+}
+QPushButton:default, QPushButton:focus {
+    background-color: #7c3aed;
+    color: #ffffff;
+    border-color: #c084fc;
+}
+QProgressBar {
+    background-color: #161128;
+    border: 1px solid #342a57;
+    border-radius: 6px;
+    text-align: center;
+    color: #ffffff;
+}
+QProgressBar::chunk {
+    background-color: #7c3aed;
+    border-radius: 5px;
+}
+QLineEdit, QComboBox, QSpinBox, QTextEdit, QPlainTextEdit, QListView, QTreeView {
+    background-color: #161128;
+    color: #f3ecff;
+    border: 1px solid #342a57;
+    border-radius: 5px;
+}
+QLineEdit:focus, QComboBox:focus {
+    border-color: #a855f7;
+}
+CAL_QSS_EOF
+
 cat <<INNER_EOF > "${CAL_DIR}/settings.conf"
 ---
 modules-search: [ local ]
+
+instances:
+  - id: cleanup_live
+    module: shellprocess
+    config: shellprocess_cleanup_live.conf
+  - id: post_install
+    module: shellprocess
+    config: shellprocess_post_install.conf
 
 sequence:
   - show:
@@ -3394,7 +3679,6 @@ sequence:
       - networkcfg
       - hwclock
       - shellprocess@cleanup_live
-      - initcpiocfg
       - dracut
       - grubcfg
       - bootloader
@@ -3409,6 +3693,7 @@ dont-chroot: false
 oem-setup: false
 disable-cancel: false
 disable-cancel-during-exec: false
+hide-back-and-next-during-exec: true
 hide-back-and-next-during-finish: true
 quit-at-end: false
 INNER_EOF
@@ -3556,7 +3841,7 @@ script:
     - "rm -f /etc/dracut.conf.d/*live* /etc/dracut.conf.d/*kiwi*"
     - "rm -f /etc/sddm.conf.d/autologin.conf /etc/sudoers.d/live-user"
     - "userdel -r ${LIVE_USER} 2>/dev/null || true"
-    - "rm -f /usr/local/bin/imagineos-installer /usr/share/applications/imagineos-installer.desktop"
+    - "rm -f /usr/local/bin/imagineos-installer /usr/local/sbin/imagineos-calamares-launch /usr/share/applications/imagineos-installer.desktop /usr/share/polkit-1/actions/org.imagineos.calamares.policy /usr/share/polkit-1/rules.d/48-imagineos-calamares-live.rules"
     - "rm -rf /etc/calamares"
     - "rpm -e --nodeps dracut-kiwi-live calamares calamares-branding-upstream calamares-lang 2>/dev/null || true"
 INNER_EOF
@@ -3571,13 +3856,11 @@ script:
     - "touch /.autorelabel"
 INNER_EOF
 
-cat <<'LAUNCHER_EOF' > "${OVERLAY_DIR}/usr/local/bin/imagineos-installer"
+cat <<'CAL_ROOT_EOF' > "${OVERLAY_DIR}/usr/local/sbin/imagineos-calamares-launch"
 #!/usr/bin/env bash
 set -euo pipefail
 
-# KIWI-NG flags="overlay" mounts an ext4 LiveOS/rootfs.img (inside LiveOS/squashfs.img)
-# read-only at /run/rootfsbase. Point Calamares unpackfs at the ext4 backing image if
-# accessible, or directly at the mounted /run/rootfsbase root directory.
+# Runs as root via pkexec (allow_gui=true) so /etc/calamares/modules/unpackfs.conf is writable.
 UNPACK_CONF="/etc/calamares/modules/unpackfs.conf"
 SRC_PATH="/run/rootfsbase"
 SRC_FS="file"
@@ -3602,7 +3885,57 @@ unpack:
       destination: ""
 YAML
 
-exec pkexec calamares "$@"
+# On KDE Plasma 6 Wayland/XWayland, root Qt6 GUIs run reliably via XWayland (DISPLAY preserved by allow_gui=true)
+if [[ -n "${DISPLAY:-}" ]]; then
+    export QT_QPA_PLATFORM=xcb
+fi
+export QT_AUTO_SCREEN_SCALE_FACTOR=1
+exec /usr/bin/calamares "$@"
+CAL_ROOT_EOF
+chmod +x "${OVERLAY_DIR}/usr/local/sbin/imagineos-calamares-launch"
+
+cat <<'CAL_POL_EOF' > "${OVERLAY_DIR}/usr/share/polkit-1/actions/org.imagineos.calamares.policy"
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE policyconfig PUBLIC "-//freedesktop//DTD PolicyKit Policy Configuration 1.0//EN"
+ "http://www.freedesktop.org/standards/PolicyKit/1/policyconfig.dtd">
+<policyconfig>
+  <vendor>ImagineOS Project</vendor>
+  <vendor_url>https://imagineos.net</vendor_url>
+  <action id="org.imagineos.calamares.run">
+    <description>Run ImagineOS Live Installer</description>
+    <message>Authentication is required to launch the ImagineOS system installer.</message>
+    <icon_name>distributor-logo</icon_name>
+    <defaults>
+      <allow_any>auth_admin</allow_any>
+      <allow_inactive>yes</allow_inactive>
+      <allow_active>yes</allow_active>
+    </defaults>
+    <annotate key="org.freedesktop.policykit.exec.path">/usr/local/sbin/imagineos-calamares-launch</annotate>
+    <annotate key="org.freedesktop.policykit.exec.allow_gui">true</annotate>
+  </action>
+</policyconfig>
+CAL_POL_EOF
+
+# Live-CD only rule (deleted on installed systems by shellprocess@cleanup_live & excluded from DVD tar)
+cat <<'CAL_RULES_EOF' > "${OVERLAY_DIR}/usr/share/polkit-1/rules.d/48-imagineos-calamares-live.rules"
+polkit.addRule(function(action, subject) {
+    if (action.id == "org.imagineos.calamares.run" && subject.local) {
+        return polkit.Result.YES;
+    }
+    return polkit.Result.NOT_HANDLED;
+});
+CAL_RULES_EOF
+
+cat <<'LAUNCHER_EOF' > "${OVERLAY_DIR}/usr/local/bin/imagineos-installer"
+#!/usr/bin/env bash
+set -euo pipefail
+
+# Grant root XWayland display access before pkexec launches Qt6 Calamares
+if command -v xhost >/dev/null 2>&1; then
+    xhost +si:localuser:root >/dev/null 2>&1 || true
+fi
+
+exec pkexec /usr/local/sbin/imagineos-calamares-launch "$@"
 LAUNCHER_EOF
 chmod +x "${OVERLAY_DIR}/usr/local/bin/imagineos-installer"
 
@@ -3806,7 +4139,10 @@ OS_DRACUT_CONF
 tar --owner=0 --group=0 \
     --exclude='./etc/calamares' \
     --exclude='./usr/local/bin/imagineos-installer' \
+    --exclude='./usr/local/sbin/imagineos-calamares-launch' \
     --exclude='./usr/share/applications/imagineos-installer.desktop' \
+    --exclude='./usr/share/polkit-1/actions/org.imagineos.calamares.policy' \
+    --exclude='./usr/share/polkit-1/rules.d/48-imagineos-calamares-live.rules' \
     -czf "${DVD_DIR}/branding-overlay.tar.gz" -C "${OVERLAY_DIR}" .
 
 cp "${OVERLAY_DIR}/usr/lib/os-release" "${PLY_INITRD}/os-release"

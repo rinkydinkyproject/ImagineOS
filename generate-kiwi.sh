@@ -187,6 +187,7 @@ if [ ! -s "\$EURO_RPM" ]; then
 fi
 # OpenSUSE runtime libraries are installed by config.xml; --nodeps bypasses Fedora package names
 rpm -Uvh --nodeps --nosignature "\$EURO_RPM"
+[ -x /usr/local/sbin/imagineos-theme-euro-office.sh ] && /usr/local/sbin/imagineos-theme-euro-office.sh || true
 
 # 3. Install Helium Browser into /opt/helium (from staged cache or GitHub fallback)
 HELIUM_TAR="/tmp/imagineos-extras/helium-linux.tar.xz"
@@ -330,6 +331,10 @@ SDDM_EOF
 USER_HOME="/home/\${LIVE_U}"
 mkdir -p "\${USER_HOME}/.config" "\${USER_HOME}/Desktop"
 cp -rn /etc/skel/.config/. "\${USER_HOME}/.config/" 2>/dev/null || true
+# Hide duplicate upstream calamares.desktop so Install ImagineOS is the single Live installer entry
+if [ -f /usr/share/applications/calamares.desktop ]; then
+    grep -q "^NoDisplay=" /usr/share/applications/calamares.desktop && sed -i "s/^NoDisplay=.*/NoDisplay=true/" /usr/share/applications/calamares.desktop || echo "NoDisplay=true" >> /usr/share/applications/calamares.desktop
+fi
 if [ -f /usr/share/applications/imagineos-installer.desktop ]; then
     cp /usr/share/applications/imagineos-installer.desktop "\${USER_HOME}/Desktop/"
     chmod +x "\${USER_HOME}/Desktop/imagineos-installer.desktop"

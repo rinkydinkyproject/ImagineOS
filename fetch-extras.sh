@@ -150,6 +150,7 @@ declare -A LW_EXTS=(
     ["uBlock0@raymondhill.net.xpi"]="https://addons.mozilla.org/firefox/downloads/latest/ublock-origin/latest.xpi"
     ["{446900e4-71c2-419f-a6a7-df9c091e268b}.xpi"]="https://addons.mozilla.org/firefox/downloads/latest/bitwarden-password-manager/latest.xpi"
     ["sponsorBlocker@ajay.app.xpi"]="https://addons.mozilla.org/firefox/downloads/latest/sponsorblock/latest.xpi"
+    ["{76aabc99-c1a8-4c1e-832b-d4f2941d5a7a}.xpi"]="https://addons.mozilla.org/firefox/downloads/latest/catppuccin-mocha-mauve-git/latest.xpi"
 )
 for xpi in "${!LW_EXTS[@]}"; do
     out="${EXT_LW_DIR}/${xpi}"

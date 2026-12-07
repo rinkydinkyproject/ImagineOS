@@ -330,6 +330,7 @@ EURO_RPM="\${STAGE_DIR}/extras/euro-office.rpm"
 if [ -s "\$EURO_RPM" ]; then
     rpm -Uvh --nodeps --nosignature "\$EURO_RPM" || true
 fi
+[ -x /usr/local/sbin/imagineos-theme-euro-office.sh ] && /usr/local/sbin/imagineos-theme-euro-office.sh || true
 
 # 5. Install Helium Browser into /opt/helium 100% offline from staged ISO payload
 HELIUM_TAR="\${STAGE_DIR}/extras/helium-linux.tar.xz"
