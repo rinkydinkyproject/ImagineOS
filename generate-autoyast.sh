@@ -461,6 +461,10 @@ if command -v flatpak >/dev/null 2>&1; then
 fi
 systemctl enable irqbalance.service 2>/dev/null || true
 systemctl enable fstrim.timer 2>/dev/null || true
+systemctl mask NetworkManager-wait-online.service 2>/dev/null || true
+systemctl disable cups.service 2>/dev/null || true
+systemctl enable cups.socket 2>/dev/null || true
+systemctl enable imagineos-boot-optimizer.service 2>/dev/null || true
 systemctl enable --force display-manager-legacy.service || true
 systemctl disable kdump.service 2>/dev/null || true
 if [ -x /usr/lib/X11/displaymanagers/sddm ]; then

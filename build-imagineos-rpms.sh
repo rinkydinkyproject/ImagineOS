@@ -1,0 +1,201 @@
+#!/usr/bin/env bash
+# ==============================================================================
+# ImagineOS Official RPM Repository Builder & Publisher
+# Packages ImagineOS customizations from kiwi-desc/root into signed noarch RPMs
+# and publishes them to https://rinkydinkyproject.github.io/imagineos-repo/
+# ==============================================================================
+set -euo pipefail
+
+PROJECT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+REPO_DIR="${REPO_DIR:-$HOME/imagineos-repo}"
+GPG_HOME="${GPG_HOME:-$HOME/.gnupg-imagineos-release}"
+GPG_SIGNER="${GPG_SIGNER:-releases@imagineos.net}"
+PUBLISH=0
+
+for arg in "$@"; do
+    case "$arg" in
+        --publish) PUBLISH=1 ;;
+        -h|--help)
+            echo "Usage: $0 [--publish]"
+            exit 0
+            ;;
+    esac
+done
+
+source "${PROJECT_DIR}/distro.conf"
+RPM_VER="${DISTRO_RELEASE:-0.9}.$(date +%Y%m%d%H%M)"
+OVERLAY="${PROJECT_DIR}/kiwi-desc/root"
+
+echo "[*] Generating fresh overlay for ImagineOS RPMs (version ${RPM_VER})..."
+"${PROJECT_DIR}/generate-branding.sh" >/dev/null
+
+WORK="$(mktemp -d /tmp/imagineos-rpmbuild.XXXXXX)"
+trap 'rm -rf "$WORK"' EXIT
+mkdir -p "${WORK}"/{BUILD,RPMS,SOURCES,SPECS,SRPMS}
+
+build_pkg() {
+    local name="$1" summary="$2" requires="$3" post="$4" triggers="$5"
+    shift 5
+    local files_list=("$@")
+    local src_root="${WORK}/stage-${name}"
+    mkdir -p "$src_root"
+    local manifest="${WORK}/${name}.files"
+    : > "$manifest"
+
+    for rel in "${files_list[@]}"; do
+        local src="${OVERLAY}/${rel}"
+        if [[ -d "$src" ]]; then
+            mkdir -p "${src_root}/${rel}"
+            cp -a "${src}/." "${src_root}/${rel}/"
+            (cd "$src_root" && find "./${rel}" -type f -o -type l | sed 's|^\.|"|;s|$|"|' >> "$manifest")
+        elif [[ -e "$src" || -L "$src" ]]; then
+            mkdir -p "${src_root}/$(dirname "$rel")"
+            cp -a "$src" "${src_root}/${rel}"
+            echo "\"/${rel}\"" >> "$manifest"
+        fi
+    done
+
+    local spec="${WORK}/SPECS/${name}.spec"
+    cat <<SPEC_EOF > "$spec"
+Name:           ${name}
+Version:        ${RPM_VER}
+Release:        1
+Summary:        ${summary}
+License:        GPL-3.0-or-later
+URL:            https://rinkydinkyproject.github.io/ImagineOS/
+BuildArch:      noarch
+${requires}
+
+%description
+${summary} for ImagineOS (openSUSE Slowroll + KDE Plasma 6).
+
+%install
+cp -a ${src_root}/. %{buildroot}/
+
+%files -f ${manifest}
+
+${post}
+${triggers}
+SPEC_EOF
+
+    rpmbuild --quiet --define "_topdir ${WORK}" -bb "$spec"
+}
+
+echo "[*] Building ImagineOS RPM packages (${RPM_VER})..."
+
+build_pkg "imagineos-updater" \
+    "ImagineOS Qt6 System Updater with Myrlyn-style repo refresh and conflict resolver" \
+    "Requires: python313-PyQt6, pkexec, polkit, zypper" \
+    "" "" \
+    "usr/local/bin/imagineos-updater" \
+    "usr/local/bin/imagineos-update-notifier" \
+    "usr/local/sbin/imagineos-refresh-repos.sh" \
+    "usr/local/sbin/imagineos-apply-updates.sh" \
+    "usr/share/applications/imagineos-updater.desktop" \
+    "etc/xdg/autostart/imagineos-update-notifier.desktop" \
+    "usr/share/polkit-1/actions/org.imagineos.updater.policy" \
+    "usr/share/polkit-1/rules.d/49-imagineos-updater.rules"
+
+build_pkg "imagineos-boot-optimizer" \
+    "ImagineOS Adaptive First-Boot, Hardware-Change & x86-64-v3 Optimizer" \
+    "Requires: dracut, systemd, pciutils, util-linux" \
+    "%post
+systemctl daemon-reload >/dev/null 2>&1 || true
+systemctl enable imagineos-boot-optimizer.service >/dev/null 2>&1 || true
+systemctl mask NetworkManager-wait-online.service >/dev/null 2>&1 || true
+" "" \
+    "usr/local/sbin/imagineos-boot-optimizer.sh" \
+    "usr/local/sbin/imagineos-hardware-tuning.sh" \
+    "usr/local/bin/imagineos-boot-opt-notify" \
+    "etc/systemd/system/imagineos-boot-optimizer.service" \
+    "etc/systemd/journald.conf.d/10-imagineos-fastboot.conf" \
+    "etc/xdg/autostart/imagineos-boot-opt-notify.desktop"
+
+build_pkg "imagineos-repos" \
+    "ImagineOS Official & Curated 3rd-Party Slowroll Repositories and GPG Keys" \
+    "Requires: zypper" \
+    "%post
+for k in /etc/pki/imagineos-gpg/*.key; do
+    [ -s \"\$k\" ] && rpm --import \"\$k\" >/dev/null 2>&1 || true
+done
+" "" \
+    "etc/zypp/repos.d" \
+    "etc/pki/imagineos-gpg"
+
+build_pkg "imagineos-tools" \
+    "ImagineOS Desktop Launchers and App Helpers (Cockpit PWA, BentoPDF, AM-GUI, Bazaar)" \
+    "Requires: python3" \
+    "" "" \
+    "usr/local/bin/imagineos-bentopdf" \
+    "usr/local/bin/imagineos-artcraft" \
+    "usr/local/bin/imagineos-cockpit" \
+    "usr/local/bin/imagineos-am-gui" \
+    "usr/local/bin/imagineos-bazaar" \
+    "usr/local/bin/imagineos-appimagepool" \
+    "usr/local/sbin/imagineos-setup-amgui.sh" \
+    "usr/local/sbin/imagineos-theme-euro-office.sh" \
+    "usr/share/applications/bentopdf.desktop" \
+    "usr/share/applications/artcraft-launcher.desktop" \
+    "usr/share/applications/imagineos-cockpit.desktop" \
+    "usr/share/applications/io.github.prateekmedia.appimagepool.desktop" \
+    "usr/share/applications/am-gui.desktop"
+
+build_pkg "imagineos-branding-themes" \
+    "ImagineOS Purple Dark System Themes (Cockpit, Browsers, Euro-Office, Terminals, GTK)" \
+    "Requires: imagineos-tools" \
+    "%post
+[ -x /usr/local/sbin/imagineos-theme-euro-office.sh ] && /usr/local/sbin/imagineos-theme-euro-office.sh >/dev/null 2>&1 || true
+" \
+    "%triggerin -- euro-office-euro-office
+[ -x /usr/local/sbin/imagineos-theme-euro-office.sh ] && /usr/local/sbin/imagineos-theme-euro-office.sh >/dev/null 2>&1 || true
+" \
+    "usr/share/cockpit/branding/imagineos" \
+    "usr/share/cockpit/branding/opensuse" \
+    "usr/share/cockpit/branding/suse" \
+    "usr/share/cockpit/branding/default" \
+    "etc/cockpit/cockpit.conf" \
+    "etc/librewolf/policies/policies.json" \
+    "etc/librewolf/librewolf.overrides.cfg" \
+    "etc/chromium/policies/managed/imagineos-extensions.json" \
+    "usr/share/konsole/ImagineOS.colorscheme" \
+    "usr/share/konsole/ImagineOS.profile" \
+    "etc/profile.d/imagineos-prompt.sh" \
+    "etc/skel/.config/gtk-3.0" \
+    "etc/skel/.config/gtk-4.0"
+
+BUILT_RPMS=("${WORK}"/RPMS/noarch/*.rpm)
+echo "[*] Signing ${#BUILT_RPMS[@]} RPM(s) with ImagineOS Release GPG Key..."
+for r in "${BUILT_RPMS[@]}"; do
+    GNUPGHOME="$GPG_HOME" rpmsign --addsign \
+        --define "_gpg_name ${GPG_SIGNER}" \
+        --define "__gpg /usr/bin/gpg" \
+        --define "_gpg_sign_cmd %{__gpg} --batch --no-verbose --no-armor --no-secmem-warning -u \"%{_gpg_name}\" -sbo %{__signature_filename} --digest-algo sha256 %{__plaintext_filename}" \
+        "$r"
+done
+
+mkdir -p "${REPO_DIR}/rpms"
+rm -f "${REPO_DIR}/rpms"/imagineos-*.rpm
+cp -f "${BUILT_RPMS[@]}" "${REPO_DIR}/rpms/"
+ls -lh "${REPO_DIR}/rpms/"
+
+echo "[*] Regenerating GPG-signed repodata in ${REPO_DIR}..."
+(
+    cd "$REPO_DIR"
+    createrepo_c --no-database .
+    gpg --homedir "$GPG_HOME" --batch --yes --detach-sign --armor -u "$GPG_SIGNER" repodata/repomd.xml
+)
+
+if [[ "$PUBLISH" -eq 1 ]]; then
+    echo "[*] Publishing ImagineOS RPM repository to GitHub Pages..."
+    (
+        cd "$REPO_DIR"
+        git add -A
+        if git status --porcelain | grep -q .; then
+            git commit -m "Publish ImagineOS RPMs ${RPM_VER}"
+            git push origin main
+            echo "[+] Published live -> https://rinkydinkyproject.github.io/imagineos-repo/"
+        else
+            echo "[*] No RPM repo changes to push."
+        fi
+    )
+fi

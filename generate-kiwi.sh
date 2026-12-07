@@ -81,30 +81,30 @@ cat <<XML_EOF > "${KIWI_DIR}/config.xml"
         <source path="http://download.opensuse.org/update/slowroll/repo/oss/"/>
     </repository>
 
-    <!-- 2. Packman Full Repository for Slowroll (Codecs, Hardware Acceleration & Extra Packages) -->
-    <repository type="rpm-md" alias="packman-slowroll" imageinclude="true" priority="70">
-        <source path="https://ftp.gwdg.de/pub/linux/misc/packman/suse/openSUSE_Slowroll/"/>
+    <!-- 2. Packman Essentials for Slowroll (Codecs & FFmpeg; priority 90 < slowroll-update 80 so Mesa/DRI stay consistent) -->
+    <repository type="rpm-md" alias="packman-slowroll" imageinclude="true" priority="90">
+        <source path="https://ftp.gwdg.de/pub/linux/misc/packman/suse/openSUSE_Slowroll/Essentials/"/>
     </repository>
 
-    <!-- 3. openSUSE Games Tools, Games, Emulators, Multimedia Apps & OpenH264 -->
-    <repository type="rpm-md" alias="games-tools" imageinclude="true" priority="75">
-        <source path="https://download.opensuse.org/repositories/games:/tools/openSUSE_Slowroll/"/>
-    </repository>
-    <repository type="rpm-md" alias="games" imageinclude="true" priority="90">
-        <source path="https://download.opensuse.org/repositories/games/openSUSE_Slowroll/"/>
-    </repository>
-    <repository type="rpm-md" alias="emulators" imageinclude="true" priority="90">
-        <source path="https://download.opensuse.org/repositories/Emulators/openSUSE_Slowroll/"/>
-    </repository>
-    <repository type="rpm-md" alias="multimedia-apps" imageinclude="true" priority="90">
-        <source path="https://download.opensuse.org/repositories/multimedia:/apps/openSUSE_Slowroll/"/>
-    </repository>
+    <!-- 3. OpenH264 (90) & Slowroll Community/OBS Repos (105 so core Slowroll libraries always take precedence) -->
     <repository type="rpm-md" alias="openh264" imageinclude="true" priority="90">
         <source path="http://codecs.opensuse.org/openh264/openSUSE_Tumbleweed/"/>
     </repository>
+    <repository type="rpm-md" alias="games-tools" imageinclude="true" priority="105">
+        <source path="https://download.opensuse.org/repositories/games:/tools/openSUSE_Slowroll/"/>
+    </repository>
+    <repository type="rpm-md" alias="games" imageinclude="true" priority="105">
+        <source path="https://download.opensuse.org/repositories/games/openSUSE_Slowroll/"/>
+    </repository>
+    <repository type="rpm-md" alias="emulators" imageinclude="true" priority="105">
+        <source path="https://download.opensuse.org/repositories/Emulators/openSUSE_Slowroll/"/>
+    </repository>
+    <repository type="rpm-md" alias="multimedia-apps" imageinclude="true" priority="105">
+        <source path="https://download.opensuse.org/repositories/multimedia:/apps/openSUSE_Slowroll/"/>
+    </repository>
 
     <!-- 4. LibreWolf Official RPM Repo -->
-    <repository type="rpm-md" alias="librewolf" imageinclude="true" priority="85">
+    <repository type="rpm-md" alias="librewolf" imageinclude="true" priority="105">
         <source path="https://rpm.librewolf.net/"/>
     </repository>
 
@@ -305,6 +305,10 @@ if command -v flatpak >/dev/null 2>&1; then
 fi
 systemctl enable irqbalance.service 2>/dev/null || true
 systemctl enable fstrim.timer 2>/dev/null || true
+systemctl mask NetworkManager-wait-online.service 2>/dev/null || true
+systemctl disable cups.service 2>/dev/null || true
+systemctl enable cups.socket 2>/dev/null || true
+systemctl enable imagineos-boot-optimizer.service 2>/dev/null || true
 systemctl enable --force sddm.service
 
 LIVE_U="\${LIVE_USER:-${LIVE_USER}}"

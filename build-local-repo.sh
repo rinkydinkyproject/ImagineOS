@@ -55,9 +55,9 @@ $ZYP ar --priority 99 --no-gpgcheck "dir://${DVD_MNT}" dvd-local
 $ZYP ar --priority 99 "http://download.opensuse.org/slowroll/repo/oss/" slowroll-oss
 $ZYP ar --priority 99 "http://download.opensuse.org/slowroll/repo/non-oss/" slowroll-non-oss
 $ZYP ar --priority 80 "http://download.opensuse.org/update/slowroll/repo/oss/" slowroll-update
-$ZYP ar --priority 70 "https://ftp.gwdg.de/pub/linux/misc/packman/suse/openSUSE_Slowroll/Essentials/" packman-slowroll
-$ZYP ar --priority 75 "https://download.opensuse.org/repositories/games:/tools/openSUSE_Slowroll/" games-tools
-$ZYP ar --priority 85 --no-gpgcheck "https://rpm.librewolf.net/" librewolf
+$ZYP ar --priority 90 "https://ftp.gwdg.de/pub/linux/misc/packman/suse/openSUSE_Slowroll/Essentials/" packman-slowroll
+$ZYP ar --priority 105 "https://download.opensuse.org/repositories/games:/tools/openSUSE_Slowroll/" games-tools
+$ZYP ar --priority 105 --no-gpgcheck "https://rpm.librewolf.net/" librewolf
 $ZYP refresh
 $ZYP addlock 'MicroOS-release*' 'patterns-microos-*' || true
 

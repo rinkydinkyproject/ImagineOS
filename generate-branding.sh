@@ -270,7 +270,7 @@ GRUB_DISTRIBUTOR="${DISTRO_NAME} ${DISTRO_VERSION}"
 GRUB_DEFAULT=saved
 GRUB_HIDDEN_TIMEOUT=0
 GRUB_HIDDEN_TIMEOUT_QUIET=true
-GRUB_TIMEOUT=5
+GRUB_TIMEOUT=3
 GRUB_CMDLINE_LINUX_DEFAULT="splash splash=silent quiet loglevel=0 systemd.show_status=false rd.udev.log_level=3 vt.global_cursor_default=0 security=${KERNEL_SECURITY} mitigations=auto ${KERNEL_VT_ARGS}"
 GRUB_CMDLINE_LINUX=""
 GRUB_TERMINAL="gfxterm"
@@ -497,6 +497,11 @@ mkdir -p "${OVERLAY_DIR}/usr/share/pixmaps" \
 if [[ -d "${PROJECT_DIR}/cache/gpg-keys" ]]; then
     cp -f "${PROJECT_DIR}/cache/gpg-keys/"*.key "${OVERLAY_DIR}/etc/pki/imagineos-gpg/" 2>/dev/null || true
 fi
+if [[ -s "${PROJECT_DIR}/assets/imagineos-release.key" ]]; then
+    cp -f "${PROJECT_DIR}/assets/imagineos-release.key" "${OVERLAY_DIR}/etc/pki/imagineos-gpg/imagineos.key"
+elif [[ -s "$HOME/imagineos-repo/IMAGINEOS-GPG-KEY.asc" ]]; then
+    cp -f "$HOME/imagineos-repo/IMAGINEOS-GPG-KEY.asc" "${OVERLAY_DIR}/etc/pki/imagineos-gpg/imagineos.key"
+fi
 if [[ -s "${PROJECT_DIR}/cache/eos-flatpak-keyring.gpg" ]]; then
     cp -f "${PROJECT_DIR}/cache/eos-flatpak-keyring.gpg" "${OVERLAY_DIR}/etc/pki/imagineos-gpg/eos-flatpak-keyring.gpg"
 fi
@@ -640,21 +645,116 @@ cat <<'APPLY_UPD_EOF' > "${OVERLAY_DIR}/usr/local/sbin/imagineos-apply-updates.s
 #!/usr/bin/env bash
 set -uo pipefail
 
-if [[ "${1:-}" == "--refresh-only" ]]; then
-    echo "PROGRESS:20:Refreshing system repositories..."
-    zypper --non-interactive --gpg-auto-import-keys refresh 2>&1
-    echo "PROGRESS:100:Repository metadata refreshed."
-    exit 0
+SOLUTIONS=""
+DO_REFRESH=0
+for arg in "$@"; do
+    case "$arg" in
+        --refresh-only)
+            echo "PROGRESS:20:Refreshing system repositories..."
+            zypper --non-interactive --gpg-auto-import-keys refresh 2>&1
+            echo "PROGRESS:100:Repository metadata refreshed."
+            exit 0
+            ;;
+        --with-refresh)
+            DO_REFRESH=1
+            ;;
+        --solutions=*)
+            SOLUTIONS="${arg#--solutions=}"
+            ;;
+    esac
+done
+
+if [[ "$DO_REFRESH" -eq 1 ]]; then
+    echo "PROGRESS:10:Refreshing repositories..."
+    zypper --non-interactive --gpg-auto-import-keys refresh 2>&1 || true
 fi
 
-echo "PROGRESS:15:Refreshing repositories..."
-zypper --non-interactive --gpg-auto-import-keys refresh 2>&1 || true
+echo "PROGRESS:20:Installing system RPM updates (using already-refreshed metadata)..."
+python3 - "$SOLUTIONS" <<'PYAPPLY'
+import os
+import pty
+import re
+import select
+import subprocess
+import sys
 
-echo "PROGRESS:35:Installing system RPM updates (zypper dup)..."
-zypper --non-interactive dup --auto-agree-with-licenses 2>&1
+solutions_arg = sys.argv[1].strip()
+choices = [c.strip() for c in solutions_arg.split(",") if c.strip()]
+
+if not choices:
+    # Fast non-interactive path when no dependency conflicts were detected
+    proc = subprocess.Popen(
+        ["zypper", "--non-interactive", "--no-refresh", "dup", "--auto-agree-with-licenses"],
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        text=True,
+        bufsize=1,
+    )
+    assert proc.stdout is not None
+    for line in proc.stdout:
+        sys.stdout.write(line)
+        sys.stdout.flush()
+    rc = proc.wait()
+    sys.exit(rc)
+
+# Interactive PTY path: feed user's chosen conflict solutions cleanly to zypper
+master_fd, slave_fd = pty.openpty()
+env = os.environ.copy()
+env["LC_ALL"] = "C"
+env["TERM"] = "dumb"
+proc = subprocess.Popen(
+    ["zypper", "--no-refresh", "dup", "--auto-agree-with-licenses"],
+    stdin=slave_fd,
+    stdout=slave_fd,
+    stderr=slave_fd,
+    env=env,
+    close_fds=True,
+)
+os.close(slave_fd)
+
+buf = ""
+choice_idx = 0
+prompt_re = re.compile(r"Choose from above solutions by number.*?:|Continue\? \[y/n", re.IGNORECASE)
+conflict_prompt_re = re.compile(r"Choose from above solutions by number", re.IGNORECASE)
+continue_re = re.compile(r"Continue\? \[y/n", re.IGNORECASE)
+
+try:
+    while True:
+        r, _, _ = select.select([master_fd], [], [], 0.25)
+        if master_fd in r:
+            try:
+                chunk = os.read(master_fd, 4096).decode("utf-8", errors="replace")
+            except OSError:
+                break
+            if not chunk:
+                break
+            sys.stdout.write(chunk)
+            sys.stdout.flush()
+            buf = (buf + chunk)[-2048:]
+            if conflict_prompt_re.search(buf):
+                if choice_idx < len(choices):
+                    ans = choices[choice_idx]
+                    choice_idx += 1
+                else:
+                    ans = "c"
+                os.write(master_fd, (ans + "\n").encode("utf-8"))
+                buf = ""
+            elif continue_re.search(buf):
+                os.write(master_fd, b"y\n")
+                buf = ""
+        elif proc.poll() is not None:
+            break
+finally:
+    try:
+        os.close(master_fd)
+    except OSError:
+        pass
+
+sys.exit(proc.wait())
+PYAPPLY
 ZYP_RC=$?
 
-echo "PROGRESS:75:Updating system Flatpak applications..."
+echo "PROGRESS:80:Updating system Flatpak applications..."
 if command -v flatpak >/dev/null 2>&1; then
     flatpak update --system -y --noninteractive 2>&1 || true
 fi
@@ -675,6 +775,93 @@ chmod +x "${OVERLAY_DIR}/usr/local/sbin/imagineos-apply-updates.sh"
 cat <<'REFRESH_UPD_EOF' > "${OVERLAY_DIR}/usr/local/sbin/imagineos-refresh-repos.sh"
 #!/usr/bin/env bash
 set -uo pipefail
+
+if [[ "${1:-}" == "--check-conflicts" ]]; then
+    python3 - <<'PYCONFLICT'
+import json
+import os
+import pty
+import re
+import select
+import subprocess
+import sys
+
+master_fd, slave_fd = pty.openpty()
+env = os.environ.copy()
+env["LC_ALL"] = "C"
+env["TERM"] = "dumb"
+proc = subprocess.Popen(
+    ["zypper", "--no-refresh", "dup", "--dry-run", "--auto-agree-with-licenses"],
+    stdin=slave_fd,
+    stdout=slave_fd,
+    stderr=slave_fd,
+    env=env,
+    close_fds=True,
+)
+os.close(slave_fd)
+
+chunks = []
+buf = ""
+try:
+    while True:
+        r, _, _ = select.select([master_fd], [], [], 0.25)
+        if master_fd in r:
+            try:
+                data = os.read(master_fd, 4096).decode("utf-8", errors="replace")
+            except OSError:
+                break
+            if not data:
+                break
+            chunks.append(data)
+            buf = (buf + data)[-2048:]
+            if re.search(r"Choose from above solutions by number", buf, re.IGNORECASE):
+                os.write(master_fd, b"c\n")
+                buf = ""
+            elif re.search(r"Continue\? \[y/n", buf, re.IGNORECASE):
+                os.write(master_fd, b"n\n")
+                buf = ""
+        elif proc.poll() is not None:
+            break
+finally:
+    try:
+        os.close(master_fd)
+    except OSError:
+        pass
+proc.wait()
+
+text = "".join(chunks).replace("\r\n", "\n").replace("\r", "\n")
+conflicts = []
+current = None
+current_sol = None
+for line in text.splitlines():
+    m_prob = re.match(r"^\s*Problem:\s*(?:\d+:\s*)?(.*)$", line)
+    m_sol = re.match(r"^\s*Solution\s+(\d+):\s*(.*)$", line)
+    if m_prob:
+        if current and current["solutions"]:
+            conflicts.append(current)
+        current = {"problem": m_prob.group(1).strip(), "solutions": []}
+        current_sol = None
+    elif m_sol and current is not None:
+        current_sol = {"num": m_sol.group(1), "text": m_sol.group(2).strip()}
+        current["solutions"].append(current_sol)
+    elif current is not None:
+        if re.match(r"^\s*Choose from above solutions", line):
+            if current["solutions"]:
+                conflicts.append(current)
+            current = None
+            current_sol = None
+        elif current_sol is not None and line.strip():
+            current_sol["text"] += "\n  " + line.strip()
+        elif current_sol is None and line.strip():
+            current["problem"] += "\n" + line.strip()
+if current and current["solutions"]:
+    conflicts.append(current)
+
+sys.stdout.write("CONFLICTS_JSON:" + json.dumps(conflicts) + "\n")
+sys.stdout.flush()
+PYCONFLICT
+    exit 0
+fi
 
 # Enumerate enabled zypper repos and refresh each one individually for live Myrlyn-style progress!
 python3 - <<'PYREFRESH'
@@ -919,8 +1106,13 @@ import traceback
 import xml.etree.ElementTree as ET
 from PyQt6.QtCore import Qt, QThread, QTimer, pyqtSignal
 from PyQt6.QtGui import QColor, QIcon, QPixmap
+import json
+import textwrap
 from PyQt6.QtWidgets import (
     QApplication,
+    QButtonGroup,
+    QDialog,
+    QFrame,
     QHBoxLayout,
     QHeaderView,
     QLabel,
@@ -928,6 +1120,8 @@ from PyQt6.QtWidgets import (
     QPlainTextEdit,
     QProgressBar,
     QPushButton,
+    QRadioButton,
+    QScrollArea,
     QTableWidget,
     QTableWidgetItem,
     QVBoxLayout,
@@ -1098,14 +1292,124 @@ class CheckUpdatesWorker(QThread):
         self.finished_check.emit(updates, note)
 
 
+class ConflictProbeWorker(QThread):
+    finished_probe = pyqtSignal(list)
+
+    def run(self):
+        conflicts = []
+        try:
+            pkexec_bin = shutil.which("pkexec") or ("/usr/bin/pkexec" if os.path.exists("/usr/bin/pkexec") else None)
+            if pkexec_bin:
+                res = subprocess.run(
+                    [pkexec_bin, "/usr/local/sbin/imagineos-refresh-repos.sh", "--check-conflicts"],
+                    capture_output=True,
+                    text=True,
+                    timeout=90,
+                )
+                for line in res.stdout.splitlines():
+                    if line.startswith("CONFLICTS_JSON:"):
+                        conflicts = json.loads(line[len("CONFLICTS_JSON:"):])
+                        break
+        except Exception:
+            pass
+        self.finished_probe.emit(conflicts)
+
+
+class ConflictResolutionDialog(QDialog):
+    def __init__(self, conflicts, parent=None):
+        super().__init__(parent)
+        self.setWindowTitle("Resolve Package Conflicts — ImagineOS Updater")
+        self.resize(740, 480)
+        self.open_myrlyn_requested = False
+        self._groups = []
+
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(16, 16, 16, 16)
+        layout.setSpacing(10)
+
+        hdr = QLabel("Package Dependency Conflicts Detected")
+        hdr.setStyleSheet("font-size: 13pt; font-weight: bold; color: #e9d5ff;")
+        layout.addWidget(hdr)
+
+        sub = QLabel(
+            "Select how you want zypper to resolve each conflict below, or open Myrlyn for advanced package control."
+        )
+        sub.setWordWrap(True)
+        sub.setStyleSheet("color: #a6adc8;")
+        layout.addWidget(sub)
+
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setStyleSheet("QScrollArea { border: 1px solid #313244; border-radius: 8px; background: #161128; }")
+        inner = QWidget()
+        inner_layout = QVBoxLayout(inner)
+        inner_layout.setSpacing(12)
+
+        for idx, c in enumerate(conflicts, 1):
+            card = QFrame()
+            card.setStyleSheet(
+                "QFrame { background-color: #1e1e2e; border: 1px solid #43376e; border-radius: 8px; padding: 10px; }"
+            )
+            cl = QVBoxLayout(card)
+            plbl = QLabel(f"Conflict {idx}: {c.get('problem', '')}")
+            plbl.setWordWrap(True)
+            plbl.setStyleSheet("font-weight: bold; color: #f3ecff; border: none; padding: 0;")
+            cl.addWidget(plbl)
+
+            grp = QButtonGroup(self)
+            for s_idx, sol in enumerate(c.get("solutions", [])):
+                wrapped = "\n".join(textwrap.fill(ln, width=80) for ln in str(sol["text"]).splitlines())
+                rb = QRadioButton(f"Solution {sol['num']}: {wrapped}")
+                rb.setStyleSheet("color: #cdd6f4; border: none; padding: 2px;")
+                rb.setProperty("sol_num", str(sol["num"]))
+                if s_idx == 0:
+                    rb.setChecked(True)
+                grp.addButton(rb)
+                cl.addWidget(rb)
+            self._groups.append(grp)
+            inner_layout.addWidget(card)
+
+        inner_layout.addStretch(1)
+        scroll.setWidget(inner)
+        layout.addWidget(scroll, 1)
+
+        btn_row = QHBoxLayout()
+        myrlyn_btn = QPushButton("Open in Myrlyn")
+        myrlyn_btn.clicked.connect(self._on_myrlyn)
+        btn_row.addWidget(myrlyn_btn)
+        btn_row.addStretch(1)
+
+        cancel_btn = QPushButton("Cancel")
+        cancel_btn.clicked.connect(self.reject)
+        btn_row.addWidget(cancel_btn)
+
+        apply_btn = QPushButton("Apply Solutions & Install")
+        apply_btn.setObjectName("primaryBtn")
+        apply_btn.clicked.connect(self.accept)
+        btn_row.addWidget(apply_btn)
+        layout.addLayout(btn_row)
+
+    def _on_myrlyn(self):
+        self.open_myrlyn_requested = True
+        self.reject()
+
+    def selected_solutions(self):
+        out = []
+        for grp in self._groups:
+            btn = grp.checkedButton()
+            out.append(btn.property("sol_num") if btn else "1")
+        return out
+
+
 class ApplyUpdatesWorker(QThread):
     progress = pyqtSignal(int, str)
     log_line = pyqtSignal(str)
     finished_apply = pyqtSignal(bool, bool, str)
 
-    def __init__(self):
+    def __init__(self, solutions=None):
         super().__init__()
         self._proc = None
+        self.solutions = solutions or []
 
     def cancel(self):
         proc = self._proc
@@ -1122,8 +1426,11 @@ class ApplyUpdatesWorker(QThread):
             if not pkexec_bin:
                 self.finished_apply.emit(False, False, "pkexec is missing — please run 'sudo zypper in pkexec'.")
                 return
+            cmd = [pkexec_bin, "/usr/local/sbin/imagineos-apply-updates.sh"]
+            if self.solutions:
+                cmd.append("--solutions=" + ",".join(self.solutions))
             proc = subprocess.Popen(
-                [pkexec_bin, "/usr/local/sbin/imagineos-apply-updates.sh"],
+                cmd,
                 stdout=subprocess.PIPE,
                 stderr=subprocess.STDOUT,
                 text=True,
@@ -1425,10 +1732,29 @@ class ImagineOSUpdaterWindow(QMainWindow):
         if self._active_worker is not None and self._active_worker.isRunning():
             return
         self.log_box.clear()
-        self.set_busy(True, "Authenticating and installing updates...")
+        self.set_busy(True, "Checking for package dependency conflicts...")
         self.progress.setRange(0, 100)
-        self.progress.setValue(5)
-        w = ApplyUpdatesWorker()
+        self.progress.setValue(8)
+        pw = ConflictProbeWorker()
+        pw.finished_probe.connect(self._on_conflict_probe_done)
+        self._track_worker(pw)
+        pw.start()
+
+    def _on_conflict_probe_done(self, conflicts):
+        solutions = []
+        if conflicts:
+            dlg = ConflictResolutionDialog(conflicts, self)
+            if dlg.exec() == QDialog.DialogCode.Accepted:
+                solutions = dlg.selected_solutions()
+            else:
+                self.set_busy(False, "Update cancelled — resolve conflicts when ready.")
+                self.progress.setValue(0)
+                if dlg.open_myrlyn_requested:
+                    self._launch_detached(["myrlyn-sudo"])
+                return
+        self.set_busy(True, "Authenticating and installing updates...")
+        self.progress.setValue(15)
+        w = ApplyUpdatesWorker(solutions=solutions)
         w.progress.connect(self.on_apply_progress)
         w.log_line.connect(self.log_box.appendPlainText)
         w.finished_apply.connect(self.on_apply_done)
@@ -1455,7 +1781,7 @@ class ImagineOSUpdaterWindow(QMainWindow):
         if ok:
             if reboot_needed:
                 self.status_lbl.setText("Updates installed! A reboot is recommended to activate kernel/system updates.")
-            QTimer.singleShot(300, lambda: self.start_check(refresh_repos=True))
+            QTimer.singleShot(300, lambda: self.start_check(refresh_repos=False))
         else:
             self.details_btn.setChecked(True)
 
@@ -2586,6 +2912,196 @@ fi
 HWTUNE_EOF
 chmod +x "${OVERLAY_DIR}/usr/local/sbin/imagineos-hardware-tuning.sh"
 
+# Fast-boot journald size/compression cap (keeps systemd-journal-flush snappy long-term)
+mkdir -p "${OVERLAY_DIR}/etc/systemd/journald.conf.d" "${OVERLAY_DIR}/etc/systemd/system"
+cat <<'JOURNALD_FAST_EOF' > "${OVERLAY_DIR}/etc/systemd/journald.conf.d/10-imagineos-fastboot.conf"
+[Journal]
+SystemMaxUse=200M
+RuntimeMaxUse=64M
+Compress=yes
+JOURNALD_FAST_EOF
+
+# ImagineOS Adaptive First-Boot & Hardware-Change Boot Optimizer
+# - Runs in background after login (never blocks SDDM/desktop) on installed systems only
+# - Normal boots with unchanged hardware: exits in < 30 ms
+# - First boot OR new hardware detected: notifies user with disclaimer, re-runs hardware tuning,
+#   tunes optional hardware daemons (ModemManager/Bluetooth), and builds a lean zstd host-only
+#   initramfs (~30 MB vs ~120 MB) with a portable fallback storage/FS driver guard!
+cat <<'BOOT_OPT_EOF' > "${OVERLAY_DIR}/usr/local/sbin/imagineos-boot-optimizer.sh"
+#!/usr/bin/env bash
+set -uo pipefail
+
+# Never run inside a Live ISO environment
+[[ -d /run/overlay/rootfsbase || -d /run/rootfsbase ]] && exit 0
+
+STATE_DIR="/var/lib/imagineos"
+FP_FILE="${STATE_DIR}/hw-fingerprint.sha256"
+LOG_FILE="/var/log/imagineos-boot-optimizer.log"
+STATUS_FLAG="/run/imagineos-boot-optimizing"
+mkdir -p "$STATE_DIR"
+
+compute_hw_fingerprint() {
+    {
+        lspci -n 2>/dev/null | sort || true
+        lsblk -dno TRAN,TYPE 2>/dev/null | sort -u || true
+        cat /sys/class/dmi/id/board_vendor /sys/class/dmi/id/board_name /sys/class/dmi/id/product_name 2>/dev/null || true
+        ls -1 /sys/class/bluetooth 2>/dev/null | sort || true
+        ls -1 /sys/class/wwan 2>/dev/null | sort || true
+    } | sha256sum | awk '{print $1}'
+}
+
+notify_active_sessions() {
+    local title="$1" body="$2"
+    for uid_dir in /run/user/[0-9]*; do
+        [[ -d "$uid_dir" ]] || continue
+        local uid="${uid_dir##*/}"
+        local user
+        user="$(id -nu "$uid" 2>/dev/null || true)"
+        [[ -n "$user" && "$user" != "root" && -S "${uid_dir}/bus" ]] || continue
+        runuser -u "$user" -- env \
+            DBUS_SESSION_BUS_ADDRESS="unix:path=${uid_dir}/bus" \
+            XDG_RUNTIME_DIR="${uid_dir}" \
+            notify-send -i preferences-system-performance -a "ImagineOS Boot Optimizer" "$title" "$body" \
+            >/dev/null 2>&1 || true
+    done
+}
+
+CUR_FP="$(compute_hw_fingerprint)"
+OLD_FP="$(cat "$FP_FILE" 2>/dev/null || true)"
+
+# Fast path: hardware unchanged -> exit immediately (< 30 ms)
+if [[ -n "$OLD_FP" && "$CUR_FP" == "$OLD_FP" ]]; then
+    exit 0
+fi
+
+REASON="first-boot"
+[[ -n "$OLD_FP" ]] && REASON="hardware-changed"
+echo "$REASON" > "$STATUS_FLAG"
+
+{
+    echo "================================================================"
+    echo "[$(date -Is)] ImagineOS Boot Optimizer triggered (reason: ${REASON})"
+    echo "Before: $(systemd-analyze time 2>&1 || true)"
+} >> "$LOG_FILE"
+
+if [[ "$REASON" == "first-boot" ]]; then
+    notify_active_sessions \
+        "ImagineOS First-Boot Optimization Running" \
+        "Tuning initramfs and services for your hardware. This first boot may feel slightly slower; subsequent boots will be noticeably faster."
+else
+    notify_active_sessions \
+        "New Hardware Detected — Re-Optimizing Boot" \
+        "ImagineOS detected hardware changes and is re-tuning your initramfs and services in the background for optimal boot speed."
+fi
+
+# 1. Re-apply CPU/GPU/storage hardware tuning for current machine
+if [[ -x /usr/local/sbin/imagineos-hardware-tuning.sh ]]; then
+    /usr/local/sbin/imagineos-hardware-tuning.sh >> "$LOG_FILE" 2>&1 || true
+fi
+
+# 2. Safe universal boot speedups
+systemctl mask NetworkManager-wait-online.service >/dev/null 2>&1 || true
+systemctl disable cups.service >/dev/null 2>&1 || true
+systemctl enable cups.socket >/dev/null 2>&1 || true
+
+# 3. Hardware-adaptive optional services (auto-reenabled if hardware is added later!)
+if ls /sys/class/bluetooth/* >/dev/null 2>&1; then
+    systemctl enable bluetooth.service >/dev/null 2>&1 || true
+else
+    systemctl disable bluetooth.service >/dev/null 2>&1 || true
+fi
+
+if ls /sys/class/wwan/* >/dev/null 2>&1; then
+    systemctl enable ModemManager.service >/dev/null 2>&1 || true
+else
+    systemctl disable ModemManager.service >/dev/null 2>&1 || true
+fi
+
+# 4. Build lean zstd host-only initramfs with compact portable storage/FS/GPU driver guard
+mkdir -p /etc/dracut.conf.d
+cat <<'DRACUT_FAST_EOF' > /etc/dracut.conf.d/20-imagineos-boot-fast.conf
+hostonly="yes"
+hostonly_cmdline="yes"
+compress="zstd"
+# Keep compact portable storage, filesystem, and framebuffer drivers (~3 MB)
+# so moving this drive to another machine still boots cleanly and auto-reoptimizes.
+add_drivers+=" nvme ahci virtio_blk virtio_pci virtio_scsi sd_mod usb_storage xhci_pci btrfs ext4 xfs simpledrm "
+DRACUT_FAST_EOF
+
+if command -v dracut >/dev/null 2>&1; then
+    echo "[$(date -Is)] Rebuilding lean zstd host-only initramfs..." >> "$LOG_FILE"
+    dracut --hostonly --hostonly-cmdline --zstd --regenerate-all --force >> "$LOG_FILE" 2>&1 || true
+fi
+
+# 5. Detect x86-64-v3 CPU capability (AVX2/FMA/BMI2) and enable official Slowroll HWCAPS v3 libraries
+if /usr/lib64/ld-linux-x86-64.so.2 --help 2>/dev/null | grep -q "x86-64-v3 (supported, searched)"; then
+    if ! rpm -q patterns-glibc-hwcaps-x86_64_v3 >/dev/null 2>&1; then
+        echo "[$(date -Is)] x86-64-v3 CPU detected — installing official Slowroll x86-64-v3 optimized libraries..." >> "$LOG_FILE"
+        notify_active_sessions \
+            "x86-64-v3 CPU Detected — Enabling Optimized Libraries" \
+            "Your CPU supports AVX2/FMA (x86-64-v3). ImagineOS is enabling openSUSE's hardware-accelerated v3 libraries for faster compression, crypto, media, and creative workloads (with automatic safe fallback)."
+        zypper --non-interactive --gpg-auto-import-keys in --no-confirm patterns-glibc-hwcaps-x86_64_v3 >> "$LOG_FILE" 2>&1 || true
+    fi
+fi
+
+echo "$CUR_FP" > "$FP_FILE"
+rm -f "$STATUS_FLAG"
+echo "[$(date -Is)] Optimization complete. Fingerprint saved: ${CUR_FP}" >> "$LOG_FILE"
+
+notify_active_sessions \
+    "ImagineOS Boot Optimization Complete" \
+    "Your initramfs and services are now tailored to this hardware — subsequent boots will be faster!"
+exit 0
+BOOT_OPT_EOF
+chmod +x "${OVERLAY_DIR}/usr/local/sbin/imagineos-boot-optimizer.sh"
+
+cat <<'BOOT_OPT_SVC_EOF' > "${OVERLAY_DIR}/etc/systemd/system/imagineos-boot-optimizer.service"
+[Unit]
+Description=ImagineOS Adaptive First-Boot & Hardware-Change Optimizer
+After=multi-user.target local-fs.target
+ConditionPathExists=!/run/overlay/rootfsbase
+ConditionPathExists=!/run/rootfsbase
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/imagineos-boot-optimizer.sh
+Nice=10
+IOSchedulingClass=idle
+
+[Install]
+WantedBy=multi-user.target
+BOOT_OPT_SVC_EOF
+
+# Desktop login notifier: if the optimizer is still running when KDE Plasma finishes starting, show disclaimer!
+cat <<'BOOT_OPT_NOTIFY_EOF' > "${OVERLAY_DIR}/usr/local/bin/imagineos-boot-opt-notify"
+#!/usr/bin/env bash
+sleep 4
+[[ -f /run/imagineos-boot-optimizing ]] || exit 0
+command -v notify-send >/dev/null 2>&1 || exit 0
+REASON="$(cat /run/imagineos-boot-optimizing 2>/dev/null || echo first-boot)"
+if [[ "$REASON" == "first-boot" ]]; then
+    notify-send -i preferences-system-performance -a "ImagineOS Boot Optimizer" \
+        "ImagineOS First-Boot Optimization Running" \
+        "Tuning your initramfs and services for this hardware. This first boot may take a little longer; subsequent boots will be noticeably faster!"
+else
+    notify-send -i preferences-system-performance -a "ImagineOS Boot Optimizer" \
+        "New Hardware Detected — Optimizing Boot" \
+        "ImagineOS detected hardware changes and is re-tuning your initramfs and services in the background for optimal boot speed."
+fi
+BOOT_OPT_NOTIFY_EOF
+chmod +x "${OVERLAY_DIR}/usr/local/bin/imagineos-boot-opt-notify"
+
+cat <<'BOOT_OPT_AUTOSTART_EOF' > "${OVERLAY_DIR}/etc/xdg/autostart/imagineos-boot-opt-notify.desktop"
+[Desktop Entry]
+Type=Application
+Name=ImagineOS Boot Optimizer Notifier
+Comment=Displays a notice while first-boot or new-hardware boot optimization runs
+Exec=/usr/local/bin/imagineos-boot-opt-notify
+Icon=preferences-system-performance
+Terminal=false
+X-KDE-autostart-phase=2
+BOOT_OPT_AUTOSTART_EOF
+
 # Pre-installed Browser Extensions Policies (ZERO user interaction!)
 # 1. LibreWolf: full privacy defaults + uBlock Origin, Bitwarden & SponsorBlock (also offline .xpi in distribution/extensions/)
 cat <<'LW_POL_EOF' > "${OVERLAY_DIR}/etc/librewolf/policies/policies.json"
@@ -3002,17 +3518,20 @@ gpgkey=file:///etc/pki/imagineos-gpg/${keyfile}
 EOF
 }
 
-# --- Core Slowroll & Base ImagineOS Repos (Priorities 70-99) ---
-write_repo "packman-slowroll"   "Packman Full Repository (Slowroll)"         "https://ftp.gwdg.de/pub/linux/misc/packman/suse/openSUSE_Slowroll/" 70 "packman.key"
-write_repo "games-tools"        "openSUSE Games Tools (Slowroll)"            "https://download.opensuse.org/repositories/games:/tools/openSUSE_Slowroll/" 75 "games-tools.key"
+# --- Official ImagineOS Repo (Priority 75 — delivers OTA updates for ImagineOS packages & themes) ---
+write_repo "imagineos"          "ImagineOS Official Repository"              "https://rinkydinkyproject.github.io/imagineos-repo/"                75 "imagineos.key"
+# --- Core Slowroll & Codec Repos (Priorities 80-99; slowroll-update always wins on Mesa/DRI/core libs) ---
 write_repo "slowroll-update"    "openSUSE Slowroll Update"                   "http://download.opensuse.org/update/slowroll/repo/oss/"             80 "slowroll-update.key"
-write_repo "librewolf"          "LibreWolf Official Repository"              "https://rpm.librewolf.net/"                                         85 "librewolf.key"
-write_repo "games"              "openSUSE Games (Slowroll)"                  "https://download.opensuse.org/repositories/games/openSUSE_Slowroll/" 90 "games.key"
-write_repo "emulators"          "openSUSE Emulators (Slowroll)"              "https://download.opensuse.org/repositories/Emulators/openSUSE_Slowroll/" 90 "emulators.key"
-write_repo "multimedia-apps"    "openSUSE Multimedia Apps (Slowroll)"        "https://download.opensuse.org/repositories/multimedia:/apps/openSUSE_Slowroll/" 90 "multimedia-apps.key"
+write_repo "packman-slowroll"   "Packman Essentials (Slowroll)"              "https://ftp.gwdg.de/pub/linux/misc/packman/suse/openSUSE_Slowroll/Essentials/" 90 "packman.key"
 write_repo "openh264"           "OpenH264 Video Codec (openSUSE)"            "http://codecs.opensuse.org/openh264/openSUSE_Tumbleweed/"           90 "openh264.key"
 write_repo "slowroll-oss"       "openSUSE Slowroll OSS"                      "http://download.opensuse.org/slowroll/repo/oss/"                    99 "slowroll-oss.key"
 write_repo "slowroll-non-oss"   "openSUSE Slowroll Non-OSS"                  "http://download.opensuse.org/slowroll/repo/non-oss/"                99 "slowroll-oss.key"
+# --- Slowroll Gaming, Multimedia & Browser Repos (Priority 105 — supply extra apps without overriding Slowroll Mesa/core libs) ---
+write_repo "librewolf"          "LibreWolf Official Repository"              "https://rpm.librewolf.net/"                                         105 "librewolf.key"
+write_repo "games-tools"        "openSUSE Games Tools (Slowroll)"            "https://download.opensuse.org/repositories/games:/tools/openSUSE_Slowroll/" 105 "games-tools.key"
+write_repo "games"              "openSUSE Games (Slowroll)"                  "https://download.opensuse.org/repositories/games/openSUSE_Slowroll/" 105 "games.key"
+write_repo "emulators"          "openSUSE Emulators (Slowroll)"              "https://download.opensuse.org/repositories/Emulators/openSUSE_Slowroll/" 105 "emulators.key"
+write_repo "multimedia-apps"    "openSUSE Multimedia Apps (Slowroll)"        "https://download.opensuse.org/repositories/multimedia:/apps/openSUSE_Slowroll/" 105 "multimedia-apps.key"
 
 # --- Tier 1: Hardware Drivers, Native Slowroll OBS & Standalone Vendor Repos (Priorities 100-105) ---
 write_repo "nvidia"               "NVIDIA Proprietary Drivers"                   "https://download.nvidia.com/opensuse/tumbleweed/"                                              100 "nvidia.key"
@@ -3280,6 +3799,7 @@ kickoff.writeConfig("favorites", [
     "helium.desktop",
     "euro-office-euro-office.desktop",
     "bentopdf.desktop",
+    "artcraft-launcher.desktop",
     "myrlyn-sudo.desktop",
     "imagineos-cockpit.desktop",
     "io.github.kolunmi.Bazaar.desktop",
@@ -3298,6 +3818,7 @@ icontasks.writeConfig("launchers", [
     "applications:librewolf.desktop",
     "applications:helium.desktop",
     "applications:euro-office-euro-office.desktop",
+    "applications:artcraft-launcher.desktop",
     "applications:myrlyn-sudo.desktop",
     "applications:io.github.kolunmi.Bazaar.desktop",
     "applications:io.github.prateekmedia.appimagepool.desktop",
@@ -3899,7 +4420,7 @@ cat <<INNER_EOF > "${CAL_MOD}/grubcfg.conf"
 overwrite: false
 keepDistributor: true
 defaults:
-    GRUB_TIMEOUT: 5
+    GRUB_TIMEOUT: 3
     GRUB_DEFAULT: "saved"
     GRUB_DISABLE_SUBMENU: false
     GRUB_TERMINAL: "gfxterm"
