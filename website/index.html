@@ -26,6 +26,7 @@
 						<li><a href="#features">Highlights</a></li>
 						<li><a href="#ecosystem">Ecosystem</a></li>
 						<li><a href="#download">Download</a></li>
+						<li><a href="changelog.html">Changelog</a></li>
 						<li><a href="#about">About</a></li>
 						<li><a href="#credits">Credits</a></li>
 						<li><a href="#donate">Support</a></li>
@@ -138,6 +139,16 @@
 				<div class="inner">
 					<h2>Download ImagineOS</h2>
 					<p id="release-banner">Loading latest verified release metadata…</p>
+
+					<div id="latest-highlights-box" class="latest-highlights-box">
+						<div class="latest-highlights-head">
+							<h3 id="latest-highlights-title">What’s New in the Latest Build</h3>
+							<a href="changelog.html" class="button small">View Full Changelog &rarr;</a>
+						</div>
+						<ul id="latest-highlights-list" class="cl-highlights">
+							<li><span class="cl-tag cl-tag-new">New</span><span>Loading latest build highlights…</span></li>
+						</ul>
+					</div>
 
 					<div class="edition-compare">
 						<div class="edition-box">
@@ -421,6 +432,26 @@
 				} catch (_) {}
 
 				banner.innerHTML = `Official releases are published automatically to <strong>Internet Archive</strong> (Primary) and <strong>GitHub Releases</strong> (Mirror). Check back once the first release completes or build locally from GitHub.`;
+			})();
+		</script>
+		<script>
+			(async () => {
+				const titleEl = document.getElementById("latest-highlights-title");
+				const listEl = document.getElementById("latest-highlights-list");
+				if (!titleEl || !listEl) return;
+				const esc = s => String(s).replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;","\"":"&quot;","'":"&#39;"}[c]));
+				const labels = { new: "New", improved: "Improved", fixed: "Fixed", visual: "Visual", licensing: "Licensing" };
+				try {
+					const res = await fetch("changelog.json?t=" + Date.now(), { cache: "no-store" });
+					if (!res.ok) return;
+					const data = await res.json();
+					const latest = (data.releases || []).find(r => r.badge === "latest") || (data.releases || [])[0];
+					if (!latest) return;
+					titleEl.textContent = `Highlight Changes — ImagineOS ${latest.version}`;
+					listEl.innerHTML = (latest.highlights || []).slice(0, 5).map(h =>
+						`<li><span class="cl-tag cl-tag-${esc(h.tag)}">${esc(labels[h.tag] || h.tag)}</span><span>${esc(h.text)}</span></li>`
+					).join("");
+				} catch (_) {}
 			})();
 		</script>
 	</body>

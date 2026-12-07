@@ -1,0 +1,153 @@
+<!DOCTYPE HTML>
+<!--
+	ImagineOS Changelog Page
+	Based on Hyperspace by HTML5 UP (html5up.net | @ajlkn) — CCA 3.0
+-->
+<html lang="en">
+	<head>
+		<title>Changelog — ImagineOS</title>
+		<meta charset="utf-8" />
+		<meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=no" />
+		<meta name="description" content="Detailed ImagineOS release changelog and easy-to-read highlight changes for every build." />
+		<link rel="icon" type="image/png" href="images/logo.png" />
+		<link rel="stylesheet" href="assets/css/main.css" />
+		<link rel="stylesheet" href="assets/css/imagineos.css" />
+		<noscript><link rel="stylesheet" href="assets/css/noscript.css" /></noscript>
+	</head>
+	<body class="is-preload">
+
+		<!-- Header -->
+		<header id="header">
+			<a href="index.html" class="title" style="display:flex;align-items:center;gap:0.65rem;">
+				<img src="images/logo.png" alt="ImagineOS" style="width:28px;height:28px;object-fit:contain;" />
+				ImagineOS
+			</a>
+			<nav>
+				<ul>
+					<li><a href="index.html">Home</a></li>
+					<li><a href="index.html#download">Download</a></li>
+					<li><a href="changelog.html" class="active">Changelog</a></li>
+					<li><a href="https://github.com/rinkydinkyproject/ImagineOS/releases" target="_blank" rel="noopener">Releases</a></li>
+					<li><a href="https://github.com/rinkydinkyproject/ImagineOS/issues" target="_blank" rel="noopener">Issues</a></li>
+				</ul>
+			</nav>
+		</header>
+
+		<!-- Wrapper -->
+		<div id="wrapper">
+			<section id="main" class="wrapper style1">
+				<div class="inner">
+					<h1 class="major">ImagineOS Changelog</h1>
+					<p>
+						Easy-to-read highlight changes for every ImagineOS build, with expandable technical notes for power users and testers.
+						Subscribe or follow builds on <a href="https://github.com/rinkydinkyproject/ImagineOS/releases" target="_blank" rel="noopener">GitHub Releases</a>
+						or check live OTA package updates in the <a href="https://rinkydinkyproject.github.io/imagineos-repo/" target="_blank" rel="noopener">ImagineOS RPM Repository</a>.
+					</p>
+
+					<div class="cl-filters" role="group" aria-label="Filter changelog highlights">
+						<button type="button" class="cl-filter-btn active" data-filter="all">All Changes</button>
+						<button type="button" class="cl-filter-btn" data-filter="new">New</button>
+						<button type="button" class="cl-filter-btn" data-filter="improved">Improved</button>
+						<button type="button" class="cl-filter-btn" data-filter="fixed">Fixed</button>
+						<button type="button" class="cl-filter-btn" data-filter="visual">Visual</button>
+						<button type="button" class="cl-filter-btn" data-filter="licensing">Licensing</button>
+					</div>
+
+					<div id="changelog-list" class="cl-list">
+						<p>Loading detailed changelog…</p>
+					</div>
+				</div>
+			</section>
+		</div>
+
+		<!-- Footer -->
+		<footer id="footer" class="wrapper style1-alt">
+			<div class="inner">
+				<ul class="menu">
+					<li>&copy; ImagineOS Project (<a href="https://github.com/rinkydinkyproject/ImagineOS" target="_blank" rel="noopener">rinkydinkyproject</a> · <a href="https://github.com/rinkydinkyproject/ImagineOS/issues" target="_blank" rel="noopener">Issues</a> · <a href="https://github.com/rinkydinkyproject/ImagineOS/discussions" target="_blank" rel="noopener">Discussions</a>).</li>
+					<li>ImagineOS is an independent project based on openSUSE Slowroll and is not affiliated with or endorsed by SUSE LLC or the openSUSE Project.</li>
+					<li>Design: <a href="https://html5up.net/hyperspace" target="_blank" rel="noopener">HTML5 UP (Hyperspace)</a> by AJ (<a href="mailto:aj@lkn.io">aj@lkn.io</a> | <a href="https://x.com/ajlkn" target="_blank" rel="noopener">@ajlkn</a>), licensed under <a href="https://creativecommons.org/licenses/by/3.0/" target="_blank" rel="noopener">CCA 3.0</a>.</li>
+				</ul>
+			</div>
+		</footer>
+
+		<script src="assets/js/jquery.min.js"></script>
+		<script src="assets/js/browser.min.js"></script>
+		<script src="assets/js/breakpoints.min.js"></script>
+		<script src="assets/js/util.js"></script>
+		<script src="assets/js/main.js"></script>
+		<script>
+			(async () => {
+				const container = document.getElementById("changelog-list");
+				let releases = [];
+				let activeFilter = "all";
+
+				function esc(str) {
+					return String(str).replace(/[&<>"']/g, c => ({
+						"&": "&amp;", "<": "&lt;", ">": "&gt;", """: "&quot;", "'": "&#39;"
+					}[c]));
+				}
+
+				function tagLabel(t) {
+					const map = { new: "New", improved: "Improved", fixed: "Fixed", visual: "Visual", licensing: "Licensing" };
+					return map[t] || t;
+				}
+
+				function render() {
+					if (!releases.length) {
+						container.innerHTML = "<p>No changelog entries found yet. View commits on <a href='https://github.com/rinkydinkyproject/ImagineOS/commits/main' target='_blank' rel='noopener'>GitHub</a>.</p>";
+						return;
+					}
+					container.innerHTML = releases.map((rel, idx) => {
+						const items = (rel.highlights || []).filter(h => activeFilter === "all" || h.tag === activeFilter);
+						if (activeFilter !== "all" && items.length === 0) return "";
+						const links = [];
+						if (rel.archive_url) links.push(`<a class="button small primary" href="${esc(rel.archive_url)}" target="_blank" rel="noopener">Archive.org ISOs</a>`);
+						if (rel.release_url) links.push(`<a class="button small" href="${esc(rel.release_url)}" target="_blank" rel="noopener">GitHub Release</a>`);
+						const detailsHtml = (rel.details && rel.details.length) ? `
+							<details class="cl-details"${idx === 0 ? "" : ""}>
+								<summary>View detailed technical notes (${rel.details.length} items)</summary>
+								<ul>${rel.details.map(d => `<li>${esc(d)}</li>`).join("")}</ul>
+							</details>` : "";
+						return `
+							<article class="cl-card">
+								<div class="cl-card-head">
+									<div>
+										<span class="cl-status cl-status-${esc(rel.badge || "archive")}">${esc(rel.status || "Release")}</span>
+										<h2>ImagineOS ${esc(rel.version)}</h2>
+									</div>
+									<span class="cl-date">${esc(rel.date || "")}</span>
+								</div>
+								${rel.summary ? `<p class="cl-summary">${esc(rel.summary)}</p>` : ""}
+								<h4 class="cl-subhead">Highlight Changes</h4>
+								<ul class="cl-highlights">
+									${items.map(h => `<li><span class="cl-tag cl-tag-${esc(h.tag)}">${esc(tagLabel(h.tag))}</span><span>${esc(h.text)}</span></li>`).join("")}
+								</ul>
+								${detailsHtml}
+								${links.length ? `<div class="cl-links">${links.join(" ")}</div>` : ""}
+							</article>
+						`;
+					}).join("") || "<p>No entries match that filter.</p>";
+				}
+
+				document.querySelectorAll(".cl-filter-btn").forEach(btn => {
+					btn.addEventListener("click", () => {
+						document.querySelectorAll(".cl-filter-btn").forEach(b => b.classList.remove("active"));
+						btn.classList.add("active");
+						activeFilter = btn.dataset.filter;
+						render();
+					});
+				});
+
+				try {
+					const res = await fetch("changelog.json?t=" + Date.now(), { cache: "no-store" });
+					if (res.ok) {
+						const data = await res.json();
+						releases = data.releases || [];
+					}
+				} catch (_) {}
+				render();
+			})();
+		</script>
+	</body>
+</html>

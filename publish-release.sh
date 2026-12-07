@@ -498,8 +498,67 @@ if [[ -d "${PROJECT_DIR}/website" ]]; then
   "editions": { ${ARCHIVE_JSON_ENTRIES%,} }
 }
 JSON_EOF
-    if git -C "$PROJECT_DIR" status --porcelain website/latest.json | grep -q .; then
-        git -C "$PROJECT_DIR" add website/latest.json
+    # Also update website/changelog.json automatically so latest release highlights stay current!
+    if [[ -f "${PROJECT_DIR}/website/changelog.json" ]]; then
+        python3 - "${PROJECT_DIR}/website/changelog.json" "${RELEASE_VER}" "${RELEASE_TAG}" "${GITHUB_REPO}" "$([ "$ARCHIVE_UPLOADED" -eq 1 ] && echo "$ARCHIVE_PAGE_URL" || echo "")" "${GIT_LOG:-}" <<'PYCL' || true
+import datetime, json, re, sys
+from pathlib import Path
+
+p = Path(sys.argv[1])
+ver, tag, repo, arch_url, git_log = sys.argv[2:7]
+data = json.loads(p.read_text())
+rels = data.get("releases", [])
+
+# Demote any previous "latest" badge to "archive"
+for r in rels:
+    if r.get("badge") == "latest":
+        r["badge"] = "archive"
+        if "Latest Published" in r.get("status", ""):
+            r["status"] = "Published Release"
+
+# If top entry is an "upcoming" stub matching this release series, promote it; otherwise prepend a new entry
+existing = next((r for r in rels if r.get("version") == ver), None)
+upcoming = rels[0] if rels and rels[0].get("badge") == "upcoming" else None
+target = existing or upcoming
+
+if target:
+    target["version"] = ver
+    target["date"] = datetime.date.today().isoformat()
+    target["status"] = "Latest Published Release"
+    target["badge"] = "latest"
+    target["release_url"] = f"https://github.com/{repo}/releases/tag/{tag}"
+    if arch_url:
+        target["archive_url"] = arch_url
+else:
+    highlights = []
+    for ln in git_log.splitlines():
+        clean = re.sub(r"^-\s*", "", ln).strip()
+        if not clean:
+            continue
+        low = clean.lower()
+        t = "fixed" if any(k in low for k in ("fix", "bug", "repair")) else ("visual" if any(k in low for k in ("theme", "logo", "wallpaper", "purple", "css")) else ("new" if low.startswith("add") else "improved"))
+        highlights.append({"tag": t, "text": clean})
+    if not highlights:
+        highlights = [{"tag": "improved", "text": f"Updated openSUSE Slowroll packages, kernel, and ImagineOS system components for {ver}."}]
+    rels.insert(0, {
+        "version": ver,
+        "date": datetime.date.today().isoformat(),
+        "status": "Latest Published Release",
+        "badge": "latest",
+        "release_url": f"https://github.com/{repo}/releases/tag/{tag}",
+        "archive_url": arch_url,
+        "summary": f"Verified ImagineOS {ver} DVD-USB and Live + Calamares release.",
+        "highlights": highlights[:8],
+        "details": [h["text"] for h in highlights],
+    })
+
+data["updated_at"] = datetime.date.today().isoformat()
+data["releases"] = rels
+p.write_text(json.dumps(data, indent=2) + "\n")
+PYCL
+    fi
+    if git -C "$PROJECT_DIR" status --porcelain website/latest.json website/changelog.json | grep -q .; then
+        git -C "$PROJECT_DIR" add website/latest.json website/changelog.json
         git -C "$PROJECT_DIR" commit -m "Update website latest.json for ImagineOS ${RELEASE_VER}" || true
         git -C "$PROJECT_DIR" pull --rebase origin main || true
         git -C "$PROJECT_DIR" push origin main || true

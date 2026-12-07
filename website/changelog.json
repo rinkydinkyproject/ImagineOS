@@ -1,0 +1,120 @@
+{
+  "updated_at": "2026-12-07",
+  "releases": [
+    {
+      "version": "0.9-2026.12.07",
+      "date": "2026-12-07",
+      "status": "Next Beta Update (In Testing \u00b7 Live in imagineos-repo)",
+      "badge": "upcoming",
+      "summary": "Major polish pass introducing the official ImagineOS GPG-signed RPM repository, vector-crisp HD logo & wallpaper, System Updater conflict resolution, Adaptive Boot & x86-64-v3 Optimizer, patent-clean ISO media with on-demand Media Codecs installer, and cleaner repo priorities.",
+      "highlights": [
+        {
+          "tag": "new",
+          "text": "Official GPG-signed ImagineOS RPM Repository (imagineos-repo) for automatic OTA updates of ImagineOS tools, themes, and repo configs."
+        },
+        {
+          "tag": "visual",
+          "text": "Vector-crisp 1024x1024 HD ImagineOS logo & regenerated desktop/website wallpaper and 3-frame boot animations."
+        },
+        {
+          "tag": "improved",
+          "text": "System Updater no longer re-refreshes repos on Install, and now features a native Conflict Resolution Dialog with smart upstream mid-sync recommendations."
+        },
+        {
+          "tag": "new",
+          "text": "Adaptive First-Boot, Hardware-Change & x86-64-v3 Optimizer \u2014 tailors a lean zstd host-only initrd (with portable fallback drivers), disables unused services, and enables official Slowroll AVX2/FMA v3 libraries when supported."
+        },
+        {
+          "tag": "licensing",
+          "text": "Patent-clean ISO media: Packman codecs removed from ISO images and replaced with a native Qt6 First-Boot & Application Menu 'Install Media Codecs' prompt, plus openSUSE trademark disclaimer and LICENSES.md."
+        },
+        {
+          "tag": "fixed",
+          "text": "Normalized Slowroll/Packman Essentials/OBS repo priorities (slowroll-update 80 > packman-essentials 90 > slowroll-oss 99 > 3rd-party 105+) to prevent Mesa/DRI conflicts, plus generic self-healing build-time mid-sync guards."
+        },
+        {
+          "tag": "improved",
+          "text": "ArtCraft Launcher pinned to both the taskbar panel and Kickoff favorites; Cockpit login text refined to 'Log in with your ImagineOS Login.' and 'ImagineOS System Console'."
+        }
+      ],
+      "details": [
+        "Published 5 GPG-signed noarch RPMs (imagineos-updater, imagineos-boot-optimizer, imagineos-repos, imagineos-tools, imagineos-branding-themes) at https://rinkydinkyproject.github.io/imagineos-repo/ (priority 75, pre-trusted imagineos.key) with RPM %triggerin hooks to preserve Euro-Office purple theming after upstream updates.",
+        "Upgraded imagineos-apply-updates.sh to use --no-refresh and PTY-driven solution replay (--solutions=...) paired with passwordless pre-flight conflict probing (--check-conflicts) in imagineos-refresh-repos.sh.",
+        "Added imagineos-boot-optimizer.service (runs asynchronously after login on installed systems only; <30 ms check on unchanged hardware; automatically re-optimizes if PCI/storage/GPU/BT/WWAN hardware changes; keeps portable fallback storage/FS/GPU drivers in dracut; masks NetworkManager-wait-online; socket-activates CUPS; caps journald; sets GRUB_TIMEOUT=3).",
+        "Added automatic x86-64-v3 detection via /usr/lib64/ld-linux-x86-64.so.2 --help with user desktop notification and automatic installation of patterns-glibc-hwcaps-x86_64_v3 on compatible CPUs.",
+        "Created native PyQt6 imagineos-install-codecs (--first-boot autostart + permanent Application Menu entry) backed by Polkit org.imagineos.codecs.install.",
+        "Replaced single-package Mesa guard with a generic 3-pass zypper dry-run self-healing probe in build-local-repo.sh and generate-kiwi.sh (never writes locks to installed systems).",
+        "Refined Cockpit login branding.css to display 'Log in with your ImagineOS Login.' and 'ImagineOS System Console' without modifying upstream HTML/JS."
+      ]
+    },
+    {
+      "version": "0.9-2026.12.06-2337",
+      "date": "2026-12-06",
+      "status": "Latest Published Release (0.9 Beta)",
+      "badge": "latest",
+      "release_url": "https://github.com/rinkydinkyproject/ImagineOS/releases/tag/v0.9-2026.12.06-2337",
+      "archive_url": "https://archive.org/details/imagineos-0-9-2026-12-06-2337",
+      "summary": "First public ImagineOS 0.9 Beta release featuring verified DVD-USB (offline YaST) and Live + Calamares ISOs with unified Purple Dark theming across desktop, browsers, office, Cockpit, and utilities.",
+      "highlights": [
+        {
+          "tag": "new",
+          "text": "Official 0.9 Beta public release published to Internet Archive (primary full ISOs) and GitHub Releases (split mirror + GPG-signed SHA256SUMS)."
+        },
+        {
+          "tag": "fixed",
+          "text": "Calamares Live Installer fully fixed: root pkexec launch helper with XWayland support, KIWI-NG /run/overlay/rootfsbase unpackfs detection, and openSUSE Btrfs GRUB boot fix (no more grub rescue>)."
+        },
+        {
+          "tag": "improved",
+          "text": "System Updater upgraded with Myrlyn-style live repository refresh table, hardened QThread worker handling, missing pkexec package fix, and single-prompt Polkit authentication."
+        },
+        {
+          "tag": "visual",
+          "text": "Consistent ImagineOS Purple Dark theme applied across KDE Plasma 6, GTK3/GTK4/Flatpaks, Cockpit Web Console PWA, LibreWolf (Catppuccin Mocha Mauve), Helium (BrowserThemeColor #7c3aed), Euro-Office (start screen + all 6 editors), BentoPDF, AM-GUI, Konsole, and RTTX."
+        },
+        {
+          "tag": "fixed",
+          "text": "AM-GUI package list completely fixed (patched Node.js exec maxBuffer to 50 MiB, rootless appman, pre-installed binutils/7zip, GPU disabled by default) and YaST 'Install' button text clipping fixed."
+        }
+      ],
+      "details": [
+        "Set SUSE_BTRFS_SNAPSHOT_BOOTING=false in Calamares grubcfg.conf and shellprocess hooks, and switched dracut.conf to --regenerate-all --force so Calamares Btrfs installations boot directly into KDE Plasma on UEFI and BIOS.",
+        "Moved system Flatpak update checks into passwordless root imagineos-refresh-repos.sh and added /usr/share/polkit-1/rules.d/49-imagineos-updater.rules so startup, refresh, notifier, and post-install checks require zero password prompts and Install prompts once (AUTH_ADMIN_KEEP).",
+        "Added ImagineOS css-overrides.css for Cockpit overriding openSUSE's green overrides, plus AllowUnencrypted=true for clean http://localhost:9090 Helium PWA launch without Chromium certificate warning banners.",
+        "Cached official Mozilla-signed Catppuccin Mocha - Mauve (.xpi) for LibreWolf and configured BrowserThemeColor #7c3aed for Helium Browser.",
+        "Injected ImagineOS Purple Dark CSS variables into Euro-Office index.html + all 6 editor app.css files and BentoPDF's local HTTP server.",
+        "Set Live CD user credentials to imagineos / imagineos and added edition comparison cards, About section, Support/Donations + Liberapay widget, and GitHub Issues/Discussions links to the website."
+      ]
+    },
+    {
+      "version": "2026.12.05",
+      "date": "2026-12-05",
+      "status": "Pre-Beta Foundation Milestone",
+      "badge": "archive",
+      "summary": "Core ImagineOS architecture established on openSUSE Tumbleweed-Slowroll + KDE Plasma 6 Wayland with dual DVD-USB and Live ISO pipelines, gaming stack, creative apps, and automated publishing.",
+      "highlights": [
+        {
+          "tag": "new",
+          "text": "Dual ISO build pipeline: Offline DVD-USB YaST remaster (~6 min) and KIWI-NG Live KDE Plasma 6 + Calamares ISO (~24 min)."
+        },
+        {
+          "tag": "new",
+          "text": "Curated creative, gaming & productivity suite: Euro-Office, BentoPDF, ArtCraft Launcher, DaVinci Resolve Flatpak installer, Steam, Lutris, GOverlay, MangoHud, GameMode, ProtonUp-Qt, Strawberry, VLC, LibreWolf, Helium, RTTX, Proton VPN, Tailscale, and RustDesk."
+        },
+        {
+          "tag": "new",
+          "text": "3rd-party RPM repositories + Flatpak remotes + Bazaar, Myrlyn, AppImagePool, Gear Lever, and AM-GUI pre-configured."
+        },
+        {
+          "tag": "improved",
+          "text": "Hardware-aware desktop/gaming sysctl tuning, ZRAM zstd swap, NVMe/SSD/HDD I/O scheduler udev rules, and Intel/AMD stability tweaks."
+        }
+      ],
+      "details": [
+        "Built unified distro.conf + generate-branding.sh overlay generator feeding both build-dvd-remaster.sh and build-kiwi-live.sh.",
+        "Added cross-platform ISO downloader tools (tools/imagineos-downloader.py, download-imagineos.sh, download-imagineos.ps1) with GPG signature & SHA-256 verification.",
+        "Launched ImagineOS website on GitHub Pages (HTML5 UP Hyperspace template under CCA 3.0) with automated publish-release.sh integration."
+      ]
+    }
+  ]
+}

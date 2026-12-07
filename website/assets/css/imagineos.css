@@ -278,3 +278,161 @@ body {
 .about-copy a {
   color: #d8b4fe;
 }
+
+/* --- Latest Highlights Box & Dedicated Changelog Page --- */
+.latest-highlights-box {
+	background: rgba(30, 30, 46, 0.88);
+	border: 1px solid rgba(192, 132, 252, 0.32);
+	border-radius: 10px;
+	padding: 1.35rem 1.5rem;
+	margin: 1.5rem 0 2rem 0;
+}
+.latest-highlights-head {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	justify-content: space-between;
+	gap: 0.75rem;
+	margin-bottom: 0.85rem;
+}
+.latest-highlights-head h3 {
+	margin: 0;
+	color: #e9d5ff;
+}
+.cl-filters {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 0.5rem;
+	margin: 1.25rem 0 1.75rem 0;
+}
+.cl-filter-btn {
+	background: rgba(30, 30, 46, 0.85) !important;
+	color: #cdd6f4 !important;
+	border: 1px solid rgba(192, 132, 252, 0.28) !important;
+	border-radius: 999px !important;
+	padding: 0.35rem 0.95rem !important;
+	height: auto !important;
+	line-height: 1.4 !important;
+	font-size: 0.82rem !important;
+	letter-spacing: 0.04em !important;
+	text-transform: uppercase;
+	cursor: pointer;
+}
+.cl-filter-btn.active,
+.cl-filter-btn:hover {
+	background: #7c3aed !important;
+	border-color: #c084fc !important;
+	color: #ffffff !important;
+}
+.cl-list {
+	display: flex;
+	flex-direction: column;
+	gap: 1.75rem;
+}
+.cl-card {
+	background: rgba(24, 20, 42, 0.9);
+	border: 1px solid rgba(192, 132, 252, 0.26);
+	border-radius: 12px;
+	padding: 1.6rem 1.75rem;
+}
+.cl-card-head {
+	display: flex;
+	flex-wrap: wrap;
+	justify-content: space-between;
+	align-items: flex-start;
+	gap: 0.75rem;
+	border-bottom: 1px solid rgba(192, 132, 252, 0.16);
+	padding-bottom: 0.9rem;
+	margin-bottom: 1rem;
+}
+.cl-card-head h2 {
+	margin: 0.35rem 0 0 0;
+	color: #f3ecff;
+}
+.cl-date {
+	font-size: 0.9rem;
+	color: #a6adc8;
+	font-family: monospace;
+}
+.cl-status {
+	display: inline-block;
+	font-size: 0.72rem;
+	font-weight: 700;
+	letter-spacing: 0.06em;
+	text-transform: uppercase;
+	padding: 0.2rem 0.65rem;
+	border-radius: 999px;
+}
+.cl-status-latest { background: rgba(124, 58, 237, 0.35); color: #e9d5ff; border: 1px solid #a855f7; }
+.cl-status-upcoming { background: rgba(34, 197, 94, 0.2); color: #a6e3a1; border: 1px solid rgba(166, 227, 161, 0.5); }
+.cl-status-archive { background: rgba(148, 163, 184, 0.18); color: #cbd5e1; border: 1px solid rgba(148, 163, 184, 0.35); }
+.cl-summary {
+	color: #c4b5e0;
+	margin-bottom: 1rem;
+}
+.cl-subhead {
+	font-size: 0.9rem;
+	text-transform: uppercase;
+	letter-spacing: 0.08em;
+	color: #c084fc;
+	margin: 0 0 0.65rem 0;
+}
+.cl-highlights {
+	list-style: none;
+	padding-left: 0;
+	margin: 0 0 1rem 0;
+}
+.cl-highlights li {
+	display: flex;
+	align-items: flex-start;
+	gap: 0.65rem;
+	margin-bottom: 0.6rem;
+	padding-left: 0;
+	color: #e6e1f5;
+	line-height: 1.5;
+}
+.cl-tag {
+	flex: 0 0 auto;
+	display: inline-block;
+	min-width: 78px;
+	text-align: center;
+	font-size: 0.7rem;
+	font-weight: 700;
+	letter-spacing: 0.05em;
+	text-transform: uppercase;
+	padding: 0.18rem 0.45rem;
+	border-radius: 5px;
+	margin-top: 0.18rem;
+}
+.cl-tag-new { background: rgba(124, 58, 237, 0.38); color: #e9d5ff; border: 1px solid #9333ea; }
+.cl-tag-improved { background: rgba(56, 189, 248, 0.22); color: #bae6fd; border: 1px solid rgba(56, 189, 248, 0.45); }
+.cl-tag-fixed { background: rgba(34, 197, 94, 0.2); color: #bbf7d0; border: 1px solid rgba(34, 197, 94, 0.45); }
+.cl-tag-visual { background: rgba(232, 121, 249, 0.22); color: #f5d0fe; border: 1px solid rgba(232, 121, 249, 0.45); }
+.cl-tag-licensing { background: rgba(251, 191, 36, 0.2); color: #fde68a; border: 1px solid rgba(251, 191, 36, 0.45); }
+.cl-details {
+	margin-top: 0.9rem;
+	background: rgba(17, 13, 31, 0.72);
+	border: 1px solid rgba(192, 132, 252, 0.18);
+	border-radius: 8px;
+	padding: 0.75rem 1rem;
+}
+.cl-details summary {
+	cursor: pointer;
+	color: #c084fc;
+	font-weight: 600;
+	font-size: 0.92rem;
+}
+.cl-details ul {
+	margin: 0.75rem 0 0.25rem 1.2rem;
+	color: #b9add6;
+	font-size: 0.92rem;
+}
+.cl-details li {
+	margin-bottom: 0.45rem;
+}
+.cl-links {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 0.65rem;
+	margin-top: 1.1rem;
+}
