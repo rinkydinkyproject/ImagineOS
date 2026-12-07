@@ -361,8 +361,15 @@ if [[ -n "$SOURCEFORGE_DEST" && -n "$SF_PROJECT" ]]; then
             # Keep SourceForge storage tidy (within 20-30 GB FOSS guideline); Archive.org retains all past releases
             if [[ "$SF_PRUNE_OLD" -eq 1 && -n "$SF_USER" ]]; then
                 echo "[*] Pruning older release directories on SourceForge (keeping ${RELEASE_TAG})..."
-                $SF_SSH_CMD "${SF_USER}@frs.sourceforge.net" \
-                    "find /home/frs/project/${SF_PROJECT}/releases -mindepth 1 -maxdepth 1 -type d ! -name '${RELEASE_TAG}' -exec rm -rf {} +" 2>/dev/null || true
+                SF_EMPTY="$(mktemp -d)"
+                SF_SFTP_OPTS="-o BatchMode=yes -o StrictHostKeyChecking=accept-new"
+                [[ -f "$SF_SSH_KEY" ]] && SF_SFTP_OPTS="-i ${SF_SSH_KEY} ${SF_SFTP_OPTS}"
+                for old_dir in $(sftp $SF_SFTP_OPTS "${SF_USER}@frs.sourceforge.net" <<< "ls -1 /home/frs/project/${SF_PROJECT}/releases" 2>/dev/null | awk -F/ '/\/releases\/v/{print $NF}' | sort -u); do
+                    [[ -z "$old_dir" || "$old_dir" == "$RELEASE_TAG" ]] && continue
+                    rsync -r --delete -e "$SF_SSH_CMD" "${SF_EMPTY}/" "${SOURCEFORGE_DEST%/}/${old_dir}/" >/dev/null 2>&1 || true
+                    sftp $SF_SFTP_OPTS "${SF_USER}@frs.sourceforge.net" <<< "rmdir /home/frs/project/${SF_PROJECT}/releases/${old_dir}" >/dev/null 2>&1 || true
+                done
+                rm -rf "$SF_EMPTY"
             fi
         fi
     else
