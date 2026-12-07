@@ -674,19 +674,107 @@ cat <<'REFRESH_UPD_EOF' > "${OVERLAY_DIR}/usr/local/sbin/imagineos-refresh-repos
 #!/usr/bin/env bash
 set -uo pipefail
 
-echo "STATUS:Refreshing system RPM repositories (zypper)..."
-zypper --non-interactive --gpg-auto-import-keys refresh 2>&1 | sed 's/^/LOG:/' || true
-
-if command -v flatpak >/dev/null 2>&1; then
-    echo "STATUS:Refreshing system Flatpak remotes (Flathub & remotes)..."
-    flatpak update --appstream --system -y --noninteractive 2>&1 | sed 's/^/LOG:/' || true
-fi
-
-echo "STATUS:Checking Slowroll & 3rd party RPM updates (zypper dup)..."
-python3 - <<'PYCHECK'
+# Enumerate enabled zypper repos and refresh each one individually for live Myrlyn-style progress!
+python3 - <<'PYREFRESH'
 import subprocess
+import sys
 import xml.etree.ElementTree as ET
 
+def emit(line: str):
+    sys.stdout.write(line + "\n")
+    sys.stdout.flush()
+
+repos = []
+try:
+    res = subprocess.run(
+        ["zypper", "--non-interactive", "--xmlout", "lr"],
+        capture_output=True,
+        text=True,
+        timeout=30,
+    )
+    xml_text = res.stdout.strip()
+    idx = xml_text.find("<stream>")
+    if idx >= 0:
+        root = ET.fromstring(xml_text[idx:])
+        for r in root.findall(".//repo"):
+            if r.attrib.get("enabled") == "1":
+                alias = r.attrib.get("alias", "").strip()
+                name = r.attrib.get("name", alias).strip() or alias
+                if alias:
+                    repos.append((alias, name))
+except Exception as exc:
+    emit(f"LOG:Repo list enumeration warning: {exc}")
+
+fp_remotes = []
+try:
+    res = subprocess.run(
+        ["flatpak", "remotes", "--system", "--columns=name,title"],
+        capture_output=True,
+        text=True,
+        timeout=20,
+    )
+    for line in res.stdout.splitlines():
+        cols = [c.strip() for c in line.split("\t")]
+        if cols and cols[0]:
+            fp_remotes.append((cols[0], cols[1] if len(cols) > 1 and cols[1] else cols[0]))
+except Exception:
+    pass
+
+total = len(repos) + len(fp_remotes) + 1
+step = 0
+
+if repos:
+    for alias, name in repos:
+        step += 1
+        emit(f"REPO_START|{name}|System RPM|{step}|{total}")
+        try:
+            r = subprocess.run(
+                ["zypper", "--non-interactive", "--gpg-auto-import-keys", "refresh", alias],
+                capture_output=True,
+                text=True,
+                timeout=45,
+            )
+            out = (r.stdout + "\n" + r.stderr).strip()
+            if r.returncode == 0:
+                if "is up to date" in out.lower():
+                    status = "Up to date"
+                else:
+                    status = "Refreshed"
+            else:
+                status = "Skipped (unreachable)"
+            if out:
+                for ln in out.splitlines()[:4]:
+                    emit(f"LOG:[{alias}] {ln}")
+            emit(f"REPO_DONE|{name}|{status}|{step}|{total}")
+        except subprocess.TimeoutExpired:
+            emit(f"LOG:[{alias}] Timed out after 45s")
+            emit(f"REPO_DONE|{name}|Timed out|{step}|{total}")
+        except Exception as exc:
+            emit(f"LOG:[{alias}] {exc}")
+            emit(f"REPO_DONE|{name}|Warning|{step}|{total}")
+else:
+    step += 1
+    emit(f"REPO_START|All System RPM Repositories|System RPM|{step}|{total}")
+    subprocess.run(["zypper", "--non-interactive", "--gpg-auto-import-keys", "refresh"], capture_output=True, text=True, timeout=120)
+    emit(f"REPO_DONE|All System RPM Repositories|Refreshed|{step}|{total}")
+
+for rname, rtitle in fp_remotes:
+    step += 1
+    emit(f"REPO_START|{rtitle}|Flatpak (System)|{step}|{total}")
+    try:
+        r = subprocess.run(
+            ["flatpak", "update", "--appstream", "--system", "-y", "--noninteractive", rname],
+            capture_output=True,
+            text=True,
+            timeout=45,
+        )
+        status = "Refreshed" if r.returncode == 0 else "Skipped"
+        emit(f"REPO_DONE|{rtitle}|{status}|{step}|{total}")
+    except Exception:
+        emit(f"REPO_DONE|{rtitle}|Skipped|{step}|{total}")
+
+step += 1
+emit(f"STATUS:Analyzing Slowroll & 3rd party package updates (zypper dup)...")
 seen = {}
 
 # 1. Primary: zypper dup --dry-run (authoritative on openSUSE Slowroll)
@@ -698,27 +786,26 @@ try:
         timeout=120,
     )
     xml_text = res.stdout.strip()
-    if xml_text:
-        idx = xml_text.find("<stream>")
-        if idx >= 0:
-            root = ET.fromstring(xml_text[idx:])
-            for section in ("to-upgrade", "to-install", "to-change-vendor", "to-downgrade"):
-                for node in root.findall(f".//{section}/solvable"):
-                    if node.attrib.get("type", "package") != "package":
-                        continue
-                    name = node.attrib.get("name", "").strip()
-                    new_ver = node.attrib.get("edition", "").strip()
-                    old_ver = node.attrib.get("edition-old", "").strip()
-                    if not name or not new_ver:
-                        continue
-                    ver_disp = f"{old_ver} -> {new_ver}" if old_ver and old_ver != new_ver else new_ver
-                    if section == "to-install" and not old_ver:
-                        ver_disp = f"New ({new_ver})"
-                    seen[name] = ver_disp
+    idx = xml_text.find("<stream>")
+    if idx >= 0:
+        root = ET.fromstring(xml_text[idx:])
+        for section in ("to-upgrade", "to-install", "to-change-vendor", "to-downgrade"):
+            for node in root.findall(f".//{section}/solvable"):
+                if node.attrib.get("type", "package") != "package":
+                    continue
+                name = node.attrib.get("name", "").strip()
+                new_ver = node.attrib.get("edition", "").strip()
+                old_ver = node.attrib.get("edition-old", "").strip()
+                if not name or not new_ver:
+                    continue
+                ver_disp = f"{old_ver} -> {new_ver}" if old_ver and old_ver != new_ver else new_ver
+                if section == "to-install" and not old_ver:
+                    ver_disp = f"New ({new_ver})"
+                seen[name] = ver_disp
 except Exception as exc:
-    print(f"LOG:zypper dup check warning: {exc}")
+    emit(f"LOG:zypper dup check warning: {exc}")
 
-# 2. Supplement: zypper list-updates (catches any pending repo package updates)
+# 2. Supplement: zypper list-updates
 try:
     res = subprocess.run(
         ["zypper", "--non-interactive", "--no-refresh", "--xmlout", "list-updates"],
@@ -727,26 +814,25 @@ try:
         timeout=90,
     )
     xml_text = res.stdout.strip()
-    if xml_text:
-        idx = xml_text.find("<stream>")
-        if idx >= 0:
-            root = ET.fromstring(xml_text[idx:])
-            for node in root.findall(".//update"):
-                if node.attrib.get("kind", "package") != "package":
-                    continue
-                name = node.attrib.get("name", "").strip()
-                new_ver = node.attrib.get("edition", "").strip()
-                old_ver = node.attrib.get("edition-old", "").strip()
-                if not name or not new_ver or name in seen:
-                    continue
-                ver_disp = f"{old_ver} -> {new_ver}" if old_ver and old_ver != new_ver else new_ver
-                seen[name] = ver_disp
+    idx = xml_text.find("<stream>")
+    if idx >= 0:
+        root = ET.fromstring(xml_text[idx:])
+        for node in root.findall(".//update"):
+            if node.attrib.get("kind", "package") != "package":
+                continue
+            name = node.attrib.get("name", "").strip()
+            new_ver = node.attrib.get("edition", "").strip()
+            old_ver = node.attrib.get("edition-old", "").strip()
+            if not name or not new_ver or name in seen:
+                continue
+            ver_disp = f"{old_ver} -> {new_ver}" if old_ver and old_ver != new_ver else new_ver
+            seen[name] = ver_disp
 except Exception as exc:
-    print(f"LOG:zypper list-updates warning: {exc}")
+    emit(f"LOG:zypper list-updates warning: {exc}")
 
 for name in sorted(seen.keys(), key=str.lower):
-    print(f"RPM_UPDATE|{name}|{seen[name]}")
-PYCHECK
+    emit(f"RPM_UPDATE|{name}|{seen[name]}")
+PYREFRESH
 exit 0
 REFRESH_UPD_EOF
 chmod +x "${OVERLAY_DIR}/usr/local/sbin/imagineos-refresh-repos.sh"
@@ -786,11 +872,13 @@ POLKIT_UPD_EOF
 cat <<'UPDATER_GUI_EOF' > "${OVERLAY_DIR}/usr/local/bin/imagineos-updater"
 #!/usr/bin/env python3
 import os
+import shutil
 import subprocess
 import sys
+import traceback
 import xml.etree.ElementTree as ET
-from PyQt6.QtCore import Qt, QThread, pyqtSignal
-from PyQt6.QtGui import QIcon, QPixmap
+from PyQt6.QtCore import Qt, QThread, QTimer, pyqtSignal
+from PyQt6.QtGui import QColor, QIcon, QPixmap
 from PyQt6.QtWidgets import (
     QApplication,
     QHBoxLayout,
@@ -809,33 +897,62 @@ from PyQt6.QtWidgets import (
 
 class CheckUpdatesWorker(QThread):
     status_update = pyqtSignal(str)
+    progress_update = pyqtSignal(int)
+    repo_start = pyqtSignal(str, str)
+    repo_done = pyqtSignal(str, str)
     log_line = pyqtSignal(str)
     finished_check = pyqtSignal(list, str)
 
     def __init__(self, refresh_repos=True):
         super().__init__()
         self.refresh_repos = refresh_repos
+        self._proc = None
+
+    def cancel(self):
+        proc = self._proc
+        if proc is not None and proc.poll() is None:
+            try:
+                proc.terminate()
+            except Exception:
+                pass
 
     def run(self):
         updates = []
         rpm_seen = {}
         note = ""
-
-        # 1. Refresh & check System RPM repos (zypper dup + list-updates) via passwordless read-only Polkit helper
-        if self.refresh_repos:
-            self.status_update.emit("Refreshing zypper & Flatpak repositories...")
-            try:
+        try:
+            pkexec_bin = shutil.which("pkexec") or ("/usr/bin/pkexec" if os.path.exists("/usr/bin/pkexec") else None)
+            if self.refresh_repos and pkexec_bin:
+                self.status_update.emit("Refreshing zypper & Flatpak repositories...")
                 proc = subprocess.Popen(
-                    ["pkexec", "/usr/local/sbin/imagineos-refresh-repos.sh"],
+                    [pkexec_bin, "/usr/local/sbin/imagineos-refresh-repos.sh"],
                     stdout=subprocess.PIPE,
                     stderr=subprocess.STDOUT,
                     text=True,
                     bufsize=1,
                 )
+                self._proc = proc
                 assert proc.stdout is not None
                 for raw in proc.stdout:
                     line = raw.rstrip("\r\n")
-                    if line.startswith("STATUS:"):
+                    if line.startswith("REPO_START|"):
+                        parts = line.split("|")
+                        if len(parts) >= 5:
+                            name, rtype = parts[1], parts[2]
+                            idx, tot = int(parts[3]), max(1, int(parts[4]))
+                            pct = min(90, int((idx - 1) * 85 / tot) + 2)
+                            self.repo_start.emit(name, rtype)
+                            self.progress_update.emit(pct)
+                            self.status_update.emit(f"Refreshing repository ({idx}/{tot}): {name}...")
+                    elif line.startswith("REPO_DONE|"):
+                        parts = line.split("|")
+                        if len(parts) >= 5:
+                            name, st = parts[1], parts[2]
+                            idx, tot = int(parts[3]), max(1, int(parts[4]))
+                            pct = min(92, int(idx * 85 / tot) + 2)
+                            self.repo_done.emit(name, st)
+                            self.progress_update.emit(pct)
+                    elif line.startswith("STATUS:"):
                         self.status_update.emit(line[7:].strip())
                     elif line.startswith("RPM_UPDATE|"):
                         parts = line.split("|", 2)
@@ -849,77 +966,85 @@ class CheckUpdatesWorker(QThread):
                         self.log_line.emit(line.strip())
                 rc = proc.wait()
                 if rc != 0:
-                    note = "Repository refresh returned warnings; showing available cached data."
-            except Exception as exc:
-                note = f"Refresh helper warning: {exc}"
+                    note = "Repository refresh completed with warnings; showing available updates."
+            elif self.refresh_repos and not pkexec_bin:
+                note = "pkexec not found; showing cached repository metadata."
 
-        # Fallback non-root XML check if refresh helper returned nothing or refresh_repos=False
-        if not rpm_seen:
-            self.status_update.emit("Checking cached RPM package metadata...")
-            try:
-                res = subprocess.run(
-                    ["zypper", "--non-interactive", "--no-refresh", "--xmlout", "list-updates"],
-                    capture_output=True,
-                    text=True,
-                    timeout=60,
-                )
-                xml_text = res.stdout.strip()
-                idx = xml_text.find("<stream>")
-                if idx >= 0:
-                    root = ET.fromstring(xml_text[idx:])
-                    for node in root.findall(".//update"):
-                        if node.attrib.get("kind", "package") != "package":
-                            continue
-                        name = node.attrib.get("name", "").strip()
-                        new_ver = node.attrib.get("edition", "").strip()
-                        old_ver = node.attrib.get("edition-old", "").strip()
-                        if name and new_ver:
-                            rpm_seen[name] = f"{old_ver} -> {new_ver}" if old_ver and old_ver != new_ver else new_ver
-            except Exception as exc:
-                if not note:
-                    note = f"RPM check warning: {exc}"
+            # Fallback non-root XML check if helper produced no RPMs
+            if not rpm_seen:
+                self.status_update.emit("Checking cached RPM package metadata...")
+                try:
+                    res = subprocess.run(
+                        ["zypper", "--non-interactive", "--no-refresh", "--xmlout", "list-updates"],
+                        capture_output=True,
+                        text=True,
+                        timeout=60,
+                    )
+                    xml_text = res.stdout.strip()
+                    idx = xml_text.find("<stream>")
+                    if idx >= 0:
+                        root = ET.fromstring(xml_text[idx:])
+                        for node in root.findall(".//update"):
+                            if node.attrib.get("kind", "package") != "package":
+                                continue
+                            name = node.attrib.get("name", "").strip()
+                            new_ver = node.attrib.get("edition", "").strip()
+                            old_ver = node.attrib.get("edition-old", "").strip()
+                            if name and new_ver:
+                                rpm_seen[name] = f"{old_ver} -> {new_ver}" if old_ver and old_ver != new_ver else new_ver
+                except Exception as exc:
+                    if not note:
+                        note = f"RPM check warning: {exc}"
 
-        for name in sorted(rpm_seen.keys(), key=str.lower):
-            updates.append((name, "System RPM", rpm_seen[name]))
+            for name in sorted(rpm_seen.keys(), key=str.lower):
+                updates.append((name, "System RPM", rpm_seen[name]))
 
-        # 2. Refresh user Flatpak appstream & check BOTH system and user Flatpak updates
-        self.status_update.emit("Checking Flatpak & Flathub updates...")
-        if self.refresh_repos:
-            try:
-                fp_ref = subprocess.run(
-                    ["flatpak", "update", "--appstream", "--user", "-y", "--noninteractive"],
-                    capture_output=True,
-                    text=True,
-                    timeout=90,
-                )
-                if fp_ref.stdout.strip():
-                    self.log_line.emit(fp_ref.stdout.strip())
-            except Exception:
-                pass
+            # Refresh user Flatpak appstream & check BOTH system and user Flatpak updates
+            self.status_update.emit("Checking Flatpak & Flathub updates...")
+            self.progress_update.emit(95)
+            if self.refresh_repos and shutil.which("flatpak"):
+                try:
+                    self.repo_start.emit("User Flatpak Remotes", "Flatpak (User)")
+                    fp_ref = subprocess.run(
+                        ["flatpak", "update", "--appstream", "--user", "-y", "--noninteractive"],
+                        capture_output=True,
+                        text=True,
+                        timeout=60,
+                    )
+                    self.repo_done.emit("User Flatpak Remotes", "Refreshed" if fp_ref.returncode == 0 else "Skipped")
+                    if fp_ref.stdout.strip():
+                        self.log_line.emit(fp_ref.stdout.strip())
+                except Exception:
+                    self.repo_done.emit("User Flatpak Remotes", "Skipped")
 
-        fp_seen = set()
-        for scope_flag, scope_label in (("--system", "Flatpak (System)"), ("--user", "Flatpak (User)")):
-            try:
-                res = subprocess.run(
-                    ["flatpak", "remote-ls", scope_flag, "--updates", "--columns=name,application,version"],
-                    capture_output=True,
-                    text=True,
-                    timeout=60,
-                )
-                for line in res.stdout.splitlines():
-                    cols = [c.strip() for c in line.split("\t")]
-                    if not cols or not cols[0]:
-                        continue
-                    app_id = cols[1] if len(cols) >= 2 and cols[1] else cols[0]
-                    key = (app_id, scope_flag)
-                    if key in fp_seen:
-                        continue
-                    fp_seen.add(key)
-                    ver = cols[2] if len(cols) >= 3 and cols[2] else "Latest"
-                    updates.append((cols[0], scope_label, ver))
-            except Exception:
-                pass
+            fp_seen = set()
+            if shutil.which("flatpak"):
+                for scope_flag, scope_label in (("--system", "Flatpak (System)"), ("--user", "Flatpak (User)")):
+                    try:
+                        res = subprocess.run(
+                            ["flatpak", "remote-ls", scope_flag, "--updates", "--columns=name,application,version"],
+                            capture_output=True,
+                            text=True,
+                            timeout=60,
+                        )
+                        for line in res.stdout.splitlines():
+                            cols = [c.strip() for c in line.split("\t")]
+                            if not cols or not cols[0]:
+                                continue
+                            app_id = cols[1] if len(cols) >= 2 and cols[1] else cols[0]
+                            key = (app_id, scope_flag)
+                            if key in fp_seen:
+                                continue
+                            fp_seen.add(key)
+                            ver = cols[2] if len(cols) >= 3 and cols[2] else "Latest"
+                            updates.append((cols[0], scope_label, ver))
+                    except Exception:
+                        pass
+        except Exception as exc:
+            self.log_line.emit(traceback.format_exc())
+            note = f"Check warning: {exc}"
 
+        self.progress_update.emit(100)
         self.finished_check.emit(updates, note)
 
 
@@ -928,16 +1053,33 @@ class ApplyUpdatesWorker(QThread):
     log_line = pyqtSignal(str)
     finished_apply = pyqtSignal(bool, bool, str)
 
+    def __init__(self):
+        super().__init__()
+        self._proc = None
+
+    def cancel(self):
+        proc = self._proc
+        if proc is not None and proc.poll() is None:
+            try:
+                proc.terminate()
+            except Exception:
+                pass
+
     def run(self):
         reboot_needed = False
         try:
+            pkexec_bin = shutil.which("pkexec") or ("/usr/bin/pkexec" if os.path.exists("/usr/bin/pkexec") else None)
+            if not pkexec_bin:
+                self.finished_apply.emit(False, False, "pkexec is missing — please run 'sudo zypper in pkexec'.")
+                return
             proc = subprocess.Popen(
-                ["pkexec", "/usr/local/sbin/imagineos-apply-updates.sh"],
+                [pkexec_bin, "/usr/local/sbin/imagineos-apply-updates.sh"],
                 stdout=subprocess.PIPE,
                 stderr=subprocess.STDOUT,
                 text=True,
                 bufsize=1,
             )
+            self._proc = proc
             assert proc.stdout is not None
             for raw in proc.stdout:
                 line = raw.rstrip("\r\n")
@@ -957,17 +1099,19 @@ class ApplyUpdatesWorker(QThread):
                 self.finished_apply.emit(False, reboot_needed, f"Update cancelled or returned code {rc}.")
                 return
 
-            self.progress.emit(90, "Updating user Flatpak applications...")
-            fp = subprocess.run(
-                ["flatpak", "update", "--user", "-y", "--noninteractive"],
-                capture_output=True,
-                text=True,
-            )
-            if fp.stdout.strip():
-                self.log_line.emit(fp.stdout.strip())
+            if shutil.which("flatpak"):
+                self.progress.emit(90, "Updating user Flatpak applications...")
+                fp = subprocess.run(
+                    ["flatpak", "update", "--user", "-y", "--noninteractive"],
+                    capture_output=True,
+                    text=True,
+                )
+                if fp.stdout.strip():
+                    self.log_line.emit(fp.stdout.strip())
             self.progress.emit(100, "All updates installed successfully!")
             self.finished_apply.emit(True, reboot_needed, "Your ImagineOS system is up to date.")
         except Exception as exc:
+            self.log_line.emit(traceback.format_exc())
             self.finished_apply.emit(False, reboot_needed, str(exc))
 
 
@@ -975,8 +1119,8 @@ class ImagineOSUpdaterWindow(QMainWindow):
     def __init__(self):
         super().__init__()
         self.setWindowTitle("ImagineOS System Updater")
-        self.resize(800, 540)
-        self.setMinimumSize(660, 440)
+        self.resize(820, 560)
+        self.setMinimumSize(680, 460)
         for icon_path in ("/usr/share/pixmaps/imagineos-start.png", "/usr/share/pixmaps/distributor-logo.png"):
             if os.path.exists(icon_path):
                 self.setWindowIcon(QIcon(icon_path))
@@ -1035,7 +1179,7 @@ class ImagineOSUpdaterWindow(QMainWindow):
                 border-radius: 6px;
                 text-align: center;
                 color: #ffffff;
-                height: 18px;
+                height: 20px;
             }
             QProgressBar::chunk {
                 background-color: #7c3aed;
@@ -1062,13 +1206,13 @@ class ImagineOSUpdaterWindow(QMainWindow):
         logo_lbl = QLabel()
         for icon_path in ("/usr/share/pixmaps/imagineos-start.png", "/usr/share/pixmaps/distributor-logo.png"):
             if os.path.exists(icon_path):
-                logo_lbl.setPixmap(QPixmap(icon_path).scaled(40, 40, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation))
+                logo_lbl.setPixmap(QPixmap(icon_path).scaled(42, 42, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation))
                 break
         hdr_row.addWidget(logo_lbl)
         title_box = QVBoxLayout()
         title_lbl = QLabel("ImagineOS System Updater")
         title_lbl.setStyleSheet("font-size: 15pt; font-weight: bold; color: #e9d5ff;")
-        self.status_lbl = QLabel("Refreshing repositories and checking for updates...")
+        self.status_lbl = QLabel("Starting repository refresh...")
         self.status_lbl.setStyleSheet("color: #a6adc8;")
         title_box.addWidget(title_lbl)
         title_box.addWidget(self.status_lbl)
@@ -1077,12 +1221,13 @@ class ImagineOSUpdaterWindow(QMainWindow):
 
         # Progress bar
         self.progress = QProgressBar()
-        self.progress.setRange(0, 0)
+        self.progress.setRange(0, 100)
+        self.progress.setValue(0)
         layout.addWidget(self.progress)
 
-        # Updates table
+        # Dual-mode table: live Repo Refresh progress (Myrlyn-style) -> Available Updates list
         self.table = QTableWidget(0, 3)
-        self.table.setHorizontalHeaderLabels(["Package", "Source", "Version"])
+        self.table.setHorizontalHeaderLabels(["Repository", "Type", "Status"])
         self.table.setAlternatingRowColors(True)
         self.table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
         self.table.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
@@ -1108,29 +1253,50 @@ class ImagineOSUpdaterWindow(QMainWindow):
         btn_row.addWidget(self.details_btn)
 
         self.myrlyn_btn = QPushButton("Myrlyn")
-        self.myrlyn_btn.clicked.connect(lambda: subprocess.Popen(["myrlyn-sudo"]))
+        self.myrlyn_btn.clicked.connect(lambda _checked=False: self._launch_detached(["myrlyn-sudo"]))
         btn_row.addWidget(self.myrlyn_btn)
 
         self.bazaar_btn = QPushButton("Bazaar")
-        self.bazaar_btn.clicked.connect(lambda: subprocess.Popen(["/usr/local/bin/imagineos-bazaar"]))
+        self.bazaar_btn.clicked.connect(lambda _checked=False: self._launch_detached(["/usr/local/bin/imagineos-bazaar"]))
         btn_row.addWidget(self.bazaar_btn)
 
         btn_row.addStretch(1)
 
         self.refresh_btn = QPushButton("Refresh Repos")
-        self.refresh_btn.clicked.connect(lambda: self.start_check(refresh_repos=True))
+        self.refresh_btn.clicked.connect(lambda _checked=False: self.start_check(refresh_repos=True))
         btn_row.addWidget(self.refresh_btn)
 
         self.install_btn = QPushButton("Install All Updates")
         self.install_btn.setObjectName("primaryBtn")
         self.install_btn.setEnabled(False)
-        self.install_btn.clicked.connect(self.start_apply)
+        self.install_btn.clicked.connect(lambda _checked=False: self.start_apply())
         btn_row.addWidget(self.install_btn)
 
         layout.addLayout(btn_row)
-        self.worker = None
-        # Automatically refresh both zypper & Flatpak repos on startup (passwordless metadata check)
-        self.start_check(refresh_repos=True)
+        self._workers = []
+        self._active_worker = None
+        self._repo_rows = {}
+        QTimer.singleShot(100, lambda: self.start_check(refresh_repos=True))
+
+    def _launch_detached(self, cmd):
+        try:
+            subprocess.Popen(cmd, start_new_session=True)
+        except Exception as exc:
+            self.log_box.appendPlainText(f"Could not launch {' '.join(cmd)}: {exc}")
+            self.details_btn.setChecked(True)
+
+    def _track_worker(self, w):
+        self._workers.append(w)
+        self._active_worker = w
+
+        def _cleanup():
+            if w in self._workers:
+                self._workers.remove(w)
+            if self._active_worker is w:
+                self._active_worker = None
+            w.deleteLater()
+
+        w.finished.connect(_cleanup)
 
     def toggle_details(self, checked):
         self.log_box.setVisible(checked)
@@ -1140,24 +1306,54 @@ class ImagineOSUpdaterWindow(QMainWindow):
         self.status_lbl.setText(status_text)
         self.refresh_btn.setEnabled(not busy)
         self.install_btn.setEnabled(not busy)
-        if busy:
-            self.progress.setRange(0, 0)
-        else:
-            self.progress.setRange(0, 100)
+
+    def on_repo_start(self, name, rtype):
+        row = self.table.rowCount()
+        self.table.insertRow(row)
+        self.table.setItem(row, 0, QTableWidgetItem(name))
+        self.table.setItem(row, 1, QTableWidgetItem(rtype))
+        st_item = QTableWidgetItem("Refreshing...")
+        st_item.setForeground(QColor("#c084fc"))
+        self.table.setItem(row, 2, st_item)
+        self._repo_rows[name] = row
+        self.table.scrollToBottom()
+
+    def on_repo_done(self, name, status):
+        row = self._repo_rows.get(name)
+        if row is not None and row < self.table.rowCount():
+            st_item = QTableWidgetItem(status)
+            if status in ("Refreshed", "Up to date"):
+                st_item.setForeground(QColor("#a6e3a1"))
+            else:
+                st_item.setForeground(QColor("#f9e2af"))
+            self.table.setItem(row, 2, st_item)
 
     def start_check(self, refresh_repos=True):
+        if self._active_worker is not None and self._active_worker.isRunning():
+            return
         self.log_box.clear()
-        self.set_busy(True, "Refreshing zypper & Flatpak repositories..." if refresh_repos else "Checking for system and Flatpak updates...")
+        self._repo_rows.clear()
         self.table.setRowCount(0)
-        self.worker = CheckUpdatesWorker(refresh_repos=refresh_repos)
-        self.worker.status_update.connect(self.status_lbl.setText)
-        self.worker.log_line.connect(self.log_box.appendPlainText)
-        self.worker.finished_check.connect(self.on_check_done)
-        self.worker.start()
+        self.table.setHorizontalHeaderLabels(["Repository", "Type", "Status"])
+        self.progress.setRange(0, 100)
+        self.progress.setValue(2)
+        self.set_busy(True, "Refreshing zypper & Flatpak repositories..." if refresh_repos else "Checking for system and Flatpak updates...")
+        w = CheckUpdatesWorker(refresh_repos=refresh_repos)
+        w.status_update.connect(self.status_lbl.setText)
+        w.progress_update.connect(self.progress.setValue)
+        w.repo_start.connect(self.on_repo_start)
+        w.repo_done.connect(self.on_repo_done)
+        w.log_line.connect(self.log_box.appendPlainText)
+        w.finished_check.connect(self.on_check_done)
+        self._track_worker(w)
+        w.start()
 
     def on_check_done(self, updates, note):
         self.set_busy(False, "")
         self.progress.setValue(100)
+        self.table.clearContents()
+        self.table.setRowCount(0)
+        self.table.setHorizontalHeaderLabels(["Package / Application", "Source", "Available Version"])
         self.table.setRowCount(len(updates))
         rpm_n = sum(1 for _, src, _ in updates if src == "System RPM")
         fp_n = sum(1 for _, src, _ in updates if src.startswith("Flatpak"))
@@ -1169,26 +1365,39 @@ class ImagineOSUpdaterWindow(QMainWindow):
             msg = f"{len(updates)} updates available ({rpm_n} System RPM, {fp_n} Flatpak)."
             self.install_btn.setEnabled(True)
         else:
-            msg = "Your ImagineOS system is up to date! Both zypper & Flatpak repos were checked."
+            msg = "Your ImagineOS system is up to date! All zypper & Flatpak repos were checked."
             self.install_btn.setEnabled(False)
         if note:
             msg = f"{msg}  ({note})"
         self.status_lbl.setText(msg)
 
     def start_apply(self):
+        if self._active_worker is not None and self._active_worker.isRunning():
+            return
         self.log_box.clear()
-        self.set_busy(True, "Authenticating and preparing system updates...")
+        self.set_busy(True, "Authenticating and installing updates...")
         self.progress.setRange(0, 100)
         self.progress.setValue(5)
-        self.worker = ApplyUpdatesWorker()
-        self.worker.progress.connect(self.on_apply_progress)
-        self.worker.log_line.connect(self.log_box.appendPlainText)
-        self.worker.finished_apply.connect(self.on_apply_done)
-        self.worker.start()
+        w = ApplyUpdatesWorker()
+        w.progress.connect(self.on_apply_progress)
+        w.log_line.connect(self.log_box.appendPlainText)
+        w.finished_apply.connect(self.on_apply_done)
+        self._track_worker(w)
+        w.start()
 
     def on_apply_progress(self, pct, msg):
         self.progress.setValue(pct)
         self.status_lbl.setText(msg)
+
+    def closeEvent(self, event):
+        # Gracefully stop any active QThread so Qt never aborts on exit
+        for w in list(self._workers):
+            if w.isRunning():
+                if hasattr(w, "cancel"):
+                    w.cancel()
+                w.quit()
+                w.wait(1000)
+        super().closeEvent(event)
 
     def on_apply_done(self, ok, reboot_needed, msg):
         self.set_busy(False, msg)
@@ -1196,12 +1405,17 @@ class ImagineOSUpdaterWindow(QMainWindow):
         if ok:
             if reboot_needed:
                 self.status_lbl.setText("Updates installed! A reboot is recommended to activate kernel/system updates.")
-            self.start_check(refresh_repos=True)
+            QTimer.singleShot(300, lambda: self.start_check(refresh_repos=True))
         else:
             self.details_btn.setChecked(True)
 
 
+def _safe_excepthook(exc_type, exc_value, exc_tb):
+    sys.stderr.write("".join(traceback.format_exception(exc_type, exc_value, exc_tb)))
+
+
 if __name__ == "__main__":
+    sys.excepthook = _safe_excepthook
     app = QApplication(sys.argv)
     win = ImagineOSUpdaterWindow()
     win.show()
