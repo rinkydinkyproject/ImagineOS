@@ -768,9 +768,9 @@ if command -v flatpak >/dev/null 2>&1; then
     flatpak update --system -y --noninteractive 2>&1 || true
 fi
 
-echo "PROGRESS:95:Preserving ImagineOS branding across updated packages..."
+echo "PROGRESS:95:Updating ImagineOS branding & GRUB boot menu version..."
 if [[ -x /usr/local/sbin/imagineos-reapply-branding.sh ]]; then
-    /usr/local/sbin/imagineos-reapply-branding.sh >/dev/null 2>&1 || true
+    /usr/local/sbin/imagineos-reapply-branding.sh 2>&1 || true
 fi
 
 if [[ "$ZYP_RC" -eq 0 || "$ZYP_RC" -eq 102 || "$ZYP_RC" -eq 103 ]]; then
@@ -6202,7 +6202,7 @@ if [[ -d /usr/share/sddm/themes/breeze-openSUSE ]]; then
     [[ -f "${VAULT}/wallpaper.png" ]] && cp -f "${VAULT}/wallpaper.png" /usr/share/sddm/themes/breeze-openSUSE/preview.png 2>/dev/null || true
 fi
 
-# 6. GRUB2 Branding in /etc/default/grub
+# 6. GRUB2 Branding in /etc/default/grub + auto-refresh /boot/grub2/grub.cfg when build number changes!
 if [[ -f /etc/default/grub ]]; then
     if [[ -n "${IMAGINEOS_GRUB_DISTRIBUTOR:-}" ]]; then
         if grep -q '^GRUB_DISTRIBUTOR=' /etc/default/grub; then
@@ -6216,6 +6216,26 @@ if [[ -f /etc/default/grub ]]; then
             sed -i "s|^GRUB_THEME=.*|GRUB_THEME=\"${IMAGINEOS_GRUB_THEME}\"|" /etc/default/grub
         else
             echo "GRUB_THEME=\"${IMAGINEOS_GRUB_THEME}\"" >> /etc/default/grub
+        fi
+    fi
+    # Keep the GRUB graphical theme banner header in sync with the updated build version too
+    if [[ -n "${IMAGINEOS_GRUB_DISTRIBUTOR:-}" && -n "${IMAGINEOS_GRUB_THEME:-}" && -f "${IMAGINEOS_GRUB_THEME}" ]]; then
+        sed -i "s|text = \"${IMAGINEOS_DISTRO_NAME:-ImagineOS} [^\"]*\"|text = \"${IMAGINEOS_GRUB_DISTRIBUTOR}\"|g" "${IMAGINEOS_GRUB_THEME}" 2>/dev/null || true
+    fi
+    # On a booted installed system (never Live CD or chroot), regenerate grub.cfg whenever the build version changes
+    if [[ -n "${IMAGINEOS_GRUB_DISTRIBUTOR:-}" \
+          && -d /run/systemd/system \
+          && ! -d /run/overlay/rootfsbase \
+          && ! -d /run/rootfsbase \
+          && -f /boot/grub2/grub.cfg ]] \
+          && command -v grub2-mkconfig >/dev/null 2>&1; then
+        if ! grep -qF "${IMAGINEOS_GRUB_DISTRIBUTOR}" /boot/grub2/grub.cfg 2>/dev/null; then
+            echo "[ImagineOS] Updating GRUB boot menu to ${IMAGINEOS_GRUB_DISTRIBUTOR}..."
+            if grub2-mkconfig -o /boot/grub2/grub.cfg >/dev/null 2>&1; then
+                if command -v restorecon >/dev/null 2>&1 && selinuxenabled 2>/dev/null; then
+                    restorecon -F /boot/grub2/grub.cfg >/dev/null 2>&1 || true
+                fi
+            fi
         fi
     fi
 fi
