@@ -2085,7 +2085,7 @@ os.makedirs(profile_dir, exist_ok=True)
 helium = shutil.which("helium") or ("/opt/helium/helium" if os.path.exists("/opt/helium/helium") else None)
 try:
     if helium:
-        subprocess.run([helium, f"--app={url}", "--class=bentopdf", "--force-dark-mode", f"--user-data-dir={profile_dir}"])
+        subprocess.run([helium, f"--app={url}", "--class=bentopdf", "--force-dark-mode", "--disable-extensions", "--no-first-run", "--no-default-browser-check", f"--user-data-dir={profile_dir}"])
     elif shutil.which("librewolf"):
         subprocess.run(["librewolf", "--new-window", url])
     else:
@@ -2545,6 +2545,7 @@ cat <<'COCKPIT_LOCAL_EOF' > "${OVERLAY_DIR}/etc/systemd/system/cockpit.socket.d/
 [Socket]
 ListenStream=
 ListenStream=127.0.0.1:9090
+ListenStream=[::1]:9090
 COCKPIT_LOCAL_EOF
 
 if [[ -s "${LOGO_PNG:-}" ]]; then
@@ -2794,7 +2795,7 @@ if ! systemctl is-active --quiet cockpit.socket 2>/dev/null; then
     sleep 0.5
 fi
 
-URL="http://localhost:9090"
+URL="http://127.0.0.1:9090"
 PROFILE_DIR="${HOME}/.local/share/imagineos-cockpit-pwa"
 mkdir -p "${PROFILE_DIR}"
 
@@ -2810,6 +2811,7 @@ if [[ -n "${HELIUM_BIN}" ]]; then
         --user-data-dir="${PROFILE_DIR}" \
         --force-dark-mode \
         --enable-features=WebUIDarkMode \
+        --disable-extensions \
         --no-first-run \
         --no-default-browser-check \
         "$@"
