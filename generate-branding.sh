@@ -3163,6 +3163,16 @@ cat <<'VBOX_COND_EOF' > "${OVERLAY_DIR}/etc/systemd/system/vboxadd-service.servi
 ConditionVirtualization=oracle
 VBOX_COND_EOF
 
+# Only run VBoxClient autostart inside Oracle VirtualBox VMs, and treat Wayland exit 1 cleanly
+mkdir -p "${OVERLAY_DIR}/etc/systemd/user/app-vboxclient@autostart.service.d"
+cat <<'VBOX_USER_EOF' > "${OVERLAY_DIR}/etc/systemd/user/app-vboxclient@autostart.service.d/10-virtualbox-only.conf"
+[Unit]
+ConditionVirtualization=oracle
+
+[Service]
+SuccessExitStatus=0 1
+VBOX_USER_EOF
+
 # Lock-safe background zypper metadata refresh (runs after first-boot optimizer and skips cleanly if zypper is busy)
 cat <<'BG_REFRESH_EOF' > "${OVERLAY_DIR}/usr/local/sbin/imagineos-bg-repo-refresh.sh"
 #!/usr/bin/env bash
@@ -3710,29 +3720,55 @@ run_zypper_retry() {
     return "$rc"
 }
 
+LOG_FILE="/var/log/imagineos-install-codecs.log"
+: > "$LOG_FILE" 2>/dev/null || true
+chmod 644 "$LOG_FILE" 2>/dev/null || true
+echo "[$(date -Is)] Starting ImagineOS Extra Media Codecs installer" >> "$LOG_FILE" 2>/dev/null || true
+
+# Scope codec transactions strictly to the 4 Packman + Slowroll repos (prevents stalls/conflicts from 40 other 3rd-party repos!)
+CODEC_REPOS=(--repo packman-slowroll --repo slowroll-update --repo slowroll-oss --repo slowroll-non-oss)
+CORE_PKGS=(vlc-codecs gstreamer-plugins-libav gstreamer-plugins-ugly gstreamer-plugins-ugly-codecs)
+
 wait_for_zypper_lock 8 || exit 7
 echo "PROGRESS:10:Refreshing Packman Essentials & OpenH264 repositories..."
 for _ref_try in 1 2 3; do
-    zypper --non-interactive --gpg-auto-import-keys refresh packman-slowroll openh264 slowroll-update slowroll-oss 2>&1
-    _ref_rc=$?
+    zypper --non-interactive --gpg-auto-import-keys refresh packman-slowroll openh264 slowroll-update slowroll-oss slowroll-non-oss 2>&1 | tee -a "$LOG_FILE"
+    _ref_rc=${PIPESTATUS[0]}
     [[ "$_ref_rc" -ne 7 ]] && break
     wait_for_zypper_lock 10 || break
 done
 
 echo "PROGRESS:35:Installing VLC & GStreamer multimedia codecs from Packman Essentials..."
-run_zypper_retry 35 zypper --gpg-auto-import-keys --no-refresh in --oldpackage --allow-vendor-change --auto-agree-with-licenses \
-    vlc-codecs gstreamer-plugins-libav gstreamer-plugins-ugly
-RC1=$?
+RC1=1
+for _try in 1 2 3 4 5; do
+    wait_for_zypper_lock 35 || { RC1=7; break; }
+    zypper --non-interactive --gpg-auto-import-keys --no-refresh in --oldpackage --allow-vendor-change --auto-agree-with-licenses \
+        "${CODEC_REPOS[@]}" "${CORE_PKGS[@]}" 2>&1 | tee -a "$LOG_FILE"
+    RC1=${PIPESTATUS[0]}
+    [[ "$RC1" -ne 7 ]] && break
+    echo "PROGRESS:35:Package manager busy (attempt ${_try}/5) — waiting to retry..."
+    sleep 3
+done
 
-echo "PROGRESS:65:Switching FFmpeg/libav multimedia libraries to Packman Essentials..."
-run_zypper_retry 65 zypper --gpg-auto-import-keys --no-refresh dup --from packman-slowroll --allow-vendor-change --allow-downgrade --auto-agree-with-licenses || true
+# Fallback to safe PTY conflict resolver only if non-interactive hit a Packman version-lag conflict
+if [[ "$RC1" -ne 0 && "$RC1" -ne 102 && "$RC1" -ne 103 && "$RC1" -ne 7 ]]; then
+    echo "PROGRESS:45:Resolving Packman/Slowroll codec version alignment safely..."
+    run_zypper_retry 45 zypper --gpg-auto-import-keys --no-refresh in --oldpackage --allow-vendor-change --auto-agree-with-licenses \
+        "${CODEC_REPOS[@]}" "${CORE_PKGS[@]}" 2>&1 | tee -a "$LOG_FILE"
+    RC1=${PIPESTATUS[0]}
+fi
+
+echo "PROGRESS:65:Switching remaining FFmpeg/libav multimedia libraries to Packman Essentials..."
+run_zypper_retry 65 zypper --gpg-auto-import-keys --no-refresh dup --from packman-slowroll --allow-vendor-change --allow-downgrade --auto-agree-with-licenses \
+    "${CODEC_REPOS[@]}" 2>&1 | tee -a "$LOG_FILE" || true
 
 echo "PROGRESS:85:Installing optional Cisco OpenH264 browser/media extras (best-effort)..."
 wait_for_zypper_lock 85 || true
 OPT_SKIPPED=0
 for opt_pkg in mozilla-openh264 gstreamer-plugin-openh264; do
-    if ! zypper --non-interactive --gpg-auto-import-keys --no-refresh in --auto-agree-with-licenses "$opt_pkg" >/dev/null 2>&1; then
-        echo "[*] Skipping optional ${opt_pkg} (upstream dependency lag; Packman FFmpeg/libav already covers H.264/HEVC/AAC)."
+    if ! zypper --non-interactive --gpg-auto-import-keys --no-refresh in --auto-agree-with-licenses \
+        --repo openh264 --repo slowroll-update --repo slowroll-oss "$opt_pkg" >> "$LOG_FILE" 2>&1; then
+        echo "[*] Skipping optional ${opt_pkg} (upstream dependency lag; Packman FFmpeg/libav already covers H.264/HEVC/AAC)." | tee -a "$LOG_FILE"
         OPT_SKIPPED=1
     fi
 done
@@ -6160,7 +6196,7 @@ fi
 
 if [[ -n "$IM_CMD" ]]; then
     "$IM_CMD" -size 720x120 "xc:${BG_COLOR}" \
-        -fill "#c084fc" -gravity north -pointsize 36 -annotate +0+10 "${DISTRO_NAME} ${DISTRO_VERSION}" \
+        -fill "#c084fc" -gravity north -pointsize 36 -annotate +0+10 "${DISTRO_NAME}" \
         -fill "${TEXT_COLOR}" -gravity north -pointsize 17 -annotate +0+62 "${DISTRO_TAGLINE}" \
         -fill "${TEXT_COLOR}" -gravity north -pointsize 13 -annotate +0+94 "Initializing installer..." \
         "PNG32:${PLY_THEME_DIR}/title.png"
@@ -6276,7 +6312,7 @@ mkdir -p "$OS_PLY_DIR" "${OVERLAY_DIR}/etc/plymouth" "${OVERLAY_DIR}/etc/dracut.
 cp -a "${PLY_THEME_DIR}/." "$OS_PLY_DIR/"
 if [[ -n "$IM_CMD" ]]; then
     "$IM_CMD" -size 720x105 "xc:${BG_COLOR}" \
-        -fill "#c084fc" -gravity north -pointsize 36 -annotate +0+12 "${DISTRO_NAME} ${DISTRO_VERSION}" \
+        -fill "#c084fc" -gravity north -pointsize 36 -annotate +0+12 "${DISTRO_NAME}" \
         -fill "${TEXT_COLOR}" -gravity north -pointsize 17 -annotate +0+64 "${DISTRO_TAGLINE}" \
         "PNG32:${OS_PLY_DIR}/title.png"
 fi

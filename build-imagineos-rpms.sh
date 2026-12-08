@@ -113,6 +113,7 @@ if [ -d /run/systemd/system ]; then
 fi
 " "" \
     "etc/systemd/system/vboxadd-service.service.d/10-virtualbox-only.conf" \
+    "etc/systemd/user/app-vboxclient@autostart.service.d/10-virtualbox-only.conf" \
     "usr/local/sbin/imagineos-boot-optimizer.sh" \
     "usr/local/sbin/imagineos-hardware-tuning.sh" \
     "usr/local/sbin/imagineos-setup-secureboot.sh" \
@@ -215,6 +216,7 @@ fi
     "etc/systemd/resolved.conf.d/10-imagineos-dns.conf" \
     "etc/systemd/system/systemd-resolved.service.d/10-imagineos-after-local-fs.conf" \
     "usr/share/plasma/look-and-feel/org.imagineos.desktop/contents/splash/Splash.qml" \
+    "usr/share/plymouth/themes/imagineos/title.png" \
     "etc/NetworkManager/conf.d/20-imagineos-privacy-dns.conf" \
     "etc/xdg/PlasmaUserFeedback" \
     "etc/skel/.config/PlasmaUserFeedback" \
