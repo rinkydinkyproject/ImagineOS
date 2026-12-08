@@ -170,7 +170,7 @@ if [ -d /run/systemd/system ]; then
     fi
 fi
 " \
-    "%triggerin -- openSUSE-release, branding-openSUSE, distribution-logos-openSUSE-Tumbleweed, distribution-logos-openSUSE-Slowroll, distribution-logos-openSUSE-Aeon, grub2-branding-openSUSE, grub2-branding-upstream, plymouth-branding-openSUSE, plymouth-branding-upstream, sddm-qt6, sddm-branding-openSUSE, sddm-qt6-branding-openSUSE, plasma6-sddm-theme-openSUSE, wallpaper-branding-openSUSE, desktop-data-openSUSE, yast2-theme, yast2-qt-branding-openSUSE, cockpit-ws, euro-office-euro-office
+    "%triggerin -- openSUSE-release, branding-openSUSE, distribution-logos-openSUSE-Tumbleweed, distribution-logos-openSUSE-Slowroll, distribution-logos-openSUSE-Aeon, grub2-branding-openSUSE, grub2-branding-upstream, plymouth-branding-openSUSE, plymouth-branding-upstream, sddm-qt6, sddm-branding-openSUSE, sddm-qt6-branding-openSUSE, plasma6-sddm-theme-openSUSE, wallpaper-branding-openSUSE, desktop-data-openSUSE, yast2-theme, yast2-qt-branding-openSUSE, yast2-network, cockpit-ws, euro-office-euro-office
 [ -x /usr/local/sbin/imagineos-reapply-branding.sh ] && /usr/local/sbin/imagineos-reapply-branding.sh >/dev/null 2>&1 || true
 " \
     "usr/share/imagineos/branding" \

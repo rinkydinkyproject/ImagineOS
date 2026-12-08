@@ -459,7 +459,7 @@ systemctl enable tailscaled.service 2>/dev/null || true
 systemctl disable rustdesk.service 2>/dev/null || true
 systemctl enable cockpit.socket 2>/dev/null || true
 if command -v flatpak >/dev/null 2>&1; then
-    flatpak override --system --filesystem=xdg-config/gtk-4.0:ro --filesystem=xdg-config/gtk-3.0:ro --env=GTK_THEME=Breeze-Dark 2>/dev/null || true
+    flatpak override --system --filesystem=xdg-config/gtk-4.0:ro --filesystem=xdg-config/gtk-3.0:ro --unset-env=GTK_THEME 2>/dev/null || true
 fi
 systemctl enable irqbalance.service 2>/dev/null || true
 systemctl enable fstrim.timer 2>/dev/null || true

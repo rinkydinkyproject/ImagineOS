@@ -2221,7 +2221,31 @@ GTK_SET_EOF
 cp -f "${OVERLAY_DIR}/etc/skel/.config/gtk-3.0/settings.ini" "${OVERLAY_DIR}/etc/skel/.config/gtk-4.0/settings.ini"
 
 cat <<'GTK4_CSS_EOF' > "${OVERLAY_DIR}/etc/skel/.config/gtk-4.0/gtk.css"
-/* ImagineOS Unified Dark-Purple Theme for GTK4 & Libadwaita Apps */
+/* ImagineOS Unified Dark-Purple Theme for GTK4 & Libadwaita 1.6/1.7+ Apps (Bazaar, Baobab, Gear Lever, Flatpaks) */
+:root {
+    --accent-bg-color: #7c3aed;
+    --accent-fg-color: #ffffff;
+    --accent-color: #c084fc;
+    --window-bg-color: #1e1e2e;
+    --window-fg-color: #cdd6f4;
+    --view-bg-color: #181825;
+    --view-fg-color: #cdd6f4;
+    --headerbar-bg-color: #161128;
+    --headerbar-fg-color: #e9d5ff;
+    --headerbar-border-color: rgba(192, 132, 252, 0.22);
+    --sidebar-bg-color: #161128;
+    --sidebar-fg-color: #cdd6f4;
+    --secondary-sidebar-bg-color: #141024;
+    --card-bg-color: #241d3a;
+    --card-fg-color: #cdd6f4;
+    --dialog-bg-color: #1e1834;
+    --dialog-fg-color: #cdd6f4;
+    --popover-bg-color: #1e1834;
+    --popover-fg-color: #cdd6f4;
+    --shade-color: rgba(10, 6, 20, 0.45);
+}
+
+/* Legacy GTK4 named color fallbacks */
 @define-color accent_bg_color #7c3aed;
 @define-color accent_fg_color #ffffff;
 @define-color accent_color #c084fc;
@@ -6203,6 +6227,11 @@ if [[ -f "${VAULT}/yast2/style.qss" ]]; then
         rm -f "${ydir}/logo.svg" 2>/dev/null || true
     done
 fi
+# Hide YaST Network Settings module (networking is managed by NetworkManager; RPM kept for yast2-installation compatibility)
+if [[ -f /usr/share/applications/YaST2/org.opensuse.yast.LAN.desktop ]]; then
+    grep -q '^NoDisplay=' /usr/share/applications/YaST2/org.opensuse.yast.LAN.desktop         && sed -i 's/^NoDisplay=.*/NoDisplay=true/' /usr/share/applications/YaST2/org.opensuse.yast.LAN.desktop         || echo 'NoDisplay=true' >> /usr/share/applications/YaST2/org.opensuse.yast.LAN.desktop
+    grep -q '^Hidden=' /usr/share/applications/YaST2/org.opensuse.yast.LAN.desktop         && sed -i 's/^Hidden=.*/Hidden=true/' /usr/share/applications/YaST2/org.opensuse.yast.LAN.desktop         || echo 'Hidden=true' >> /usr/share/applications/YaST2/org.opensuse.yast.LAN.desktop
+fi
 
 # 8. Cockpit Web Console (cockpit-ws overwrites opensuse/suse/default on updates)
 if [[ -f "${VAULT}/cockpit/branding.css" ]]; then
@@ -6232,6 +6261,10 @@ if [[ -f "${VAULT}/gtk-3.0/gtk.css" && -f "${VAULT}/gtk-4.0/gtk.css" ]]; then
             [[ -n "$u_owner" ]] && chown -R "$u_owner" "${uhome}/.config/${gver}" 2>/dev/null || true
         done
     done
+    # Grant Flatpaks (Bazaar, Gear Lever, etc.) read access to gtk-4.0/gtk-3.0 CSS without forcing GTK_THEME over libadwaita
+    if command -v flatpak >/dev/null 2>&1; then
+        flatpak override --system --filesystem=xdg-config/gtk-4.0:ro --filesystem=xdg-config/gtk-3.0:ro --unset-env=GTK_THEME >/dev/null 2>&1 || true
+    fi
 fi
 
 # 9. Euro-Office Purple Dark Theme
