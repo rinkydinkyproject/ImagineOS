@@ -121,7 +121,8 @@ done
 " "" \
     "etc/zypp/repos.d" \
     "etc/zypp/zypp.conf.d/10-imagineos-speed.conf" \
-    "etc/pki/imagineos-gpg"
+    "etc/pki/imagineos-gpg" \
+    "usr/local/sbin/imagineos-configure-repos.sh"
 
 build_pkg "imagineos-tools" \
     "ImagineOS Desktop Launchers and App Helpers (Cockpit PWA, BentoPDF, AM-GUI, Bazaar)" \

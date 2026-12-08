@@ -47,6 +47,13 @@ KIWI_SLOWROLL_UPDATE_PRIO="80"
 PROBE_ROOT="$(mktemp -d /tmp/kiwi-selfheal-XXXXXX)"
 mkdir -p "${PROBE_ROOT}/etc/zypp/repos.d"
 cat <<PROBE_REPOS > "${PROBE_ROOT}/etc/zypp/repos.d/probe.repo"
+[imagineos]
+enabled=1
+autorefresh=1
+baseurl=https://rinkydinkyproject.github.io/imagineos-repo/
+gpgcheck=0
+priority=75
+
 [slowroll-oss]
 enabled=1
 autorefresh=1
@@ -161,6 +168,11 @@ cat <<XML_EOF > "${KIWI_DIR}/config.xml"
         <user password="${LIVE_PASSWORD:-imagineos}" pwdformat="plain" home="/home/${LIVE_USER}" name="${LIVE_USER}"
               groups="users,wheel,video,audio" realname="${LIVE_USER_REALNAME}"/>
     </users>
+
+    <!-- 0. Official ImagineOS Repository (Priority 75) -->
+    <repository type="rpm-md" alias="imagineos" imageinclude="true" priority="75">
+        <source path="https://rinkydinkyproject.github.io/imagineos-repo/"/>
+    </repository>
 
     <!-- 1. Official openSUSE Slowroll Repositories -->
     <repository type="rpm-md" alias="slowroll-oss" imageinclude="true" priority="99">

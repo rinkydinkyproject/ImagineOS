@@ -4767,6 +4767,11 @@ write_repo "zerotier"             "ZeroTier"                                    
 write_repo "amd-rocm"             "AMD ROCm Compute"                             "https://repo.radeon.com/rocm/zyp/latest/main/"                                                 115 "amd-rocm.key"
 write_repo "nvidia-cuda"          "NVIDIA CUDA Toolkit"                          "https://developer.download.nvidia.com/compute/cuda/repos/opensuse15/x86_64/"                   115 "nvidia-cuda.key"
 
+# Skip rpm --import when generating staging overlay files as non-root (--files-only)
+if [ "${2:-}" = "--files-only" ]; then
+    exit 0
+fi
+
 # Pre-import ALL cached repository GPG public keys into RPM DB so Myrlyn & zypper NEVER prompt to trust keys!
 if [ -d "$GPG_DIR" ]; then
     for k in "${GPG_DIR}"/*.key; do
@@ -4780,6 +4785,7 @@ if [ -d "$GPG_DIR" ]; then
 fi
 REPO_CFG_EOF
 chmod +x "${OVERLAY_DIR}/usr/local/sbin/imagineos-configure-repos.sh"
+"${OVERLAY_DIR}/usr/local/sbin/imagineos-configure-repos.sh" "${OVERLAY_DIR}" --files-only
 
 # Official libzypp refresh & download speed tuning (drop-in; generous 180s transfer timeout prevents mid-download aborts!)
 mkdir -p "${OVERLAY_DIR}/etc/zypp/zypp.conf.d"
