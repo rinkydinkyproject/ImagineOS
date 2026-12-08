@@ -5320,13 +5320,17 @@ CAL_MOD="${CAL_DIR}/modules"
 mkdir -p "$CAL_BRAND" "$CAL_MOD" "${OVERLAY_DIR}/usr/local/bin"
 
 cp "${GRUB_BOOT_DIR}/logo.png" "${CAL_BRAND}/logo.png"
-cp "${GRUB_BOOT_DIR}/background.png" "${CAL_BRAND}/welcome.png"
+if [[ -n "$IM_CMD" && -f "${SRC_LOGO_ICON:-}" ]]; then
+    "$IM_CMD" "$SRC_LOGO_ICON" -resize 280x280 -background none "PNG32:${CAL_BRAND}/welcome.png"
+else
+    cp "${GRUB_BOOT_DIR}/logo.png" "${CAL_BRAND}/welcome.png"
+fi
 
 cat <<INNER_EOF > "${CAL_BRAND}/branding.desc"
 ---
 componentName: ${DISTRO_ID}
 welcomeStyleCalamares: false
-welcomeExpandingLogo: true
+welcomeExpandingLogo: false
 windowExpanding: normal
 windowSize: 960px,640px
 windowPlacement: center
@@ -5368,10 +5372,16 @@ import calamares.slideshow 1.0
 
 Presentation {
     id: presentation
-    width: 800
-    height: 450
+
+    // Full-viewport dark background directly inside Presentation (overrides Slide.qml 90%x70% inset so zero white border appears!)
+    Rectangle {
+        anchors.fill: parent
+        color: "${BG_COLOR}"
+        z: -1
+    }
 
     Slide {
+        anchors.fill: parent
         Rectangle {
             anchors.fill: parent
             color: "${BG_COLOR}"
@@ -5380,14 +5390,14 @@ Presentation {
                 spacing: 16
                 Image {
                     source: "logo.png"
-                    width: 128
-                    height: 128
+                    width: 160
+                    height: 160
                     anchors.horizontalCenter: parent.horizontalCenter
                     fillMode: Image.PreserveAspectFit
                 }
                 Text {
                     text: "Welcome to ${DISTRO_NAME} ${DISTRO_VERSION}"
-                    color: "${ACCENT_COLOR}"
+                    color: "#c084fc"
                     font.pixelSize: 26
                     font.bold: true
                     anchors.horizontalCenter: parent.horizontalCenter
