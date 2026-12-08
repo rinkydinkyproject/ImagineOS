@@ -131,7 +131,8 @@ exit 0
   <bootloader>
     <loader_type>grub2-efi</loader_type>
     <global>
-      <append>splash splash=silent quiet nowatchdog loglevel=0 systemd.show_status=false rd.udev.log_level=3 vt.global_cursor_default=0 security=${KERNEL_SECURITY} mitigations=auto ${KERNEL_VT_ARGS}</append>
+      <secure_boot>true</secure_boot>
+      <append>splash splash=silent quiet nowatchdog nmi_watchdog=0 preempt=full loglevel=0 systemd.show_status=false rd.udev.log_level=3 vt.global_cursor_default=0 security=${KERNEL_SECURITY} mitigations=auto ${KERNEL_VT_ARGS}</append>
       <distributor>${DISTRO_NAME} ${DISTRO_VERSION}</distributor>
       <gfxbackground>/boot/grub2/themes/${DISTRO_ID}/background.png</gfxbackground>
       <gfxmode>1920x1080,auto</gfxmode>
@@ -191,7 +192,9 @@ ${REMOVE_XML}    </remove-packages>
         <interpreter>shell</interpreter>
         <source><![CDATA[#!/bin/bash
 if [ ! -d /sys/firmware/efi ] && [ -f /tmp/profile/autoinst.xml ]; then
-    sed "s|<loader_type>grub2-efi</loader_type>|<loader_type>grub2</loader_type>|" /tmp/profile/autoinst.xml > /tmp/profile/modified.xml
+    sed -e "s|<loader_type>grub2-efi</loader_type>|<loader_type>grub2</loader_type>|" \
+        -e "/<secure_boot>true<\/secure_boot>/d" \
+        /tmp/profile/autoinst.xml > /tmp/profile/modified.xml
 fi
 ]]></source>
       </script>
@@ -317,10 +320,17 @@ for uh in /home/*; do
     fi
 done
 
-# 2. Configure ALL 43 pre-trusted Core + Tier 1-3 repositories with conflict-free priorities & import GPG keys
+# 2. Configure ALL 44 pre-trusted Core + Tier 1-3 repositories with conflict-free priorities & import GPG keys
 if [ -x /usr/local/sbin/imagineos-configure-repos.sh ]; then
     /usr/local/sbin/imagineos-configure-repos.sh / || true
 fi
+# Strip stale offline DVD/USB/Ventoy installation media .repo entries so zypper never prompts for install media
+for _rf in /etc/zypp/repos.d/*.repo; do
+    [ -f "\$_rf" ] || continue
+    if grep -qiE '^\s*baseurl\s*=\s*(cd|dvd|hd|iso):|dm-name-ventoy|imagineos-local' "\$_rf" 2>/dev/null; then
+        rm -f "\$_rf" 2>/dev/null || true
+    fi
+done
 
 # 3. Lock Firefox, LibreOffice, OnlyOffice, and Discover offline (no network refresh!)
 zypper --no-refresh --non-interactive addlock ${LOCK_LIST} || true
@@ -505,7 +515,7 @@ if [ -f /etc/default/grub ]; then
     fi
     if ! grep -q "systemd.show_status=false" /etc/default/grub; then
         sed -i '/^GRUB_CMDLINE_LINUX_DEFAULT=/d' /etc/default/grub
-        echo 'GRUB_CMDLINE_LINUX_DEFAULT="splash splash=silent quiet nowatchdog loglevel=0 systemd.show_status=false rd.udev.log_level=3 vt.global_cursor_default=0 security=${KERNEL_SECURITY} mitigations=auto ${KERNEL_VT_ARGS}"' >> /etc/default/grub
+        echo 'GRUB_CMDLINE_LINUX_DEFAULT="splash splash=silent quiet nowatchdog nmi_watchdog=0 preempt=full loglevel=0 systemd.show_status=false rd.udev.log_level=3 vt.global_cursor_default=0 security=${KERNEL_SECURITY} mitigations=auto ${KERNEL_VT_ARGS}"' >> /etc/default/grub
         NEED_MKCFG=1
     fi
     if [ "\$NEED_MKCFG" = "1" ] || ! grep -q "${DISTRO_VERSION}" /boot/grub2/grub.cfg 2>/dev/null; then

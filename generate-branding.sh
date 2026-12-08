@@ -654,6 +654,14 @@ cat <<'APPLY_UPD_EOF' > "${OVERLAY_DIR}/usr/local/sbin/imagineos-apply-updates.s
 #!/usr/bin/env bash
 set -uo pipefail
 
+# Auto-remove stale offline installation-media repos (DVD/USB/Ventoy hd:/, cd:/, dvd:/, iso:/)
+for _rf in /etc/zypp/repos.d/*.repo; do
+    [[ -f "$_rf" ]] || continue
+    if grep -qiE '^\s*baseurl\s*=\s*(cd|dvd|hd|iso):|dm-name-ventoy|imagineos-local' "$_rf" 2>/dev/null; then
+        rm -f "$_rf" 2>/dev/null || true
+    fi
+done
+
 SOLUTIONS=""
 DO_REFRESH=0
 for arg in "$@"; do
@@ -789,6 +797,14 @@ chmod +x "${OVERLAY_DIR}/usr/local/sbin/imagineos-apply-updates.sh"
 cat <<'REFRESH_UPD_EOF' > "${OVERLAY_DIR}/usr/local/sbin/imagineos-refresh-repos.sh"
 #!/usr/bin/env bash
 set -uo pipefail
+
+# Auto-remove stale offline installation-media repos (DVD/USB/Ventoy hd:/, cd:/, dvd:/, iso:/)
+for _rf in /etc/zypp/repos.d/*.repo; do
+    [[ -f "$_rf" ]] || continue
+    if grep -qiE '^\s*baseurl\s*=\s*(cd|dvd|hd|iso):|dm-name-ventoy|imagineos-local' "$_rf" 2>/dev/null; then
+        rm -f "$_rf" 2>/dev/null || true
+    fi
+done
 
 if [[ "${1:-}" == "--check-conflicts" ]]; then
     python3 - <<'PYCONFLICT'
@@ -3052,17 +3068,44 @@ chmod 644 "${OVERLAY_DIR}/etc/profile.d/imagineos-prompt.sh"
 
 # Universal Desktop & Gaming Performance Tuning (Safe on AMD, Intel, NVIDIA, Laptops & VMs)
 cat <<'SYSCTL_EOF' > "${OVERLAY_DIR}/etc/sysctl.d/99-imagineos-tuning.conf"
-# ImagineOS Desktop & Gaming Responsiveness Tuning
-vm.swappiness = 10
+# ImagineOS Universal Desktop & Gaming Responsiveness Tuning (Intel + AMD)
+vm.swappiness = 100
+vm.page-cluster = 0
 vm.vfs_cache_pressure = 100
+vm.watermark_boost_factor = 0
+vm.watermark_scale_factor = 125
+vm.dirty_background_bytes = 67108864
+vm.dirty_bytes = 268435456
 vm.max_map_count = 2147483642
 fs.inotify.max_user_watches = 4194304
 fs.inotify.max_user_instances = 4096
 fs.inotify.max_queued_events = 65536
 kernel.split_lock_mitigate = 0
+kernel.nmi_watchdog = 0
 net.core.default_qdisc = fq
 net.ipv4.tcp_congestion_control = bbr
+net.ipv4.tcp_fastopen = 3
+net.core.rmem_max = 16777216
+net.core.wmem_max = 16777216
 SYSCTL_EOF
+
+# Auto-load native Linux ntsync kernel driver for Wine/Proton gaming (Intel + AMD)
+mkdir -p "${OVERLAY_DIR}/etc/modules-load.d" "${OVERLAY_DIR}/etc/udev/rules.d" "${OVERLAY_DIR}/etc/tmpfiles.d"
+cat <<'NTSYNC_MOD_EOF' > "${OVERLAY_DIR}/etc/modules-load.d/imagineos-ntsync.conf"
+ntsync
+NTSYNC_MOD_EOF
+
+cat <<'NTSYNC_UDEV_EOF' > "${OVERLAY_DIR}/etc/udev/rules.d/60-imagineos-ntsync.rules"
+KERNEL=="ntsync", MODE="0660", TAG+="uaccess"
+NTSYNC_UDEV_EOF
+
+# Enable Multi-Gen LRU (MGLRU) page reclaim & madvise Transparent Huge Pages (Intel + AMD)
+cat <<'KMM_TMPFILES_EOF' > "${OVERLAY_DIR}/etc/tmpfiles.d/imagineos-kernel-tuning.conf"
+w /sys/kernel/mm/lru_gen/enabled - - - - y
+w /sys/kernel/mm/lru_gen/min_ttl_ms - - - - 1000
+w /sys/kernel/mm/transparent_hugepage/enabled - - - - madvise
+w /sys/kernel/mm/transparent_hugepage/defrag - - - - defer+madvise
+KMM_TMPFILES_EOF
 
 # ImagineOS Security & Network Hardening (gaming-, Flatpak-, Proton VPN-, and Tailscale-safe!)
 cat <<'SEC_SYSCTL_EOF' > "${OVERLAY_DIR}/etc/sysctl.d/99-imagineos-security.conf"
@@ -3150,7 +3193,8 @@ set -uo pipefail
 GRUB_FILE="/etc/default/grub"
 [ -f "$GRUB_FILE" ] || exit 0
 
-EXTRA_PARAMS=("nowatchdog")
+# Universal Intel + AMD low-latency preemption & zero PMU watchdog overhead
+EXTRA_PARAMS=("nowatchdog" "nmi_watchdog=0" "preempt=full")
 
 IS_VM=0
 if systemd-detect-virt -q 2>/dev/null; then
@@ -3158,22 +3202,33 @@ if systemd-detect-virt -q 2>/dev/null; then
 fi
 
 if [ "$IS_VM" -eq 0 ]; then
-    # Universal bare-metal low-latency NVMe & USB audio/input responsiveness
-    EXTRA_PARAMS+=(
-        "nvme_core.default_ps_max_latency_us=0"
-        "usbcore.autosuspend=-1"
-        "snd_usb_audio.lowlatency=0"
-        "snd_usb_audio.implicit_fb=1"
-    )
-
-    # Detect portable/laptop chassis (DMI chassis_type: 8,9,10,11,14,30,31,32) so laptops retain full sleep/battery life
+    # Detect portable/laptop chassis (DMI chassis_type: 8,9,10,11,14,30,31,32) so laptops retain cool thermals & battery life
     CHASSIS="$(cat /sys/class/dmi/id/chassis_type 2>/dev/null || echo 3)"
     IS_LAPTOP=0
     case "$CHASSIS" in
         8|9|10|11|14|30|31|32) IS_LAPTOP=1 ;;
     esac
 
-    # AMD CPU detection
+    # Universal bare-metal USB audio stability
+    EXTRA_PARAMS+=(
+        "snd_usb_audio.lowlatency=0"
+        "snd_usb_audio.implicit_fb=1"
+    )
+
+    # Desktop-only zero-latency NVMe & USB power tuning (laptops keep APST & USB autosuspend for battery/thermals)
+    if [ "$IS_LAPTOP" -eq 0 ]; then
+        EXTRA_PARAMS+=(
+            "nvme_core.default_ps_max_latency_us=0"
+            "usbcore.autosuspend=-1"
+        )
+    fi
+
+    # Intel CPU detection (zero impact on AMD)
+    if grep -qi "GenuineIntel" /proc/cpuinfo 2>/dev/null; then
+        EXTRA_PARAMS+=("intel_pstate=active")
+    fi
+
+    # AMD CPU detection (zero impact on Intel)
     if grep -qi "AuthenticAMD" /proc/cpuinfo 2>/dev/null; then
         EXTRA_PARAMS+=("amd_pstate=active")
         if [ "$IS_LAPTOP" -eq 0 ]; then
@@ -3191,8 +3246,8 @@ if [ "$IS_VM" -eq 0 ]; then
     if command -v lspci >/dev/null 2>&1; then
         GPU_LINES="$(lspci -nn 2>/dev/null | grep -iE 'VGA|3D|Display' || true)"
         if grep -qi '\[1002:' <<< "$GPU_LINES"; then
-            # AMD GPU: unlock full overdrive/fan/power management
-            EXTRA_PARAMS+=("amdgpu.ppfeaturemask=0xffffffff")
+            # AMD GPU: safe overdrive/fan/power mask (preserves RDNA3/4 laptop PSR/GFXOFF stability)
+            EXTRA_PARAMS+=("amdgpu.ppfeaturemask=0xfffd7fff")
         fi
         if grep -qi '\[10de:' <<< "$GPU_LINES"; then
             # NVIDIA GPU: Wayland KMS & Plymouth framebuffer support
@@ -3414,6 +3469,47 @@ cat <<'CODECS_APPLY_EOF' > "${OVERLAY_DIR}/usr/local/sbin/imagineos-install-code
 #!/usr/bin/env bash
 set -uo pipefail
 
+# Strip stale offline install-media repos before touching zypper
+for _rf in /etc/zypp/repos.d/*.repo; do
+    [[ -f "$_rf" ]] || continue
+    if grep -qiE '^\s*baseurl\s*=\s*(cd|dvd|hd|iso):|dm-name-ventoy|imagineos-local' "$_rf" 2>/dev/null; then
+        rm -f "$_rf" 2>/dev/null || true
+    fi
+done
+
+# Wait cleanly if another zypper / PackageKit / update-notifier holds /var/run/zypp.pid (prevents exit code 7!)
+wait_for_zypper_lock() {
+    local pct="${1:-8}"
+    local max_wait=180
+    local waited=0
+    local announced=0
+    while [[ "$waited" -lt "$max_wait" ]]; do
+        local pid=""
+        if [[ -f /var/run/zypp.pid ]]; then
+            pid="$(cat /var/run/zypp.pid 2>/dev/null | tr -dc '0-9')"
+        fi
+        if [[ -z "$pid" || ! -d "/proc/${pid}" ]]; then
+            if [[ "$announced" -eq 1 ]]; then
+                echo "PROGRESS:${pct}:Background package manager finished — resuming codec setup..."
+            fi
+            return 0
+        fi
+        local proc_name
+        proc_name="$(cat "/proc/${pid}/comm" 2>/dev/null || echo "zypper")"
+        if [[ "$announced" -eq 0 ]]; then
+            echo "PROGRESS:${pct}:Another package manager (${proc_name}) is running — waiting to resume..."
+            echo "[*] Waiting for ${proc_name} (PID ${pid}) to release the package manager lock..."
+            announced=1
+        elif (( waited % 10 == 0 )); then
+            echo "PROGRESS:${pct}:Still waiting for ${proc_name} to finish (${waited}s)..."
+        fi
+        sleep 2
+        waited=$((waited + 2))
+    done
+    echo "[!] Timed out waiting for background package manager lock after ${max_wait}s."
+    return 7
+}
+
 # Helper: run zypper interactively inside a PTY and automatically choose SAFE non-breaking
 # solutions whenever Packman lags 1 patch behind Slowroll (e.g. FFmpeg 8.1.2 vs 8.1.3).
 # Parses FULL multi-line Solution blocks and NEVER chooses "break ..." or "deinstallation of ...".
@@ -3524,23 +3620,52 @@ sys.exit(proc.wait())
 PYCODEC
 }
 
+run_zypper_retry() {
+    local pct="$1"
+    shift
+    local attempt=1
+    local rc=0
+    while [[ "$attempt" -le 5 ]]; do
+        wait_for_zypper_lock "$pct" || return 7
+        run_zypper_safe "$@"
+        rc=$?
+        if [[ "$rc" -ne 7 ]]; then
+            return "$rc"
+        fi
+        echo "PROGRESS:${pct}:Package manager busy (attempt ${attempt}/5) — waiting to retry..."
+        sleep 3
+        attempt=$((attempt + 1))
+    done
+    return "$rc"
+}
+
+wait_for_zypper_lock 8 || exit 7
 echo "PROGRESS:10:Refreshing Packman Essentials & OpenH264 repositories..."
-zypper --non-interactive --gpg-auto-import-keys refresh packman-slowroll openh264 slowroll-update slowroll-oss 2>&1 || true
+for _ref_try in 1 2 3; do
+    zypper --non-interactive --gpg-auto-import-keys refresh packman-slowroll openh264 slowroll-update slowroll-oss 2>&1
+    _ref_rc=$?
+    [[ "$_ref_rc" -ne 7 ]] && break
+    wait_for_zypper_lock 10 || break
+done
 
 echo "PROGRESS:35:Installing VLC & GStreamer multimedia codecs from Packman Essentials..."
-run_zypper_safe zypper --gpg-auto-import-keys --no-refresh in --oldpackage --allow-vendor-change --auto-agree-with-licenses \
+run_zypper_retry 35 zypper --gpg-auto-import-keys --no-refresh in --oldpackage --allow-vendor-change --auto-agree-with-licenses \
     vlc-codecs gstreamer-plugins-libav gstreamer-plugins-ugly
 RC1=$?
 
 echo "PROGRESS:65:Switching FFmpeg/libav multimedia libraries to Packman Essentials..."
-run_zypper_safe zypper --gpg-auto-import-keys --no-refresh dup --from packman-slowroll --allow-vendor-change --allow-downgrade --auto-agree-with-licenses || true
+run_zypper_retry 65 zypper --gpg-auto-import-keys --no-refresh dup --from packman-slowroll --allow-vendor-change --allow-downgrade --auto-agree-with-licenses || true
 
 echo "PROGRESS:85:Installing optional Cisco OpenH264 browser/media extras (best-effort)..."
+wait_for_zypper_lock 85 || true
+OPT_SKIPPED=0
 for opt_pkg in mozilla-openh264 gstreamer-plugin-openh264; do
     if ! zypper --non-interactive --gpg-auto-import-keys --no-refresh in --auto-agree-with-licenses "$opt_pkg" >/dev/null 2>&1; then
         echo "[*] Skipping optional ${opt_pkg} (upstream dependency lag; Packman FFmpeg/libav already covers H.264/HEVC/AAC)."
+        OPT_SKIPPED=1
     fi
 done
+[[ "$OPT_SKIPPED" -eq 1 ]] && echo "OPT_SKIPPED:1"
 
 if rpm -q vlc-codecs >/dev/null 2>&1; then
     echo "PROGRESS:100:Extra media codecs installed successfully!"
@@ -3715,6 +3840,7 @@ class CodecInstallWorker(QThread):
                 bufsize=1,
             )
             assert proc.stdout is not None
+            opt_skipped = False
             for raw in proc.stdout:
                 line = raw.rstrip("\r\n")
                 if line.startswith("PROGRESS:"):
@@ -3724,18 +3850,36 @@ class CodecInstallWorker(QThread):
                             self.progress.emit(int(parts[1]), parts[2])
                         except ValueError:
                             pass
+                elif line == "OPT_SKIPPED:1":
+                    opt_skipped = True
                 elif line.strip():
                     self.log_line.emit(line)
             rc = proc.wait()
             if rc == 0:
+                if opt_skipped:
+                    self.finished_install.emit(
+                        True,
+                        "Extra media codecs installed! (Optional OpenH264 plugin was skipped due to upstream repo availability — Packman FFmpeg already covers H.264/HEVC/AAC.)",
+                    )
+                else:
+                    self.finished_install.emit(
+                        True,
+                        "Extra media codecs installed! VLC, browsers, and media players now support H.264/HEVC/AAC.",
+                    )
+            elif rc in (126, 127):
                 self.finished_install.emit(
-                    True,
-                    "Extra media codecs installed! VLC, browsers, and media players now support H.264/HEVC/AAC.",
+                    False,
+                    "Authentication cancelled — you can install extra media codecs anytime from ImagineOS Welcome.",
+                )
+            elif rc == 7:
+                self.finished_install.emit(
+                    False,
+                    "Another package manager or background update check is still busy. Please wait a moment for it to finish, then click Install again.",
                 )
             else:
                 self.finished_install.emit(
                     False,
-                    f"Codec installation cancelled or exited with code {rc}.",
+                    f"Codec installation did not complete (exit code {rc}). Check the log details below and retry.",
                 )
         except Exception as exc:
             self.finished_install.emit(False, str(exc))
@@ -5710,7 +5854,7 @@ defaults:
     GRUB_DEFAULT: "saved"
     GRUB_DISABLE_SUBMENU: false
     GRUB_TERMINAL: "gfxterm"
-    GRUB_CMDLINE_LINUX_DEFAULT: "splash=silent quiet security=${KERNEL_SECURITY} mitigations=auto ${KERNEL_VT_ARGS}"
+    GRUB_CMDLINE_LINUX_DEFAULT: "splash=silent quiet nowatchdog nmi_watchdog=0 preempt=full security=${KERNEL_SECURITY} mitigations=auto ${KERNEL_VT_ARGS}"
     GRUB_DISTRIBUTOR: "${DISTRO_NAME} ${DISTRO_VERSION}"
     GRUB_THEME: "/boot/grub2/themes/${DISTRO_ID}/theme.txt"
     SUSE_BTRFS_SNAPSHOT_BOOTING: "false"
@@ -5737,14 +5881,50 @@ script:
     - "rpm -e --nodeps dracut-kiwi-live calamares calamares-branding-upstream calamares-lang 2>/dev/null || true"
 INNER_EOF
 
+cat <<'SB_HELPER_EOF' > "${OVERLAY_DIR}/usr/local/sbin/imagineos-setup-secureboot.sh"
+#!/usr/bin/env bash
+set -uo pipefail
+
+# Only run on UEFI systems with openSUSE shim-install available
+[[ -d /sys/firmware/efi ]] || exit 0
+SHIM_BIN="/usr/sbin/shim-install"
+[[ -x "$SHIM_BIN" ]] || SHIM_BIN="$(command -v shim-install 2>/dev/null || true)"
+[[ -n "$SHIM_BIN" && -x "$SHIM_BIN" ]] || exit 0
+
+# Persist Secure Boot bootloader settings so future grub2/shim updates preserve signed shim
+mkdir -p /etc/sysconfig
+if [[ -f /etc/sysconfig/bootloader ]]; then
+    grep -q '^LOADER_TYPE=' /etc/sysconfig/bootloader && sed -i 's|^LOADER_TYPE=.*|LOADER_TYPE="grub2-efi"|' /etc/sysconfig/bootloader || echo 'LOADER_TYPE="grub2-efi"' >> /etc/sysconfig/bootloader
+    grep -q '^SECURE_BOOT=' /etc/sysconfig/bootloader && sed -i 's|^SECURE_BOOT=.*|SECURE_BOOT="yes"|' /etc/sysconfig/bootloader || echo 'SECURE_BOOT="yes"' >> /etc/sysconfig/bootloader
+    grep -q '^UPDATE_NVRAM=' /etc/sysconfig/bootloader && sed -i 's|^UPDATE_NVRAM=.*|UPDATE_NVRAM="yes"|' /etc/sysconfig/bootloader || echo 'UPDATE_NVRAM="yes"' >> /etc/sysconfig/bootloader
+else
+    cat <<'BL_EOF' > /etc/sysconfig/bootloader
+LOADER_TYPE="grub2-efi"
+SECURE_BOOT="yes"
+UPDATE_NVRAM="yes"
+BL_EOF
+fi
+
+EFI_DIR="/boot/efi"
+[[ -d /efi/EFI ]] && EFI_DIR="/efi"
+
+# Install Microsoft-signed shim.efi + openSUSE-signed grub.efi + MokManager.efi
+# 1) Primary NVRAM boot entry (/EFI/imagineos/shim.efi)
+"$SHIM_BIN" --config-file=/boot/grub2/grub.cfg --bootloader-id=imagineos --efi-directory="$EFI_DIR" || true
+# 2) Fallback removable path (/EFI/BOOT/bootx64.efi) for strict/buggy UEFI firmware
+"$SHIM_BIN" --config-file=/boot/grub2/grub.cfg --removable --no-nvram --efi-directory="$EFI_DIR" || true
+SB_HELPER_EOF
+chmod +x "${OVERLAY_DIR}/usr/local/sbin/imagineos-setup-secureboot.sh"
+
 cat <<INNER_EOF > "${CAL_MOD}/shellprocess_post_install.conf"
 ---
 dontChroot: false
-timeout: 120
+timeout: 180
 script:
     - "/usr/local/sbin/imagineos-hardware-tuning.sh || true"
     - "sed -i 's/^SUSE_BTRFS_SNAPSHOT_BOOTING=.*/SUSE_BTRFS_SNAPSHOT_BOOTING=false/' /etc/default/grub 2>/dev/null || true"
     - "grub2-mkconfig -o /boot/grub2/grub.cfg || true"
+    - "/usr/local/sbin/imagineos-setup-secureboot.sh || true"
     - "touch /.autorelabel"
 INNER_EOF
 
@@ -6288,6 +6468,14 @@ if [[ -f "${VAULT}/gtk-3.0/gtk.css" && -f "${VAULT}/gtk-4.0/gtk.css" ]]; then
         flatpak override --system --filesystem=xdg-config/gtk-4.0:ro --filesystem=xdg-config/gtk-3.0:ro --unset-env=GTK_THEME >/dev/null 2>&1 || true
     fi
 fi
+
+# 8b. Remove stale offline DVD/USB/Ventoy installation media .repo files if present
+for _rf in /etc/zypp/repos.d/*.repo; do
+    [[ -f "$_rf" ]] || continue
+    if grep -qiE '^\s*baseurl\s*=\s*(cd|dvd|hd|iso):|dm-name-ventoy|imagineos-local' "$_rf" 2>/dev/null; then
+        rm -f "$_rf" 2>/dev/null || true
+    fi
+done
 
 # 9. Euro-Office Purple Dark Theme
 if [[ -x /usr/local/sbin/imagineos-theme-euro-office.sh ]]; then

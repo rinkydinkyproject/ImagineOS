@@ -103,13 +103,26 @@ build_pkg "imagineos-boot-optimizer" \
 systemctl daemon-reload >/dev/null 2>&1 || true
 systemctl enable imagineos-boot-optimizer.service >/dev/null 2>&1 || true
 systemctl mask NetworkManager-wait-online.service >/dev/null 2>&1 || true
+if [ -d /run/systemd/system ]; then
+    sysctl --system >/dev/null 2>&1 || true
+    systemd-tmpfiles --create /etc/tmpfiles.d/imagineos-kernel-tuning.conf >/dev/null 2>&1 || true
+    udevadm control --reload >/dev/null 2>&1 || true
+    modprobe ntsync >/dev/null 2>&1 || true
+    [ -x /usr/local/sbin/imagineos-hardware-tuning.sh ] && /usr/local/sbin/imagineos-hardware-tuning.sh >/dev/null 2>&1 || true
+fi
 " "" \
     "usr/local/sbin/imagineos-boot-optimizer.sh" \
     "usr/local/sbin/imagineos-hardware-tuning.sh" \
+    "usr/local/sbin/imagineos-setup-secureboot.sh" \
     "usr/local/bin/imagineos-boot-opt-notify" \
     "etc/systemd/system/imagineos-boot-optimizer.service" \
     "etc/systemd/journald.conf.d/10-imagineos-fastboot.conf" \
-    "etc/xdg/autostart/imagineos-boot-opt-notify.desktop"
+    "etc/xdg/autostart/imagineos-boot-opt-notify.desktop" \
+    "etc/sysctl.d/99-imagineos-tuning.conf" \
+    "etc/modules-load.d/imagineos-ntsync.conf" \
+    "etc/udev/rules.d/60-imagineos-ntsync.rules" \
+    "etc/udev/rules.d/60-imagineos-iosched.rules" \
+    "etc/tmpfiles.d/imagineos-kernel-tuning.conf"
 
 build_pkg "imagineos-repos" \
     "ImagineOS Official & Curated 3rd-Party Slowroll Repositories and GPG Keys" \
