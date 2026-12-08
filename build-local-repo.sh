@@ -57,6 +57,7 @@ $ZYP ar --priority 99 "http://download.opensuse.org/slowroll/repo/non-oss/" slow
 $ZYP ar --priority 80 "http://download.opensuse.org/update/slowroll/repo/oss/" slowroll-update
 # Packman Essentials intentionally excluded from ISO payload (offered on-demand via first-boot Media Codecs prompt)
 $ZYP ar --priority 105 "https://download.opensuse.org/repositories/games:/tools/openSUSE_Slowroll/" games-tools
+$ZYP ar --priority 75 --no-gpgcheck "https://rinkydinkyproject.github.io/imagineos-repo/" imagineos
 $ZYP ar --priority 105 --no-gpgcheck "https://rpm.librewolf.net/" librewolf
 $ZYP refresh
 
@@ -70,6 +71,11 @@ INSTALL_ARGS=(
     "pattern:selinux"
     "selinux-policy-targeted"
     "pattern:kde"
+    "imagineos-updater"
+    "imagineos-boot-optimizer"
+    "imagineos-repos"
+    "imagineos-tools"
+    "imagineos-branding-themes"
 )
 for pat in "${DISTRO_PATTERNS[@]}"; do
     INSTALL_ARGS+=("pattern:${pat}")

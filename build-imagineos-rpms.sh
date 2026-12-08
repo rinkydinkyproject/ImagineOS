@@ -151,9 +151,23 @@ build_pkg "imagineos-tools" \
 
 build_pkg "imagineos-branding-themes" \
     "ImagineOS Purple Dark System Themes & Permanent Branding Guard (OS Identity, SDDM, Plymouth, GRUB, YaST2, Cockpit, Browsers, Euro-Office)" \
-    "Requires: imagineos-tools" \
+    "Requires: imagineos-tools, firewalld, systemd-resolved" \
     "%post
 [ -x /usr/local/sbin/imagineos-reapply-branding.sh ] && /usr/local/sbin/imagineos-reapply-branding.sh >/dev/null 2>&1 || true
+systemctl enable firewalld.service systemd-resolved.service >/dev/null 2>&1 || true
+systemctl disable rustdesk.service >/dev/null 2>&1 || true
+if [ -d /run/systemd/system ]; then
+    systemctl daemon-reload >/dev/null 2>&1 || true
+    systemctl start firewalld.service >/dev/null 2>&1 || true
+    systemctl start systemd-resolved.service >/dev/null 2>&1 || true
+    systemctl stop rustdesk.service >/dev/null 2>&1 || true
+    systemctl try-restart cockpit.socket >/dev/null 2>&1 || true
+    sysctl --system >/dev/null 2>&1 || true
+    if systemctl is-active --quiet systemd-resolved.service 2>/dev/null; then
+        ln -sfn /run/systemd/resolve/stub-resolv.conf /etc/resolv.conf 2>/dev/null || true
+        systemctl reload-or-restart NetworkManager.service >/dev/null 2>&1 || true
+    fi
+fi
 " \
     "%triggerin -- openSUSE-release, branding-openSUSE, distribution-logos-openSUSE-Tumbleweed, distribution-logos-openSUSE-Slowroll, distribution-logos-openSUSE-Aeon, grub2-branding-openSUSE, grub2-branding-upstream, plymouth-branding-openSUSE, plymouth-branding-upstream, sddm-qt6, sddm-branding-openSUSE, sddm-qt6-branding-openSUSE, plasma6-sddm-theme-openSUSE, wallpaper-branding-openSUSE, desktop-data-openSUSE, yast2-theme, yast2-qt-branding-openSUSE, cockpit-ws, euro-office-euro-office
 [ -x /usr/local/sbin/imagineos-reapply-branding.sh ] && /usr/local/sbin/imagineos-reapply-branding.sh >/dev/null 2>&1 || true
@@ -172,6 +186,12 @@ build_pkg "imagineos-branding-themes" \
     "usr/share/cockpit/branding/suse" \
     "usr/share/cockpit/branding/default" \
     "etc/cockpit/cockpit.conf" \
+    "etc/systemd/system/cockpit.socket.d/10-imagineos-localhost.conf" \
+    "etc/sysctl.d/99-imagineos-security.conf" \
+    "etc/systemd/resolved.conf.d/10-imagineos-dns.conf" \
+    "etc/NetworkManager/conf.d/20-imagineos-privacy-dns.conf" \
+    "etc/xdg/PlasmaUserFeedback" \
+    "etc/skel/.config/PlasmaUserFeedback" \
     "etc/librewolf/policies/policies.json" \
     "etc/librewolf/librewolf.overrides.cfg" \
     "etc/chromium/policies/managed/imagineos-extensions.json" \

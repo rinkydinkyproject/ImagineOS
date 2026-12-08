@@ -9,6 +9,10 @@
       "summary": "Major polish pass introducing the official ImagineOS GPG-signed RPM repository, vector-crisp HD logo & wallpaper, System Updater conflict resolution, Adaptive Boot & x86-64-v3 Optimizer, patent-clean ISO media with on-demand Media Codecs installer, and cleaner repo priorities.",
       "highlights": [
         {
+          "tag": "improved",
+          "text": "Security & Privacy Hardening: enabled firewalld by default, bound Cockpit strictly to 127.0.0.1:9090, disabled RustDesk background autostart, added gaming-safe kernel/network sysctls, Wi-Fi MAC randomization, zero-telemetry KDE/Helium policies, and Cloudflare 1.1.1.1 (DoT) + DHCP DNS via systemd-resolved."
+        },
+        {
           "tag": "new",
           "text": "Added Baobab (Disk Usage Analyzer) and GNOME Disks (gnome-disk-utility) with matching ImagineOS purple-dark GTK3/GTK4/libadwaita themes."
         },
@@ -58,6 +62,10 @@
         }
       ],
       "details": [
+        "Added automatic 12-hour upstream extras refresh in fetch-extras.sh, surgical self-healing slowroll-update pass in Live ISO config.sh, and pre-registration of the 5 imagineos-* RPMs so fresh installs need minimal/zero post-install updates.",
+        "Added gaming/Flatpak/VPN-safe /etc/sysctl.d/99-imagineos-security.conf, NetworkManager privacy settings (connectivity checks disabled, Wi-Fi MAC randomization, IPv6 privacy extensions), KDE PlasmaUserFeedback=0, and Helium zero-telemetry policies.",
+        "Bound Cockpit Web Console strictly to 127.0.0.1:9090 (/etc/systemd/system/cockpit.socket.d/10-imagineos-localhost.conf) and disabled rustdesk.service background autostart.",
+        "Added firewalld (enabled by default) and systemd-resolved configured with Cloudflare 1.1.1.1/1.0.0.1 DNS-over-TLS (opportunistic) while preserving per-link DHCP DNS, Proton VPN tunnel DNS, and Tailscale MagicDNS.",
         "Upgraded imagineos-install-codecs.sh with --allow-downgrade --allow-vendor-change and an automatic safe PTY solution resolver (never picks break/deinstall) so Packman vs Slowroll FFmpeg/libav version lags (e.g. 8.1.2 vs 8.1.3) resolve cleanly.",
         "Fixed Calamares installer white background by adding stylesheet: stylesheet.qss in branding.desc, styling all QWidget/QScrollArea/QTableView containers, and exporting root KDE dark palette in imagineos-calamares-launch.",
         "Added baobab, gnome-disk-utility, gtk3-metatheme-breeze6, and gtk4-metatheme-breeze6 to distro.conf, expanded GTK3/GTK4 purple-dark CSS overrides, and synced them via imagineos-reapply-branding.sh.",

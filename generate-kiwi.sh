@@ -386,8 +386,10 @@ chmod 644 /usr/lib/os-release
 echo "${LIVE_HOSTNAME}" > /etc/hostname
 systemctl set-default graphical.target
 systemctl enable NetworkManager.service
+systemctl enable firewalld.service 2>/dev/null || true
+systemctl enable systemd-resolved.service 2>/dev/null || true
 systemctl enable tailscaled.service 2>/dev/null || true
-systemctl enable rustdesk.service 2>/dev/null || true
+systemctl disable rustdesk.service 2>/dev/null || true
 systemctl enable cockpit.socket 2>/dev/null || true
 if command -v flatpak >/dev/null 2>&1; then
     flatpak override --system --filesystem=xdg-config/gtk-4.0:ro --filesystem=xdg-config/gtk-3.0:ro --env=GTK_THEME=Breeze-Dark 2>/dev/null || true
@@ -438,8 +440,41 @@ chown -R "\${LIVE_U}:users" "\${USER_HOME}" || true
 # 8. Plymouth theme
 plymouth-set-default-theme ${DISTRO_ID} || plymouth-set-default-theme spinner || true
 
-# 9. Lock in ImagineOS branding from vault
+# 9. Surgical Live-ISO Freshness Pass: pull ALL healthy slowroll-update packages & register imagineos-* RPMs
+#    (Packman stays disabled during build so the ISO remains 100% patent-clean; temporary mid-sync locks are removed!)
+zypper --non-interactive mr -d packman-slowroll >/dev/null 2>&1 || true
+if zypper --non-interactive --gpg-auto-import-keys refresh imagineos slowroll-update slowroll-oss slowroll-non-oss openh264 games-tools games emulators multimedia-apps librewolf >/dev/null 2>&1; then
+    TEMP_LOCKS=()
+    for pass in 1 2 3; do
+        DRY_OUT="\$(zypper --non-interactive --no-refresh dup --dry-run --auto-agree-with-licenses 2>&1 || true)"
+        if ! echo "\$DRY_OUT" | grep -qi "nothing provides"; then
+            break
+        fi
+        BROKEN_PKGS="\$(echo "\$DRY_OUT" | grep -oE 'needed by the to be installed [A-Za-z0-9._+-]+' | awk '{print \$NF}' | sort -u)"
+        [[ -z "\$BROKEN_PKGS" ]] && break
+        for bpkg in \$BROKEN_PKGS; do
+            pname="\${bpkg%-*-*}"
+            if [[ -n "\$pname" && "\$pname" != "\$bpkg" ]]; then
+                echo "[Self-Heal Live dup] Temporarily skipping broken upstream candidate: \${bpkg}"
+                zypper --non-interactive addlock "\$pname" >/dev/null 2>&1 || true
+                TEMP_LOCKS+=("\$pname")
+            fi
+        done
+    done
+    zypper --non-interactive --no-refresh dup --auto-agree-with-licenses || true
+    zypper --non-interactive --no-refresh in --auto-agree-with-licenses \
+        imagineos-updater imagineos-boot-optimizer imagineos-repos imagineos-tools imagineos-branding-themes || true
+    for tlock in "\${TEMP_LOCKS[@]}"; do
+        zypper --non-interactive removelock "\$tlock" >/dev/null 2>&1 || true
+    done
+    PENDING_CNT="\$(zypper --non-interactive --no-refresh dup --dry-run 2>&1 | grep -oE '[0-9]+ packages? to upgrade' | head -n1 || echo '0 packages to upgrade')"
+    echo "[Freshness] Live ISO post-build status: \${PENDING_CNT}"
+fi
+zypper --non-interactive mr -e packman-slowroll >/dev/null 2>&1 || true
+
+# 10. Lock in ImagineOS branding from vault & enable systemd-resolved stub symlink (after all build network calls!)
 [ -x /usr/local/sbin/imagineos-reapply-branding.sh ] && /usr/local/sbin/imagineos-reapply-branding.sh || true
+ln -sfn /run/systemd/resolve/stub-resolv.conf /etc/resolv.conf
 
 exit 0
 CONFIG_SH_EOF

@@ -2515,6 +2515,14 @@ LoginTitle = ${DISTRO_NAME} System Console
 AllowUnencrypted = true
 COCKPIT_CONF_EOF
 
+# Bind Cockpit strictly to 127.0.0.1:9090 so it is NEVER exposed to LAN or public Wi-Fi!
+mkdir -p "${OVERLAY_DIR}/etc/systemd/system/cockpit.socket.d"
+cat <<'COCKPIT_LOCAL_EOF' > "${OVERLAY_DIR}/etc/systemd/system/cockpit.socket.d/10-imagineos-localhost.conf"
+[Socket]
+ListenStream=
+ListenStream=127.0.0.1:9090
+COCKPIT_LOCAL_EOF
+
 if [[ -s "${LOGO_PNG:-}" ]]; then
     cp -f "${LOGO_PNG}" "${OVERLAY_DIR}/usr/share/cockpit/branding/${DISTRO_ID}/logo.png"
     cp -f "${LOGO_PNG}" "${OVERLAY_DIR}/usr/share/cockpit/branding/${DISTRO_ID}/apple-touch-icon.png"
@@ -3029,6 +3037,70 @@ kernel.split_lock_mitigate = 0
 net.core.default_qdisc = fq
 net.ipv4.tcp_congestion_control = bbr
 SYSCTL_EOF
+
+# ImagineOS Security & Network Hardening (gaming-, Flatpak-, Proton VPN-, and Tailscale-safe!)
+cat <<'SEC_SYSCTL_EOF' > "${OVERLAY_DIR}/etc/sysctl.d/99-imagineos-security.conf"
+# Hide kernel pointers and dmesg from unprivileged processes
+kernel.kptr_restrict = 1
+kernel.dmesg_restrict = 1
+
+# Restrict ptrace to direct parent processes (blocks password-manager memory snooping; Steam/Proton/debuggers work normally)
+kernel.yama.ptrace_scope = 1
+
+# Protect /tmp against symlink, hardlink, FIFO, and regular-file spoofing attacks
+fs.protected_hardlinks = 1
+fs.protected_symlinks = 1
+fs.protected_fifos = 2
+fs.protected_regular = 2
+
+# Network hardening (loose rp_filter=2 preserves Proton VPN / WireGuard / Tailscale asymmetric routing!)
+net.ipv4.conf.all.rp_filter = 2
+net.ipv4.conf.default.rp_filter = 2
+net.ipv4.conf.all.accept_redirects = 0
+net.ipv4.conf.default.accept_redirects = 0
+net.ipv6.conf.all.accept_redirects = 0
+net.ipv6.conf.default.accept_redirects = 0
+net.ipv4.conf.all.send_redirects = 0
+net.ipv4.conf.default.send_redirects = 0
+net.ipv4.conf.all.accept_source_route = 0
+net.ipv4.conf.default.accept_source_route = 0
+net.ipv6.conf.all.accept_source_route = 0
+net.ipv6.conf.default.accept_source_route = 0
+net.ipv4.tcp_syncookies = 1
+net.ipv4.tcp_rfc1337 = 1
+SEC_SYSCTL_EOF
+
+# ImagineOS Privacy & Default DNS (Cloudflare 1.1.1.1 DoT + preserves per-link DHCP DNS, Proton VPN & Tailscale MagicDNS!)
+mkdir -p "${OVERLAY_DIR}/etc/systemd/resolved.conf.d" "${OVERLAY_DIR}/etc/NetworkManager/conf.d"
+cat <<'DNS_RES_EOF' > "${OVERLAY_DIR}/etc/systemd/resolved.conf.d/10-imagineos-dns.conf"
+[Resolve]
+DNS=1.1.1.1#cloudflare-dns.com 1.0.0.1#cloudflare-dns.com 2606:4700:4700::1111#cloudflare-dns.com
+FallbackDNS=9.9.9.9#dns.quad9.net
+DNSOverTLS=opportunistic
+DNSSEC=allow-downgrade
+DNS_RES_EOF
+
+cat <<'NM_PRIV_EOF' > "${OVERLAY_DIR}/etc/NetworkManager/conf.d/20-imagineos-privacy-dns.conf"
+[main]
+dns=systemd-resolved
+
+[connectivity]
+enabled=false
+
+[device]
+wifi.scan-rand-mac-address=yes
+
+[connection]
+wifi.cloned-mac-address=stable
+ipv6.ip6-privacy=2
+NM_PRIV_EOF
+
+# Explicitly disable KDE Plasma User Feedback telemetry
+cat <<'KDE_FB_EOF' > "${OVERLAY_DIR}/etc/xdg/PlasmaUserFeedback"
+[Global]
+FeedbackLevel=0
+KDE_FB_EOF
+cp -f "${OVERLAY_DIR}/etc/xdg/PlasmaUserFeedback" "${OVERLAY_DIR}/etc/skel/.config/PlasmaUserFeedback"
 
 cat <<'ZRAM_EOF' > "${OVERLAY_DIR}/etc/systemd/zram-generator.conf"
 [zram0]
@@ -4299,6 +4371,10 @@ LW_OVR_EOF
 cat <<'CR_POL_EOF' > "${OVERLAY_DIR}/etc/chromium/policies/managed/imagineos-extensions.json"
 {
     "BrowserThemeColor": "#7c3aed",
+    "MetricsReportingEnabled": false,
+    "UrlKeyedAnonymizedDataCollectionEnabled": false,
+    "SearchSuggestEnabled": false,
+    "NetworkPredictionOptions": 2,
     "ExtensionSettings": {
         "nngceckbapebfimnlniiiahkandclblb": {
             "installation_mode": "normal_installed",

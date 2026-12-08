@@ -453,8 +453,10 @@ gtk-update-icon-cache -f /usr/share/icons/hicolor 2>/dev/null || true
 # 7. Enable graphical target, NetworkManager, performance timers/daemons, and native openSUSE display-manager-legacy -> SDDM
 systemctl set-default graphical.target || true
 systemctl enable NetworkManager.service || true
+systemctl enable firewalld.service 2>/dev/null || true
+systemctl enable systemd-resolved.service 2>/dev/null || true
 systemctl enable tailscaled.service 2>/dev/null || true
-systemctl enable rustdesk.service 2>/dev/null || true
+systemctl disable rustdesk.service 2>/dev/null || true
 systemctl enable cockpit.socket 2>/dev/null || true
 if command -v flatpak >/dev/null 2>&1; then
     flatpak override --system --filesystem=xdg-config/gtk-4.0:ro --filesystem=xdg-config/gtk-3.0:ro --env=GTK_THEME=Breeze-Dark 2>/dev/null || true
@@ -588,8 +590,9 @@ WantedBy=timers.target
 RR_TMR_EOF
 systemctl enable imagineos-repo-refresh.timer || true
 
-# 10b. Lock in ImagineOS branding from vault
+# 10b. Lock in ImagineOS branding from vault & activate systemd-resolved stub symlink
 [ -x /usr/local/sbin/imagineos-reapply-branding.sh ] && /usr/local/sbin/imagineos-reapply-branding.sh || true
+ln -sfn /run/systemd/resolve/stub-resolv.conf /etc/resolv.conf
 
 # 11. Ensure /var/lib/wtmpdb exists and apply SELinux contexts cleanly offline
 mkdir -p /var/lib/wtmpdb

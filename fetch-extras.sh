@@ -9,8 +9,17 @@ RPM_CACHE="${CACHE_DIR}/rpms"
 mkdir -p "$RPM_CACHE"
 
 REFRESH=0
+EXTRAS_MAX_AGE_SECS="${EXTRAS_MAX_AGE_SECS:-43200}"
+REFRESH_STAMP="${CACHE_DIR}/.last_refresh"
 if [[ "${1:-}" == "--refresh" ]]; then
     REFRESH=1
+elif [[ "${1:-}" != "--no-refresh" ]]; then
+    NOW_EPOCH="$(date +%s)"
+    LAST_EPOCH="$(cat "$REFRESH_STAMP" 2>/dev/null || echo 0)"
+    if [[ $(( NOW_EPOCH - LAST_EPOCH )) -ge "$EXTRAS_MAX_AGE_SECS" ]]; then
+        echo "[*] Extras cache is older than $(( EXTRAS_MAX_AGE_SECS / 3600 ))h — refreshing latest upstream extras..."
+        REFRESH=1
+    fi
 fi
 
 resolve_github_asset() {
@@ -340,3 +349,4 @@ with ThreadPoolExecutor(max_workers=24) as ex:
 os.replace(tmp, out)
 PYEOF
 fi
+date +%s > "$REFRESH_STAMP"
