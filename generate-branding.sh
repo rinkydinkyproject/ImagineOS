@@ -3388,12 +3388,17 @@ cat <<'CODECS_APPLY_EOF' > "${OVERLAY_DIR}/usr/local/sbin/imagineos-install-code
 #!/usr/bin/env bash
 set -uo pipefail
 
-# Helper: run zypper with --allow-vendor-change --allow-downgrade; if Packman lags 1 patch
-# behind Slowroll (e.g. 32-bit libavfilter11 8.1.2 vs 8.1.3), automatically pick the safe
-# non-breaking solution (vendor change / downgrade / keep obsolete — NEVER break or uninstall).
+# Helper: run zypper interactively inside a PTY and automatically choose SAFE non-breaking
+# solutions whenever Packman lags 1 patch behind Slowroll (e.g. FFmpeg 8.1.2 vs 8.1.3).
+# Parses FULL multi-line Solution blocks and NEVER chooses "break ..." or "deinstallation of ...".
 run_zypper_safe() {
     python3 - "$@" <<'PYCODEC'
-import os, pty, re, select, subprocess, sys
+import os
+import pty
+import re
+import select
+import subprocess
+import sys
 
 cmd = sys.argv[1:]
 master_fd, slave_fd = pty.openpty()
@@ -3412,7 +3417,6 @@ proc = subprocess.Popen(
 os.close(slave_fd)
 
 recent = ""
-sols = []
 try:
     while True:
         r, _, _ = select.select([master_fd], [], [], 0.25)
@@ -3425,46 +3429,60 @@ try:
                 break
             sys.stdout.write(data)
             sys.stdout.flush()
-            recent = (recent + data)[-6000:]
-
-            # Collect Solution lines from current problem block
-            for m in re.finditer(r"Solution\s+(\d+):\s*(.+)", data):
-                sols.append((m.group(1), m.group(2).strip()))
+            recent = (recent + data).replace("\r\n", "\n")[-12000:]
 
             if re.search(r"Choose from above solutions by number", recent, re.IGNORECASE):
-                chosen = None
-                # Priority order: 1) vendor change / downgrade / install from Packman, 2) keep obsolete, 3) do not install optional
-                # NEVER pick "break ..." or "deinstallation of ..."
-                parsed = list(re.finditer(r"Solution\s+(\d+):\s*([^\r\n]+)", recent))
-                # Only look at solutions after the last "Problem:" header
                 last_prob = recent.rfind("Problem:")
                 tail = recent[last_prob:] if last_prob >= 0 else recent
-                cand = [(m.group(1), m.group(2).strip()) for m in re.finditer(r"Solution\s+(\d+):\s*([^\r\n]+)", tail)]
+                cand = [
+                    (m.group(1), " ".join(m.group(2).split()))
+                    for m in re.finditer(
+                        r"Solution\s+(\d+):(.*?)(?=\n\s*Solution\s+\d+:|\n\s*Choose from above|\Z)",
+                        tail,
+                        re.DOTALL,
+                    )
+                ]
 
                 def is_safe(desc: str) -> bool:
                     low = desc.lower()
                     return ("break " not in low) and ("deinstallation of" not in low)
 
+                def refuses_core_codec(desc: str) -> bool:
+                    low = desc.lower()
+                    return (
+                        "do not install vlc-codecs" in low
+                        or "do not install gstreamer-plugins-libav" in low
+                        or "do not install gstreamer-plugins-ugly" in low
+                    )
+
+                chosen = None
+                # 1) Best: downgrade / vendor change / Packman replacement (without refusing core codecs)
                 for num, desc in cand:
                     low = desc.lower()
-                    if is_safe(desc) and ("vendor change" in low or "downgrade" in low or "install " in low):
-                        chosen = num
-                        break
+                    if is_safe(desc) and not refuses_core_codec(desc) and "do not install" not in low:
+                        if any(k in low for k in ("vendor change", "downgrade", "packman", "replacing", "following actions")):
+                            chosen = num
+                            break
+                # 2) Second: keep obsolete/existing version (e.g. 32-bit libavfilter11 waiting on Packman rebuild)
                 if not chosen:
                     for num, desc in cand:
                         low = desc.lower()
-                        if is_safe(desc) and ("keep obsolete" in low or "keep " in low):
+                        if is_safe(desc) and not refuses_core_codec(desc) and ("keep obsolete" in low or "keep " in low):
                             chosen = num
                             break
+                # 3) Third: any safe solution that does not refuse core codecs
                 if not chosen:
                     for num, desc in cand:
-                        if is_safe(desc):
+                        if is_safe(desc) and not refuses_core_codec(desc):
                             chosen = num
                             break
+
                 reply = (chosen or "c") + "\n"
                 os.write(master_fd, reply.encode("ascii"))
                 recent = ""
-                sols.clear()
+            elif re.search(r"trust temporarily, or trust always\?", recent, re.IGNORECASE):
+                os.write(master_fd, b"a\n")
+                recent = ""
             elif re.search(r"Continue\?\s*\[y/n", recent, re.IGNORECASE):
                 os.write(master_fd, b"y\n")
                 recent = ""
@@ -3483,13 +3501,20 @@ PYCODEC
 echo "PROGRESS:10:Refreshing Packman Essentials & OpenH264 repositories..."
 zypper --non-interactive --gpg-auto-import-keys refresh packman-slowroll openh264 slowroll-update slowroll-oss 2>&1 || true
 
-echo "PROGRESS:35:Installing VLC, GStreamer & OpenH264 multimedia codecs..."
-run_zypper_safe zypper --no-refresh in --oldpackage --allow-vendor-change --auto-agree-with-licenses \
-    vlc-codecs gstreamer-plugins-libav gstreamer-plugins-ugly gstreamer-plugin-openh264
+echo "PROGRESS:35:Installing VLC & GStreamer multimedia codecs from Packman Essentials..."
+run_zypper_safe zypper --gpg-auto-import-keys --no-refresh in --oldpackage --allow-vendor-change --auto-agree-with-licenses \
+    vlc-codecs gstreamer-plugins-libav gstreamer-plugins-ugly
 RC1=$?
 
-echo "PROGRESS:70:Switching FFmpeg/libav multimedia libraries to Packman Essentials..."
-run_zypper_safe zypper --no-refresh dup --from packman-slowroll --allow-vendor-change --allow-downgrade --auto-agree-with-licenses || true
+echo "PROGRESS:65:Switching FFmpeg/libav multimedia libraries to Packman Essentials..."
+run_zypper_safe zypper --gpg-auto-import-keys --no-refresh dup --from packman-slowroll --allow-vendor-change --allow-downgrade --auto-agree-with-licenses || true
+
+echo "PROGRESS:85:Installing optional Cisco OpenH264 browser/media extras (best-effort)..."
+for opt_pkg in mozilla-openh264 gstreamer-plugin-openh264; do
+    if ! zypper --non-interactive --gpg-auto-import-keys --no-refresh in --auto-agree-with-licenses "$opt_pkg" >/dev/null 2>&1; then
+        echo "[*] Skipping optional ${opt_pkg} (upstream dependency lag; Packman FFmpeg/libav already covers H.264/HEVC/AAC)."
+    fi
+done
 
 if rpm -q vlc-codecs >/dev/null 2>&1; then
     echo "PROGRESS:100:Extra media codecs installed successfully!"
