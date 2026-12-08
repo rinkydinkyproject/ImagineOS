@@ -578,12 +578,16 @@ systemctl enable imagineos-flathub.service || true
 cat <<'RR_SVC_EOF' > /etc/systemd/system/imagineos-repo-refresh.service
 [Unit]
 Description=ImagineOS Background Zypper Metadata Refresh
-After=network-online.target
+After=network-online.target imagineos-boot-optimizer.service
 Wants=network-online.target
+ConditionPathExists=!/run/overlay/rootfsbase
+ConditionPathExists=!/run/rootfsbase
 
 [Service]
 Type=oneshot
-ExecStart=/usr/bin/zypper --non-interactive --gpg-auto-import-keys refresh
+ExecStart=/usr/local/sbin/imagineos-bg-repo-refresh.sh
+Nice=10
+IOSchedulingClass=idle
 RR_SVC_EOF
 
 cat <<'RR_TMR_EOF' > /etc/systemd/system/imagineos-repo-refresh.timer
@@ -591,7 +595,7 @@ cat <<'RR_TMR_EOF' > /etc/systemd/system/imagineos-repo-refresh.timer
 Description=Refresh ImagineOS repository metadata periodically
 
 [Timer]
-OnBootSec=45s
+OnBootSec=5min
 OnUnitActiveSec=6h
 Persistent=true
 

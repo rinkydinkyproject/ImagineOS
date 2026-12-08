@@ -3140,7 +3140,9 @@ net.ipv4.tcp_rfc1337 = 1
 SEC_SYSCTL_EOF
 
 # ImagineOS Privacy & Default DNS (Cloudflare 1.1.1.1 DoT + preserves per-link DHCP DNS, Proton VPN & Tailscale MagicDNS!)
-mkdir -p "${OVERLAY_DIR}/etc/systemd/resolved.conf.d" "${OVERLAY_DIR}/etc/NetworkManager/conf.d"
+mkdir -p "${OVERLAY_DIR}/etc/systemd/resolved.conf.d" "${OVERLAY_DIR}/etc/NetworkManager/conf.d" \
+         "${OVERLAY_DIR}/etc/systemd/system/systemd-resolved.service.d" \
+         "${OVERLAY_DIR}/etc/systemd/system/vboxadd-service.service.d"
 cat <<'DNS_RES_EOF' > "${OVERLAY_DIR}/etc/systemd/resolved.conf.d/10-imagineos-dns.conf"
 [Resolve]
 DNS=1.1.1.1#cloudflare-dns.com 1.0.0.1#cloudflare-dns.com 2606:4700:4700::1111#cloudflare-dns.com
@@ -3148,6 +3150,75 @@ FallbackDNS=9.9.9.9#dns.quad9.net
 DNSOverTLS=opportunistic
 DNSSEC=allow-downgrade
 DNS_RES_EOF
+
+# Wait for Btrfs /usr/local subvolume mount so systemd-resolved never fails reading config on boot
+cat <<'RESOLVED_ORDER_EOF' > "${OVERLAY_DIR}/etc/systemd/system/systemd-resolved.service.d/10-imagineos-after-local-fs.conf"
+[Unit]
+After=local-fs.target
+RESOLVED_ORDER_EOF
+
+# Only run VirtualBox Guest Additions service inside Oracle VirtualBox VMs (clean 0 failures on bare metal/KVM)
+cat <<'VBOX_COND_EOF' > "${OVERLAY_DIR}/etc/systemd/system/vboxadd-service.service.d/10-virtualbox-only.conf"
+[Unit]
+ConditionVirtualization=oracle
+VBOX_COND_EOF
+
+# Lock-safe background zypper metadata refresh (runs after first-boot optimizer and skips cleanly if zypper is busy)
+cat <<'BG_REFRESH_EOF' > "${OVERLAY_DIR}/usr/local/sbin/imagineos-bg-repo-refresh.sh"
+#!/usr/bin/env bash
+set -uo pipefail
+
+# Strip stale offline DVD/USB/Ventoy installation media .repo files if present
+for _rf in /etc/zypp/repos.d/*.repo; do
+    [[ -f "$_rf" ]] || continue
+    if grep -qiE '^\s*baseurl\s*=\s*(cd|dvd|hd|iso):|dm-name-ventoy|imagineos-local' "$_rf" 2>/dev/null; then
+        rm -f "$_rf" 2>/dev/null || true
+    fi
+done
+
+# Skip cleanly (exit 0) if another zypper/PackageKit/boot-optimizer instance currently holds the lock
+if [[ -f /var/run/zypp.pid ]]; then
+    _pid="$(cat /var/run/zypp.pid 2>/dev/null | tr -dc '0-9')"
+    if [[ -n "$_pid" && -d "/proc/${_pid}" ]]; then
+        exit 0
+    fi
+fi
+
+/usr/bin/zypper --non-interactive --gpg-auto-import-keys refresh
+rc=$?
+# Exit 7 = ZYPPER_EXIT_ZYPP_LOCKED (transient lock race) -> treat as clean skip
+[[ "$rc" -eq 7 ]] && exit 0
+exit "$rc"
+BG_REFRESH_EOF
+chmod +x "${OVERLAY_DIR}/usr/local/sbin/imagineos-bg-repo-refresh.sh"
+
+cat <<'RR_SVC_EOF' > "${OVERLAY_DIR}/etc/systemd/system/imagineos-repo-refresh.service"
+[Unit]
+Description=ImagineOS Background Zypper Metadata Refresh
+After=network-online.target imagineos-boot-optimizer.service
+Wants=network-online.target
+ConditionPathExists=!/run/overlay/rootfsbase
+ConditionPathExists=!/run/rootfsbase
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/imagineos-bg-repo-refresh.sh
+Nice=10
+IOSchedulingClass=idle
+RR_SVC_EOF
+
+cat <<'RR_TMR_EOF' > "${OVERLAY_DIR}/etc/systemd/system/imagineos-repo-refresh.timer"
+[Unit]
+Description=Refresh ImagineOS repository metadata periodically
+
+[Timer]
+OnBootSec=5min
+OnUnitActiveSec=6h
+Persistent=true
+
+[Install]
+WantedBy=timers.target
+RR_TMR_EOF
 
 cat <<'NM_PRIV_EOF' > "${OVERLAY_DIR}/etc/NetworkManager/conf.d/20-imagineos-privacy-dns.conf"
 [main]
@@ -3280,7 +3351,7 @@ done
 if [ "$CHANGED" -eq 1 ] && [ -n "$CURRENT_LINE" ]; then
     sed -i '/^GRUB_CMDLINE_LINUX_DEFAULT=/d' "$GRUB_FILE"
     printf '%s\n' "$CURRENT_LINE" >> "$GRUB_FILE"
-    grub2-mkconfig -o /boot/grub2/grub.cfg || true
+    flock -w 120 /run/imagineos-grub.lock grub2-mkconfig -o /boot/grub2/grub.cfg || true
 fi
 HWTUNE_EOF
 chmod +x "${OVERLAY_DIR}/usr/local/sbin/imagineos-hardware-tuning.sh"
@@ -5373,7 +5444,7 @@ Rectangle {
 
             Text {
                 anchors.horizontalCenter: parent.horizontalCenter
-                text: "${DISTRO_NAME} ${DISTRO_VERSION}"
+                text: "${DISTRO_NAME}"
                 color: "#c084fc"
                 font.pixelSize: 30
                 font.bold: true
@@ -6411,7 +6482,7 @@ if [[ -f /etc/default/grub ]]; then
           && command -v grub2-mkconfig >/dev/null 2>&1; then
         if ! grep -qF "${IMAGINEOS_GRUB_DISTRIBUTOR}" /boot/grub2/grub.cfg 2>/dev/null; then
             echo "[ImagineOS] Updating GRUB boot menu to ${IMAGINEOS_GRUB_DISTRIBUTOR}..."
-            if grub2-mkconfig -o /boot/grub2/grub.cfg >/dev/null 2>&1; then
+            if flock -w 120 /run/imagineos-grub.lock grub2-mkconfig -o /boot/grub2/grub.cfg >/dev/null 2>&1; then
                 if command -v restorecon >/dev/null 2>&1 && selinuxenabled 2>/dev/null; then
                     restorecon -F /boot/grub2/grub.cfg >/dev/null 2>&1 || true
                 fi

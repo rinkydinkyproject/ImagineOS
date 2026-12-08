@@ -108,9 +108,11 @@ if [ -d /run/systemd/system ]; then
     systemd-tmpfiles --create /etc/tmpfiles.d/imagineos-kernel-tuning.conf >/dev/null 2>&1 || true
     udevadm control --reload >/dev/null 2>&1 || true
     modprobe ntsync >/dev/null 2>&1 || true
+    (systemd-detect-virt 2>/dev/null | grep -qi oracle) || systemctl reset-failed vboxadd-service.service >/dev/null 2>&1 || true
     [ -x /usr/local/sbin/imagineos-hardware-tuning.sh ] && /usr/local/sbin/imagineos-hardware-tuning.sh >/dev/null 2>&1 || true
 fi
 " "" \
+    "etc/systemd/system/vboxadd-service.service.d/10-virtualbox-only.conf" \
     "usr/local/sbin/imagineos-boot-optimizer.sh" \
     "usr/local/sbin/imagineos-hardware-tuning.sh" \
     "usr/local/sbin/imagineos-setup-secureboot.sh" \
@@ -131,11 +133,19 @@ build_pkg "imagineos-repos" \
 for k in /etc/pki/imagineos-gpg/*.key; do
     [ -s \"\$k\" ] && rpm --import \"\$k\" >/dev/null 2>&1 || true
 done
+if [ -d /run/systemd/system ]; then
+    systemctl daemon-reload >/dev/null 2>&1 || true
+    systemctl enable imagineos-repo-refresh.timer >/dev/null 2>&1 || true
+    systemctl reset-failed imagineos-repo-refresh.service >/dev/null 2>&1 || true
+fi
 " "" \
     "etc/zypp/repos.d" \
     "etc/zypp/zypp.conf.d/10-imagineos-speed.conf" \
     "etc/pki/imagineos-gpg" \
-    "usr/local/sbin/imagineos-configure-repos.sh"
+    "usr/local/sbin/imagineos-configure-repos.sh" \
+    "usr/local/sbin/imagineos-bg-repo-refresh.sh" \
+    "etc/systemd/system/imagineos-repo-refresh.service" \
+    "etc/systemd/system/imagineos-repo-refresh.timer"
 
 build_pkg "imagineos-tools" \
     "ImagineOS Desktop Launchers and App Helpers (Cockpit PWA, BentoPDF, AM-GUI, Bazaar)" \
@@ -173,7 +183,7 @@ systemctl disable rustdesk.service >/dev/null 2>&1 || true
 if [ -d /run/systemd/system ]; then
     systemctl daemon-reload >/dev/null 2>&1 || true
     systemctl start firewalld.service >/dev/null 2>&1 || true
-    systemctl start systemd-resolved.service >/dev/null 2>&1 || true
+    systemctl restart systemd-resolved.service >/dev/null 2>&1 || true
     systemctl stop rustdesk.service >/dev/null 2>&1 || true
     systemctl try-restart cockpit.socket >/dev/null 2>&1 || true
     sysctl --system >/dev/null 2>&1 || true
@@ -203,6 +213,8 @@ fi
     "etc/systemd/system/cockpit.socket.d/10-imagineos-localhost.conf" \
     "etc/sysctl.d/99-imagineos-security.conf" \
     "etc/systemd/resolved.conf.d/10-imagineos-dns.conf" \
+    "etc/systemd/system/systemd-resolved.service.d/10-imagineos-after-local-fs.conf" \
+    "usr/share/plasma/look-and-feel/org.imagineos.desktop/contents/splash/Splash.qml" \
     "etc/NetworkManager/conf.d/20-imagineos-privacy-dns.conf" \
     "etc/xdg/PlasmaUserFeedback" \
     "etc/skel/.config/PlasmaUserFeedback" \
