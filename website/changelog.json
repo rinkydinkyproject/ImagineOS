@@ -1,11 +1,11 @@
 {
-  "updated_at": "2026-12-07",
+  "updated_at": "2026-12-13",
   "releases": [
     {
-      "version": "0.9-2026.12.07",
-      "date": "2026-12-07",
-      "status": "Next Beta Update (In Testing \u00b7 Live in imagineos-repo)",
-      "badge": "upcoming",
+      "version": "0.9-2026.12.13-1044",
+      "date": "2026-12-13",
+      "status": "Latest Published Release",
+      "badge": "latest",
       "summary": "Major polish pass introducing the official ImagineOS GPG-signed RPM repository, vector-crisp HD logo & wallpaper, System Updater conflict resolution, Adaptive Boot & x86-64-v3 Optimizer, patent-clean ISO media with on-demand Media Codecs installer, and cleaner repo priorities.",
       "highlights": [
         {
@@ -80,13 +80,15 @@
         "Created native PyQt6 imagineos-install-codecs (--first-boot autostart + permanent Application Menu entry) backed by Polkit org.imagineos.codecs.install.",
         "Replaced single-package Mesa guard with a generic 3-pass zypper dry-run self-healing probe in build-local-repo.sh and generate-kiwi.sh (never writes locks to installed systems).",
         "Refined Cockpit login branding.css to display 'Log in with your ImagineOS Login.' and 'ImagineOS System Console' without modifying upstream HTML/JS."
-      ]
+      ],
+      "release_url": "https://github.com/rinkydinkyproject/ImagineOS/releases/tag/v0.9-2026.12.13-1044",
+      "archive_url": "https://archive.org/details/imagineos-0-9-2026-12-13-1044"
     },
     {
       "version": "0.9-2026.12.06-2337",
       "date": "2026-12-06",
-      "status": "Latest Published Release (0.9 Beta)",
-      "badge": "latest",
+      "status": "Published Release",
+      "badge": "archive",
       "release_url": "https://github.com/rinkydinkyproject/ImagineOS/releases/tag/v0.9-2026.12.06-2337",
       "archive_url": "https://archive.org/details/imagineos-0-9-2026-12-06-2337",
       "summary": "First public ImagineOS 0.9 Beta release featuring verified DVD-USB (offline YaST) and Live + Calamares ISOs with unified Purple Dark theming across desktop, browsers, office, Cockpit, and utilities.",
