@@ -420,6 +420,9 @@ echo "root:${LIVE_PASSWORD:-imagineos}" | chpasswd || true
 if getent group gamemode >/dev/null 2>&1; then
     usermod -aG gamemode "\$LIVE_U" || true
 fi
+if getent group vboxsf >/dev/null 2>&1; then
+    usermod -aG vboxsf "\$LIVE_U" || true
+fi
 
 mkdir -p /etc/sudoers.d
 cat <<SUDO_EOF > /etc/sudoers.d/live-user

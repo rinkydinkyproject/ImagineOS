@@ -293,6 +293,9 @@ if [ -s "\${STAGE_DIR}/imagineos_username" ]; then
     if getent group gamemode >/dev/null 2>&1; then
         EXTRA_GROUPS="\${EXTRA_GROUPS},gamemode"
     fi
+    if (systemd-detect-virt --vm 2>/dev/null | grep -qi oracle) && getent group vboxsf >/dev/null 2>&1; then
+        EXTRA_GROUPS="\${EXTRA_GROUPS},vboxsf"
+    fi
 
     if ! id "\$NEW_USER" >/dev/null 2>&1; then
         useradd -m -s /bin/bash -G "\$EXTRA_GROUPS" -c "\$NEW_FULLNAME" "\$NEW_USER" || true

@@ -3271,6 +3271,15 @@ cat <<'HWTUNE_EOF' > "${OVERLAY_DIR}/usr/local/sbin/imagineos-hardware-tuning.sh
 #!/usr/bin/env bash
 set -uo pipefail
 
+# Inside Oracle VirtualBox VMs, grant regular desktop users access to auto-mounted Shared Folders (/media/sf_*)
+if (systemd-detect-virt --vm 2>/dev/null | grep -qi oracle) && getent group vboxsf >/dev/null 2>&1; then
+    while IFS=: read -r _u _ _uid _ _ _ _sh; do
+        if [ "${_uid:-0}" -ge 1000 ] && [ "${_uid:-0}" -lt 65534 ] && [[ "$_sh" != *nologin && "$_sh" != *false ]]; then
+            id -nG "$_u" 2>/dev/null | grep -qw vboxsf || usermod -aG vboxsf "$_u" 2>/dev/null || true
+        fi
+    done < /etc/passwd
+fi
+
 GRUB_FILE="/etc/default/grub"
 [ -f "$GRUB_FILE" ] || exit 0
 
