@@ -343,17 +343,24 @@ if [[ -n "$SOURCEFORGE_DEST" && -n "$SF_PROJECT" ]]; then
     SF_PROJECT_URL="https://sourceforge.net/projects/${SF_PROJECT}/files/releases/${RELEASE_TAG}/"
     if [[ "$DRY_RUN" -eq 0 ]]; then
         echo "[*] Uploading full unsplit ISO(s) to SourceForge fast mirror (${SOURCEFORGE_DEST%/}/${RELEASE_TAG}/)..."
+        SF_SFTP_OPTS="-o BatchMode=yes -o StrictHostKeyChecking=accept-new"
+        [[ -f "$SF_SSH_KEY" ]] && SF_SFTP_OPTS="-i ${SF_SSH_KEY} ${SF_SFTP_OPTS}"
+        # SourceForge FRS runs rsync 3.1.4dev (no --mkpath), so pre-create directories via sftp
+        sftp $SF_SFTP_OPTS "${SF_USER}@frs.sourceforge.net" >/dev/null 2>&1 <<SFTP_MK || true
+-mkdir /home/frs/project/${SF_PROJECT}/releases
+-mkdir /home/frs/project/${SF_PROJECT}/releases/${RELEASE_TAG}
+SFTP_MK
         SF_OK=1
         for iso in "${ISOS[@]}"; do
             base="$(basename "$iso")"
             [[ "$base" == *-DVD-x86_64.iso ]] && base="${base/-DVD-x86_64.iso/-DVD-USB-x86_64.iso}"
-            if ! rsync -avP --mkpath -e "$SF_SSH_CMD" "$iso" "${SOURCEFORGE_DEST%/}/${RELEASE_TAG}/${base}"; then
+            if ! rsync -avP -e "$SF_SSH_CMD" "$iso" "${SOURCEFORGE_DEST%/}/${RELEASE_TAG}/${base}"; then
                 SF_OK=0
                 echo "[!] Warning: SourceForge rsync failed for ${base}" >&2
             fi
         done
         if [[ "$SF_OK" -eq 1 ]]; then
-            rsync -avP --mkpath -e "$SF_SSH_CMD" \
+            rsync -avP -e "$SF_SSH_CMD" \
                 "$SUMS_FILE" "${STAGE_DIR}/SHA256SUMS.txt.asc" "${STAGE_DIR}/IMAGINEOS-RELEASE-KEY.asc" \
                 "${SOURCEFORGE_DEST%/}/${RELEASE_TAG}/" || true
             SF_UPLOADED=1
