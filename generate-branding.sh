@@ -2853,6 +2853,21 @@ Categories=System;Settings;Monitor;
 StartupNotify=true
 COCKPIT_DESK_EOF
 
+# Expose Cockpit Web Console directly inside KDE Plasma 6 System Settings -> System
+mkdir -p "${OVERLAY_DIR}/usr/share/plasma/systemsettings/externalmodules"
+cat <<'COCKPIT_KCM_EOF' > "${OVERLAY_DIR}/usr/share/plasma/systemsettings/externalmodules/imagineos-cockpit-systemsettings.desktop"
+[Desktop Entry]
+Type=Service
+Name=Cockpit Web Console
+GenericName=System Administration Console
+Comment=Manage services, storage, Btrfs snapshots, networking, and repos
+Icon=utilities-system-monitor
+Exec=/usr/local/bin/imagineos-cockpit
+X-KDE-System-Settings-Parent-Category=system-administration
+X-KDE-ServiceTypes=SystemSettingsExternalApp
+X-KDE-Weight=85
+COCKPIT_KCM_EOF
+
 # ImagineOS Purple-Accented Dark Themes for Konsole, rttx, and Interactive Bash Shells
 mkdir -p "${OVERLAY_DIR}/usr/share/konsole" \
          "${OVERLAY_DIR}/usr/share/rttx/schemes" \
@@ -7539,6 +7554,24 @@ if [[ -x /usr/local/sbin/imagineos-theme-euro-office.sh ]]; then
 fi
 
 # Restore SELinux labels if enabled (fast, targeted)
+# Ensure YaST appears cleanly under KDE Plasma 6 System Settings -> System (fixes upstream trailing space & description)
+if [ -x /sbin/yast2 ] || [ -x /usr/sbin/yast2 ]; then
+    mkdir -p /usr/share/plasma/systemsettings/externalmodules
+    cat <<'YAST_KCM_EOF' > /usr/share/plasma/systemsettings/externalmodules/YaST-systemsettings.desktop
+[Desktop Entry]
+Type=Service
+Name=YaST
+GenericName=Administrator Settings
+Comment=Manage system-wide administration settings
+Icon=yast-control-center
+Exec=/usr/bin/xdg-su -c /sbin/yast2
+X-KDE-System-Settings-Parent-Category=system-administration
+X-KDE-ServiceTypes=SystemSettingsExternalApp
+X-KDE-Weight=90
+YAST_KCM_EOF
+    chmod 644 /usr/share/plasma/systemsettings/externalmodules/YaST-systemsettings.desktop 2>/dev/null || true
+fi
+
 if command -v restorecon >/dev/null 2>&1 && selinuxenabled 2>/dev/null; then
     restorecon -F /usr/lib/os-release /etc/os-release /etc/default/grub /etc/plymouth/plymouthd.conf /etc/sddm.conf.d/zz-99-imagineos.conf /etc/xdg/kscreenlockerrc >/dev/null 2>&1 || true
 fi

@@ -163,6 +163,7 @@ build_pkg "imagineos-tools" \
     "usr/share/applications/bentopdf.desktop" \
     "usr/share/applications/artcraft-launcher.desktop" \
     "usr/share/applications/imagineos-cockpit.desktop" \
+    "usr/share/plasma/systemsettings/externalmodules/imagineos-cockpit-systemsettings.desktop" \
     "usr/share/applications/io.github.prateekmedia.appimagepool.desktop" \
     "usr/share/applications/am-gui.desktop" \
     "usr/local/bin/imagineos-welcome" \
