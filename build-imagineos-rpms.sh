@@ -98,7 +98,8 @@ build_pkg "imagineos-updater" \
 
 build_pkg "imagineos-boot-optimizer" \
     "ImagineOS Adaptive First-Boot, Hardware-Change & x86-64-v3 Optimizer" \
-    "Requires: dracut, systemd, pciutils, util-linux" \
+    "Requires: dracut, systemd, pciutils, util-linux
+Recommends: scx, ananicy-cpp, cachyos-ananicy-rules, schbench, sysbench, fio" \
     "%post
 systemctl daemon-reload >/dev/null 2>&1 || true
 systemctl enable imagineos-boot-optimizer.service >/dev/null 2>&1 || true
@@ -181,6 +182,7 @@ build_pkg "imagineos-tools" \
     "usr/local/bin/imagineos-install-options-gui" \
     "usr/local/bin/imos" \
     "usr/local/bin/imos-appimage" \
+    "usr/local/bin/imos-bench" \
     "usr/share/imagineos/docs/imagineos-guide.html" \
     "usr/share/applications/imagineos-guide.desktop"
 

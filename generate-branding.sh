@@ -3259,6 +3259,7 @@ vm.page-cluster = 0
 vm.vfs_cache_pressure = 100
 vm.watermark_boost_factor = 0
 vm.watermark_scale_factor = 125
+vm.compaction_proactiveness = 0
 vm.dirty_background_bytes = 67108864
 vm.dirty_bytes = 268435456
 vm.max_map_count = 2147483642
@@ -3288,8 +3289,9 @@ NTSYNC_UDEV_EOF
 cat <<'KMM_TMPFILES_EOF' > "${OVERLAY_DIR}/etc/tmpfiles.d/imagineos-kernel-tuning.conf"
 w /sys/kernel/mm/lru_gen/enabled - - - - y
 w /sys/kernel/mm/lru_gen/min_ttl_ms - - - - 1000
-w /sys/kernel/mm/transparent_hugepage/enabled - - - - madvise
+w /sys/kernel/mm/transparent_hugepage/enabled - - - - always
 w /sys/kernel/mm/transparent_hugepage/defrag - - - - defer+madvise
+w /sys/kernel/mm/transparent_hugepage/shmem_enabled - - - - advise
 KMM_TMPFILES_EOF
 
 # ImagineOS Security & Network Hardening (gaming-, Flatpak-, Proton VPN-, and Tailscale-safe!)
@@ -3450,9 +3452,9 @@ swap-priority = 100
 ZRAM_EOF
 
 cat <<'IOSCHED_EOF' > "${OVERLAY_DIR}/etc/udev/rules.d/60-imagineos-iosched.rules"
-# Optimal storage I/O schedulers: none for NVMe, mq-deadline for SATA SSDs, bfq for HDDs
-ACTION=="add|change", KERNEL=="nvme[0-9]n[0-9]", ATTR{queue/scheduler}="none"
-ACTION=="add|change", KERNEL=="sd[a-z]|mmcblk[0-9]*", ATTR{queue/rotational}=="0", ATTR{queue/scheduler}="mq-deadline"
+# Optimal storage I/O schedulers & low-overhead NVMe queue tuning (CachyOS parity)
+ACTION=="add|change", KERNEL=="nvme[0-9]n[0-9]", ATTR{queue/scheduler}="none", ATTR{queue/rq_affinity}="2", ATTR{queue/iostats}="0", ATTR{queue/add_random}="0"
+ACTION=="add|change", KERNEL=="sd[a-z]|mmcblk[0-9]*", ATTR{queue/rotational}=="0", ATTR{queue/scheduler}="mq-deadline", ATTR{queue/rq_affinity}="2"
 ACTION=="add|change", KERNEL=="sd[a-z]", ATTR{queue/rotational}=="1", ATTR{queue/scheduler}="bfq"
 IOSCHED_EOF
 
@@ -3475,6 +3477,7 @@ GRUB_FILE="/etc/default/grub"
 
 # Universal Intel + AMD low-latency preemption & zero PMU watchdog overhead
 EXTRA_PARAMS=("nowatchdog" "nmi_watchdog=0" "preempt=full")
+REMOVE_KEYS=()
 
 IS_VM=0
 if systemd-detect-virt -q 2>/dev/null; then
@@ -3512,13 +3515,20 @@ if [ "$IS_VM" -eq 0 ]; then
     if grep -qi "AuthenticAMD" /proc/cpuinfo 2>/dev/null; then
         EXTRA_PARAMS+=("amd_pstate=active")
         if [ "$IS_LAPTOP" -eq 0 ]; then
-            # Desktop AMD Ryzen stability fixes (prevents PCIe ASPM/port PM/C-state freezes & sensor lockouts)
-            EXTRA_PARAMS+=(
-                "pcie_port_pm=off"
-                "pcie_aspm=off"
-                "acpi_enforce_resources=lax"
-                "processor.max_cstate=1"
-            )
+            EXTRA_PARAMS+=("acpi_enforce_resources=lax")
+            # Hardware-selective Zen C-state & PCIe PM logic:
+            # - Family <= 23 (0x17: Zen 1 / Zen+ / Zen 2 — Ryzen 1000/2000/3000 & older): apply C6 idle-freeze & PCIe PM workarounds.
+            # - Family >= 25 (0x19/0x1A: Zen 3 / Zen 4 / Zen 5+ — Ryzen 5000/7000/8000/9000+): keep deep C-states enabled so Precision Boost 2 achieves full single-core turbo clocks (and strip any legacy processor.max_cstate=1).
+            AMD_FAMILY="$(awk -F: '/^cpu family/{gsub(/[^0-9]/,"",$2); print $2; exit}' /proc/cpuinfo 2>/dev/null || echo 0)"
+            if [ "${AMD_FAMILY:-0}" -ge 25 ]; then
+                REMOVE_KEYS+=("processor.max_cstate")
+            else
+                EXTRA_PARAMS+=(
+                    "pcie_port_pm=off"
+                    "pcie_aspm=off"
+                    "processor.max_cstate=1"
+                )
+            fi
         fi
     fi
 
@@ -3536,9 +3546,26 @@ if [ "$IS_VM" -eq 0 ]; then
     fi
 fi
 
-# Safely append any missing parameters to GRUB_CMDLINE_LINUX_DEFAULT (idempotent)
+# Safely update GRUB_CMDLINE_LINUX_DEFAULT (idempotent add + hardware-selective strip)
 CHANGED=0
 CURRENT_LINE="$(grep '^GRUB_CMDLINE_LINUX_DEFAULT=' "$GRUB_FILE" | tail -n 1 || true)"
+for rkey in "${REMOVE_KEYS[@]}"; do
+    if grep -qw "$rkey" <<< "$CURRENT_LINE"; then
+        CURRENT_LINE="$(python3 - "$CURRENT_LINE" "$rkey" <<'PYGRUB_RM'
+import re, sys
+line, key = sys.argv[1], sys.argv[2]
+m = re.match(r'^(GRUB_CMDLINE_LINUX_DEFAULT=)(["\x27]?)(.*?)(\2)$', line)
+if not m:
+    print(line)
+else:
+    prefix, q, body, _ = m.groups()
+    toks = [t for t in body.split() if t != key and not t.startswith(key + "=")]
+    print(f"{prefix}{q}{' '.join(toks)}{q}")
+PYGRUB_RM
+)"
+        CHANGED=1
+    fi
+done
 for param in "${EXTRA_PARAMS[@]}"; do
     key="${param%%=*}"
     if ! grep -qw "$key" <<< "$CURRENT_LINE"; then
@@ -3564,6 +3591,24 @@ if [ "$CHANGED" -eq 1 ] && [ -n "$CURRENT_LINE" ]; then
         transactional-update --non-interactive --continue grub.cfg >/dev/null 2>&1 || true
     else
         flock -w 120 /run/imagineos-grub.lock grub2-mkconfig -o /boot/grub2/grub.cfg || true
+    fi
+fi
+
+# Enable CachyOS-class sched_ext (scx_lavd --autopilot) on bare-metal first setup (never overwrites user choice)
+if [ "$IS_VM" -eq 0 ] && [ -d /run/systemd/system ] && [ -x /usr/bin/scx_lavd ] && [ -e /sys/kernel/sched_ext/state ] && [ ! -f /etc/imagineos-scx-configured ]; then
+    cat <<'SCX_DEF_EOF' > /etc/default/scx
+# Managed by ImagineOS (switch anytime via 'imos sched' or Welcome -> Quick Setup)
+SCX_SCHEDULER=scx_lavd
+SCX_FLAGS="--autopilot"
+SCX_DEF_EOF
+    touch /etc/imagineos-scx-configured
+    systemctl enable --now scx.service >/dev/null 2>&1 || true
+fi
+
+# Ensure ananicy-cpp priority daemon is active when installed (unless user explicitly masked it)
+if [ -d /run/systemd/system ] && [ -x /usr/bin/ananicy-cpp ] && [ -f /usr/lib/systemd/system/ananicy-cpp.service ]; then
+    if ! systemctl is-enabled ananicy-cpp.service 2>/dev/null | grep -qi masked; then
+        systemctl enable --now ananicy-cpp.service >/dev/null 2>&1 || true
     fi
 fi
 HWTUNE_EOF
@@ -4265,6 +4310,49 @@ case "$CMD" in
             echo "[!] imagineos-setup-secureboot.sh not found."
             exit 1
         fi
+        ;;
+
+    set-scheduler)
+        SCHED="${1:-lavd}"
+        case "$SCHED" in
+            lavd|bpfland|cosmos|flash|default|eevdf|off) ;;
+            *)
+                echo "[!] Unsupported scheduler: ${SCHED} (use: lavd, bpfland, cosmos, flash, default)"
+                exit 2
+                ;;
+        esac
+        touch /etc/imagineos-scx-configured
+        if [[ "$SCHED" == "default" || "$SCHED" == "eevdf" || "$SCHED" == "off" ]]; then
+            systemctl disable --now scx.service >/dev/null 2>&1 || true
+            echo "[+] Switched to stock Linux EEVDF CPU scheduler (scx.service disabled)."
+            exit 0
+        fi
+        if ! command -v "scx_${SCHED}" >/dev/null 2>&1; then
+            echo "[*] Installing official openSUSE scx package..."
+            if command -v transactional-update >/dev/null 2>&1 && { [[ -f /etc/imagineos-immutable ]] || ! [[ -w /usr ]]; }; then
+                transactional-update --non-interactive --continue pkg install -y scx
+                echo "[+] Installed scx in next atomic snapshot. Reboot, then run 'imos sched ${SCHED}'."
+                exit 0
+            else
+                zypper --non-interactive --no-gpg-checks in -y scx
+            fi
+        fi
+        SCX_BIN="scx_${SCHED}"
+        SCX_EXTRA=""
+        if [[ "$SCHED" == "lavd" ]]; then
+            SCX_EXTRA="--autopilot"
+        fi
+        cat <<SCX_CONF_EOF > /etc/default/scx
+# Managed by ImagineOS (switch anytime via 'imos sched' or Welcome -> Quick Setup)
+SCX_SCHEDULER=${SCX_BIN}
+SCX_FLAGS="${SCX_EXTRA}"
+SCX_CONF_EOF
+        systemctl enable scx.service >/dev/null 2>&1 || true
+        systemctl restart scx.service
+        sleep 1
+        STATE="$(cat /sys/kernel/sched_ext/state 2>/dev/null || echo unknown)"
+        OPS="$(cat /sys/kernel/sched_ext/root/ops 2>/dev/null || echo none)"
+        echo "[+] Active CPU scheduler: ${SCX_BIN} (sched_ext state=${STATE}, ops=${OPS})"
         ;;
 
     *)
@@ -5331,6 +5419,50 @@ class WelcomeSetupWindow(QMainWindow):
         sb_lay.addLayout(sb_btns)
         t2.addWidget(sb_card)
 
+        # Card 2E: CPU Scheduler (sched_ext) & Benchmarks
+        sched_card = QFrame()
+        sched_card.setObjectName("card")
+        sc_lay = QVBoxLayout(sched_card)
+        sc_lay.setContentsMargins(16, 14, 16, 14)
+        sc_lay.setSpacing(8)
+
+        sc_top = QHBoxLayout()
+        sc_title = QLabel("CPU Scheduler (sched_ext) & Performance Benchmarks")
+        sc_title.setStyleSheet("font-size: 11.2pt; font-weight: bold; color: #e9d5ff; background: transparent;")
+        sc_top.addWidget(sc_title)
+        sc_top.addStretch(1)
+        self.scx_badge = QLabel()
+        sc_top.addWidget(self.scx_badge)
+        sc_lay.addLayout(sc_top)
+
+        sc_desc = QLabel(
+            "Switch live between CachyOS/SteamOS-class <b>sched_ext</b> eBPF CPU schedulers and stock Linux <b>EEVDF</b> "
+            "(100% Secure Boot compatible, zero reboot needed). Run <b>imos bench</b> to compare wakeup latency, CPU, memory, and NVMe I/O."
+        )
+        sc_desc.setWordWrap(True)
+        sc_desc.setTextFormat(Qt.TextFormat.RichText)
+        sc_desc.setStyleSheet("color: #c4b5e0; font-size: 9.2pt; background: transparent;")
+        sc_lay.addWidget(sc_desc)
+
+        sc_btns = QHBoxLayout()
+        sc_btns.setSpacing(8)
+        for label, key in [
+            ("scx_lavd (Gaming / Auto)", "lavd"),
+            ("scx_bpfland (Desktop)", "bpfland"),
+            ("scx_cosmos", "cosmos"),
+            ("Stock EEVDF", "default"),
+        ]:
+            b = QPushButton(label)
+            b.clicked.connect(lambda _c=False, k=key, lbl=label: self.on_set_scheduler(k, lbl))
+            sc_btns.addWidget(b)
+        bench_btn = QPushButton("Run Benchmark")
+        bench_btn.setObjectName("secondary")
+        bench_btn.clicked.connect(self.on_run_benchmark)
+        sc_btns.addWidget(bench_btn)
+        sc_btns.addStretch(1)
+        sc_lay.addLayout(sc_btns)
+        t2.addWidget(sched_card)
+
         # Shared Quick Setup output box
         self.setup_status_lbl = QLabel("")
         self.setup_status_lbl.setWordWrap(True)
@@ -5461,6 +5593,19 @@ class WelcomeSetupWindow(QMainWindow):
         self._set_badge(self.sb_badge, sb_txt, sb_tone)
         self.mok_btn.setEnabled(sb_key != "bios")
 
+        # 5. CPU Scheduler (sched_ext)
+        scx_state_p = Path("/sys/kernel/sched_ext/state")
+        scx_ops_p = Path("/sys/kernel/sched_ext/root/ops")
+        if scx_state_p.exists():
+            st = scx_state_p.read_text(encoding="utf-8", errors="ignore").strip()
+            ops = scx_ops_p.read_text(encoding="utf-8", errors="ignore").strip() if scx_ops_p.exists() else ""
+            if st == "enabled" and ops:
+                self._set_badge(self.scx_badge, f"Active: {ops}", "green")
+            else:
+                self._set_badge(self.scx_badge, "Active: EEVDF (Stock)", "amber")
+        else:
+            self._set_badge(self.scx_badge, "sched_ext unavailable", "muted")
+
     def _run_setup_action(self, args: list[str], title: str, cleanup_path: str = ""):
         if self._setup_worker is not None and self._setup_worker.isRunning():
             return
@@ -5571,6 +5716,20 @@ class WelcomeSetupWindow(QMainWindow):
 
     def on_mok_enroll(self):
         self._run_setup_action(["mok-enroll"], "Queue Secure Boot MOK Enrollment")
+
+    def on_set_scheduler(self, key: str, label: str):
+        self._run_setup_action(["set-scheduler", key], f"Switch CPU Scheduler -> {label}")
+
+    def on_run_benchmark(self):
+        konsole = shutil.which("konsole")
+        if konsole:
+            try:
+                subprocess.Popen([konsole, "--hold", "-e", "imos", "bench"], start_new_session=True)
+                return
+            except Exception:
+                pass
+        self.setup_status_lbl.setText("Run 'imos bench' in Konsole to start the performance benchmark.")
+        self.setup_status_lbl.setVisible(True)
 
     def _persist_preferences(self):
         self.state["last_seen_version"] = self.latest_ver
@@ -8297,6 +8456,10 @@ print_help() {
     echo "  imos shell                            Open an interactive transactional-update snapshot shell"
     echo "  imos apply                            Apply pending snapshot live (when supported)"
     echo ""
+    echo -e "${CYAN}Performance & Benchmarks:${RESET}"
+    echo "  imos sched [status|lavd|bpfland|cosmos|flash|default]  Show or switch live sched_ext CPU scheduler"
+    echo "  imos bench [--quick|--compare [a.json b.json]]         Run standardized latency/CPU/RAM/NVMe benchmark"
+    echo ""
     echo -e "${CYAN}ImagineOS Helpers:${RESET}"
     echo "  imos codecs | nvidia | mok | welcome | updater | guide"
     echo ""
@@ -8536,6 +8699,43 @@ case "$CMD" in
         exec /usr/local/bin/imagineos-updater "$@"
         ;;
 
+    sched|scheduler|scx)
+        SUB="${1:-status}"
+        shift || true
+        if [[ "$SUB" == "status" ]]; then
+            STATE="$(cat /sys/kernel/sched_ext/state 2>/dev/null || echo unavailable)"
+            OPS="$(cat /sys/kernel/sched_ext/root/ops 2>/dev/null || echo EEVDF)"
+            [[ "$STATE" != "enabled" || -z "$OPS" ]] && OPS="EEVDF (stock Linux scheduler)"
+            ANANICY="$(systemctl is-active ananicy-cpp.service 2>/dev/null || true)"; [[ -z "$ANANICY" ]] && ANANICY=inactive
+            THP_EN="$(cat /sys/kernel/mm/transparent_hugepage/enabled 2>/dev/null || echo n/a)"
+            THP_SH="$(cat /sys/kernel/mm/transparent_hugepage/shmem_enabled 2>/dev/null || echo n/a)"
+            MGLRU="$(cat /sys/kernel/mm/lru_gen/enabled 2>/dev/null || echo n/a)"
+            COMP="$(cat /proc/sys/vm/compaction_proactiveness 2>/dev/null || echo n/a)"
+            NTSYNC="$([ -e /dev/ntsync ] && echo loaded || echo not-loaded)"
+            GOV="$(cat /sys/devices/system/cpu/cpu0/cpufreq/scaling_governor 2>/dev/null || echo n/a)"
+            EPP="$(cat /sys/devices/system/cpu/cpu0/cpufreq/energy_performance_preference 2>/dev/null || echo n/a)"
+            AMD_FAM="$(awk -F: '/^cpu family/{gsub(/[^0-9]/,"",$2); print $2; exit}' /proc/cpuinfo 2>/dev/null || echo n/a)"
+            CSTATE="$(grep -o 'processor.max_cstate=[^ ]*' /proc/cmdline 2>/dev/null || echo unrestricted)"
+            echo -e "${PURPLE}ImagineOS Kernel & Scheduler Performance Status${RESET}"
+            echo "  Kernel         : $(uname -r)"
+            echo "  CPU Scheduler  : ${OPS} (sched_ext=${STATE})"
+            echo "  ananicy-cpp    : ${ANANICY}"
+            echo "  THP / shmem    : ${THP_EN} | shmem=${THP_SH}"
+            echo "  MGLRU / Comp   : ${MGLRU} | compaction_proactiveness=${COMP}"
+            echo "  ntsync / Gov   : ${NTSYNC} | gov=${GOV} (epp=${EPP})"
+            echo "  CPU Family/Cst : family=${AMD_FAM} | max_cstate=${CSTATE}"
+            echo ""
+            echo "Switch live: imos sched {lavd|bpfland|cosmos|flash|default}"
+            exit 0
+        fi
+        need_root "$CMD" "$SUB" "$@"
+        exec /usr/local/sbin/imagineos-setup-helper.sh set-scheduler "$SUB"
+        ;;
+
+    bench|benchmark)
+        exec /usr/local/bin/imos-bench "$@"
+        ;;
+
     guide)
         exec xdg-open /usr/share/imagineos/docs/imagineos-guide.html
         ;;
@@ -8548,6 +8748,339 @@ case "$CMD" in
 esac
 IMOS_CLI_EOF
 chmod +x "${OVERLAY_DIR}/usr/local/bin/imos"
+
+cat <<'IMOS_BENCH_EOF' > "${OVERLAY_DIR}/usr/local/bin/imos-bench"
+#!/usr/bin/env python3
+"""imos-bench — Reproducible ImagineOS Kernel, Scheduler, CPU, RAM & NVMe Benchmark Suite."""
+import argparse
+import datetime
+import json
+import os
+import platform
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+from pathlib import Path
+
+OUT_DIR = Path.home() / "Benchmarks"
+
+
+def read_txt(path: str, default: str = "n/a") -> str:
+    try:
+        return Path(path).read_text(encoding="utf-8", errors="ignore").strip()
+    except Exception:
+        return default
+
+
+def run_cmd(cmd: list[str], timeout: int = 300) -> tuple[int, str]:
+    try:
+        p = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=timeout)
+        return p.returncode, p.stdout
+    except FileNotFoundError:
+        return 127, ""
+    except subprocess.TimeoutExpired:
+        return 124, "TIMEOUT"
+
+
+def collect_snapshot() -> dict:
+    cpu_model = "unknown"
+    cpu_family = "n/a"
+    try:
+        for line in Path("/proc/cpuinfo").read_text(encoding="utf-8", errors="ignore").splitlines():
+            if line.startswith("model name") and cpu_model == "unknown":
+                cpu_model = line.split(":", 1)[1].strip()
+            elif line.startswith("cpu family") and cpu_family == "n/a":
+                cpu_family = line.split(":", 1)[1].strip()
+    except Exception:
+        pass
+    scx_state = read_txt("/sys/kernel/sched_ext/state", "unavailable")
+    scx_ops = read_txt("/sys/kernel/sched_ext/root/ops", "")
+    sched = f"{scx_ops} (sched_ext)" if scx_state == "enabled" and scx_ops else "EEVDF (stock)"
+    _, ananicy = run_cmd(["systemctl", "is-active", "ananicy-cpp.service"], timeout=5)
+    cmdline = read_txt("/proc/cmdline", "")
+    m_cs = re.search(r"processor\.max_cstate=\S+", cmdline)
+    return {
+        "timestamp": datetime.datetime.now().isoformat(timespec="seconds"),
+        "hostname": platform.node(),
+        "kernel": platform.release(),
+        "cpu_model": cpu_model,
+        "cpu_family": cpu_family,
+        "cpus": os.cpu_count() or 1,
+        "scheduler": sched,
+        "ananicy_cpp": ananicy.strip() or "inactive",
+        "thp_enabled": read_txt("/sys/kernel/mm/transparent_hugepage/enabled"),
+        "thp_defrag": read_txt("/sys/kernel/mm/transparent_hugepage/defrag"),
+        "thp_shmem": read_txt("/sys/kernel/mm/transparent_hugepage/shmem_enabled"),
+        "mglru": read_txt("/sys/kernel/mm/lru_gen/enabled"),
+        "ntsync": "loaded" if Path("/dev/ntsync").exists() else "not-loaded",
+        "governor": read_txt("/sys/devices/system/cpu/cpu0/cpufreq/scaling_governor"),
+        "epp": read_txt("/sys/devices/system/cpu/cpu0/cpufreq/energy_performance_preference"),
+        "max_cstate": m_cs.group(0) if m_cs else "unrestricted",
+    }
+
+
+def bench_schbench(quick: bool) -> dict:
+    if not shutil.which("schbench"):
+        return {"skipped": "install schbench (imos install schbench)"}
+    ncpu = os.cpu_count() or 2
+    m_threads = max(1, min(2, ncpu // 2))
+    workers = max(1, ncpu // m_threads)
+    dur = 8 if quick else 15
+    rc, out = run_cmd(["schbench", "-m", str(m_threads), "-t", str(workers), "-r", str(dur)], timeout=dur + 30)
+    if rc != 0:
+        return {"error": out.strip()[-200:]}
+    res = {"duration_s": dur, "msg_threads": m_threads, "workers_per_msg": workers}
+    # Parse Wakeup Latencies block
+    in_wake = False
+    for line in out.splitlines():
+        if "Wakeup Latencies" in line:
+            in_wake = True
+            continue
+        if in_wake and ("Request Latencies" in line or "RPS percentiles" in line or not line.strip()):
+            in_wake = False
+        if in_wake:
+            m = re.search(r"(50\.0|90\.0|99\.0|99\.9)th:\s*(\d+)", line)
+            if m:
+                k = "p" + m.group(1).replace(".0", "").replace(".", "_") + "_us"
+                res[k] = int(m.group(2))
+        m_rps = re.search(r"average rps:\s*([0-9.]+)", line, re.I)
+        if m_rps:
+            res["avg_rps"] = float(m_rps.group(1))
+    return res
+
+
+def bench_sysbench_cpu(quick: bool) -> dict:
+    if not shutil.which("sysbench"):
+        return {"skipped": "install sysbench (imos install sysbench)"}
+    ncpu = os.cpu_count() or 2
+    dur = 8 if quick else 15
+    rc, out = run_cmd(["sysbench", "cpu", f"--threads={ncpu}", f"--time={dur}", "--cpu-max-prime=20000", "run"])
+    if rc != 0:
+        return {"error": out.strip()[-200:]}
+    res = {"threads": ncpu, "duration_s": dur}
+    m_eps = re.search(r"events per second:\s*([0-9.]+)", out)
+    m_p95 = re.search(r"95th percentile:\s*([0-9.]+)", out)
+    if m_eps:
+        res["events_per_sec"] = float(m_eps.group(1))
+    if m_p95:
+        res["p95_ms"] = float(m_p95.group(1))
+    return res
+
+
+def bench_sysbench_threads(quick: bool) -> dict:
+    if not shutil.which("sysbench"):
+        return {"skipped": "install sysbench (imos install sysbench)"}
+    ncpu = os.cpu_count() or 2
+    dur = 6 if quick else 10
+    rc, out = run_cmd(["sysbench", "threads", f"--threads={ncpu * 2}", f"--time={dur}", "run"])
+    if rc != 0:
+        return {"error": out.strip()[-200:]}
+    res = {"threads": ncpu * 2, "duration_s": dur}
+    m_eps = re.search(r"events per second:\s*([0-9.]+)", out)
+    m_p95 = re.search(r"95th percentile:\s*([0-9.]+)", out)
+    if m_eps:
+        res["events_per_sec"] = float(m_eps.group(1))
+    if m_p95:
+        res["p95_ms"] = float(m_p95.group(1))
+    return res
+
+
+def bench_sysbench_mem(quick: bool) -> dict:
+    if not shutil.which("sysbench"):
+        return {"skipped": "install sysbench (imos install sysbench)"}
+    ncpu = os.cpu_count() or 2
+    total_sz = "16G" if quick else "32G"
+    rc, out = run_cmd([
+        "sysbench", "memory", f"--threads={ncpu}",
+        "--memory-block-size=1M", f"--memory-total-size={total_sz}", "run"
+    ])
+    if rc != 0:
+        return {"error": out.strip()[-200:]}
+    res = {"threads": ncpu, "total_size": total_sz}
+    m_mb = re.search(r"\(([0-9.]+)\s*MiB/sec\)", out)
+    if m_mb:
+        res["mib_per_sec"] = float(m_mb.group(1))
+    return res
+
+
+def bench_zstd(quick: bool) -> dict:
+    if not shutil.which("zstd"):
+        return {"skipped": "install zstd"}
+    size_mb = 128 if quick else 256
+    shm = Path("/dev/shm") if Path("/dev/shm").exists() else Path(tempfile.gettempdir())
+    payload = shm / f"imos-bench-zstd-{os.getpid()}.bin"
+    try:
+        # Deterministic compressible + mixed entropy payload in RAM (zero disk noise)
+        chunk = (b"ImagineOS-Slowroll-Kernel-Benchmark-2026-" * 1024 + bytes(range(256)) * 256)[:1024 * 1024]
+        with open(payload, "wb") as f:
+            for i in range(size_mb):
+                f.write(chunk)
+        t0 = time.perf_counter()
+        rc, out = run_cmd(["zstd", "-T0", "-3", "-c", str(payload), "-o", "/dev/null"])
+        dt = max(0.001, time.perf_counter() - t0)
+        if rc != 0:
+            return {"error": out.strip()[-200:]}
+        return {"size_mb": size_mb, "elapsed_s": round(dt, 3), "mb_per_sec": round(size_mb / dt, 1)}
+    finally:
+        try:
+            payload.unlink(missing_ok=True)
+        except Exception:
+            pass
+
+
+def bench_fio(quick: bool) -> dict:
+    if not shutil.which("fio"):
+        return {"skipped": "install fio (imos install fio)"}
+    OUT_DIR.mkdir(parents=True, exist_ok=True)
+    testfile = OUT_DIR / f".fio-test-{os.getpid()}"
+    dur = 6 if quick else 12
+    try:
+        rc, out = run_cmd([
+            "fio", "--name=randrw4k", f"--filename={testfile}",
+            "--ioengine=io_uring", "--direct=1", "--rw=randrw", "--rwmixread=70",
+            "--bs=4k", "--size=256M", "--iodepth=32", "--numjobs=1",
+            "--time_based", f"--runtime={dur}", "--group_reporting", "--output-format=json"
+        ], timeout=dur + 40)
+        if rc != 0:
+            return {"error": out.strip()[-200:]}
+        data = json.loads(out[out.find("{"):])
+        job = data["jobs"][0]
+        return {
+            "duration_s": dur,
+            "read_iops": round(job["read"]["iops"], 1),
+            "write_iops": round(job["write"]["iops"], 1),
+            "read_p99_us": round(job["read"]["clat_ns"]["percentile"].get("99.000000", 0) / 1000.0, 1),
+            "write_p99_us": round(job["write"]["clat_ns"]["percentile"].get("99.000000", 0) / 1000.0, 1),
+        }
+    except Exception as e:
+        return {"error": str(e)}
+    finally:
+        try:
+            testfile.unlink(missing_ok=True)
+        except Exception:
+            pass
+
+
+def compare_runs(files: list[Path]) -> int:
+    if len(files) < 2:
+        jsons = sorted(OUT_DIR.glob("imagineos-bench-*.json"))
+        if len(jsons) < 2:
+            print("[!] Need at least 2 saved runs in ~/Benchmarks/ to compare. Run 'imos bench' twice (e.g., before & after switching schedulers).")
+            return 1
+        a_path, b_path = jsons[-2], jsons[-1]
+    else:
+        a_path, b_path = files[0], files[1]
+
+    a = json.loads(a_path.read_text(encoding="utf-8"))
+    b = json.loads(b_path.read_text(encoding="utf-8"))
+
+    print(f"=== ImagineOS Benchmark Comparison ===")
+    print(f"Run A: {a_path.name}  [{a['snapshot']['scheduler']} | {a['snapshot']['kernel']} | {a['snapshot']['max_cstate']}]")
+    print(f"Run B: {b_path.name}  [{b['snapshot']['scheduler']} | {b['snapshot']['kernel']} | {b['snapshot']['max_cstate']}]")
+    print("")
+    rows = [
+        ("schbench wakeup p50 (us)  [lower=better]", ("schbench", "p50_us"), False),
+        ("schbench wakeup p99 (us)  [lower=better]", ("schbench", "p99_us"), False),
+        ("schbench wakeup p99.9(us) [lower=better]", ("schbench", "p99_9_us"), False),
+        ("schbench avg RPS          [higher=better]", ("schbench", "avg_rps"), True),
+        ("sysbench CPU events/sec   [higher=better]", ("sysbench_cpu", "events_per_sec"), True),
+        ("sysbench Threads ev/sec   [higher=better]", ("sysbench_threads", "events_per_sec"), True),
+        ("sysbench Memory MiB/sec   [higher=better]", ("sysbench_memory", "mib_per_sec"), True),
+        ("zstd -T0 RAM MB/sec       [higher=better]", ("zstd", "mb_per_sec"), True),
+        ("fio 4K RandRead IOPS      [higher=better]", ("fio", "read_iops"), True),
+        ("fio 4K RandWrite IOPS     [higher=better]", ("fio", "write_iops"), True),
+        ("fio 4K Read p99 (us)      [lower=better]", ("fio", "read_p99_us"), False),
+    ]
+    print(f"{'Metric':<44} {'Run A':>12} {'Run B':>12} {'Delta':>12}")
+    print("-" * 84)
+    for label, (sec, key), higher_better in rows:
+        va = a.get("results", {}).get(sec, {}).get(key)
+        vb = b.get("results", {}).get(sec, {}).get(key)
+        if va is None or vb is None:
+            continue
+        if va == 0:
+            delta_s = "n/a"
+        else:
+            pct = ((vb - va) / abs(va)) * 100.0
+            good = (pct > 0) if higher_better else (pct < 0)
+            tag = "+" if pct >= 0 else ""
+            mark = " (better)" if abs(pct) >= 0.5 and good else (" (slower)" if abs(pct) >= 0.5 else "")
+            delta_s = f"{tag}{pct:.1f}%{mark}"
+        print(f"{label:<44} {va:>12} {vb:>12} {delta_s:>12}")
+    return 0
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser(description="ImagineOS reproducible kernel & scheduler benchmark suite")
+    ap.add_argument("--quick", action="store_true", help="Fast ~45-second A/B test pass")
+    ap.add_argument("--compare", nargs="*", metavar="JSON", help="Compare last 2 runs (or 2 specified JSON files)")
+    args = ap.parse_args()
+
+    if args.compare is not None:
+        return compare_runs([Path(x) for x in args.compare])
+
+    snap = collect_snapshot()
+    mode = "quick" if args.quick else "standard"
+    print(f"=== ImagineOS Performance Benchmark ({mode}) ===")
+    print(f"  Kernel      : {snap['kernel']}")
+    print(f"  CPU         : {snap['cpu_model']} (family={snap['cpu_family']}, threads={snap['cpus']})")
+    print(f"  Scheduler   : {snap['scheduler']} | ananicy-cpp={snap['ananicy_cpp']}")
+    print(f"  Memory/MM   : THP={snap['thp_enabled']} | shmem={snap['thp_shmem']} | MGLRU={snap['mglru']} | ntsync={snap['ntsync']}")
+    print(f"  Power/Boost : gov={snap['governor']} | epp={snap['epp']} | max_cstate={snap['max_cstate']}")
+    print("")
+
+    results = {}
+    steps = [
+        ("schbench", "1/6 Scheduler wakeup latency (schbench)", bench_schbench),
+        ("sysbench_cpu", "2/6 Multi-core CPU throughput (sysbench cpu)", bench_sysbench_cpu),
+        ("sysbench_threads", "3/6 Thread contention & locking (sysbench threads)", bench_sysbench_threads),
+        ("sysbench_memory", "4/6 Memory bandwidth / THP (sysbench memory)", bench_sysbench_mem),
+        ("zstd", "5/6 In-RAM multi-thread compression (zstd -T0)", bench_zstd),
+        ("fio", "6/6 Storage 4K io_uring random I/O (fio)", bench_fio),
+    ]
+    for key, title, fn in steps:
+        print(f"[*] {title}...", flush=True)
+        res = fn(args.quick)
+        results[key] = res
+        print("    ->", ", ".join(f"{k}={v}" for k, v in res.items()), flush=True)
+
+    OUT_DIR.mkdir(parents=True, exist_ok=True)
+    stamp = datetime.datetime.now().strftime("%Y%m%d-%H%M%S")
+    jpath = OUT_DIR / f"imagineos-bench-{stamp}.json"
+    tpath = OUT_DIR / f"imagineos-bench-{stamp}.txt"
+
+    payload = {"mode": mode, "snapshot": snap, "results": results}
+    jpath.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
+
+    lines = [
+        f"ImagineOS Benchmark Report ({mode}) - {snap['timestamp']}",
+        "=" * 70,
+        f"Kernel      : {snap['kernel']}",
+        f"CPU         : {snap['cpu_model']} (family={snap['cpu_family']}, threads={snap['cpus']})",
+        f"Scheduler   : {snap['scheduler']} | ananicy-cpp={snap['ananicy_cpp']}",
+        f"Memory/MM   : THP={snap['thp_enabled']} | defrag={snap['thp_defrag']} | shmem={snap['thp_shmem']} | MGLRU={snap['mglru']}",
+        f"Power/Boost : gov={snap['governor']} | epp={snap['epp']} | max_cstate={snap['max_cstate']}",
+        "",
+    ]
+    for k, v in results.items():
+        lines.append(f"[{k}] " + ", ".join(f"{rk}={rv}" for rk, rv in v.items()))
+    tpath.write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+    print("")
+    print(f"[+] Saved report: {tpath}")
+    print(f"[+] Saved JSON  : {jpath}")
+    print("Tip: Switch scheduler with 'imos sched bpfland' (or 'imos sched default') and run 'imos bench --quick', then 'imos bench --compare'!")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
+IMOS_BENCH_EOF
+chmod +x "${OVERLAY_DIR}/usr/local/bin/imos-bench"
+
 
 mkdir -p "${OVERLAY_DIR}/usr/share/imagineos/docs" "${OVERLAY_DIR}/etc/skel/Documents"
 cat <<'IMOS_GUIDE_EOF' > "${OVERLAY_DIR}/usr/share/imagineos/docs/imagineos-guide.html"
@@ -8657,6 +9190,10 @@ imos shell             # Open an interactive transactional-update snapshot shell
 # Built-in ImagineOS helpers
 imos codecs            # Install Packman + OpenH264 Extra Media Codecs
 imos nvidia            # Auto-detect &amp; install kernel-matched NVIDIA G06 drivers
+imos sched status      # Show active sched_ext CPU scheduler, ananicy-cpp, THP &amp; C-state tuning
+imos sched lavd        # Switch live to scx_lavd (or bpfland / cosmos / flash / default)
+imos bench --quick     # Run standardized latency, CPU, memory &amp; NVMe benchmark
+imos bench --compare   # Side-by-side % delta between your last two benchmark runs
 imos mok               # Queue UEFI Secure Boot MOK enrollment (password: imagineos)
 imos welcome           # Open ImagineOS Welcome &amp; Quick Setup GUI
 imos updater           # Open ImagineOS System Updater GUI</pre>

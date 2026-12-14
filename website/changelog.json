@@ -2,6 +2,18 @@
   "updated_at": "2026-12-13",
   "releases": [
     {
+      "version": "0.9-2026.12.14",
+      "date": "2026-12-14",
+      "title": "CachyOS-Class Performance Stack (sched_ext, ananicy-cpp, THP/NVMe), Selective Zen Boost & imos CLI/Benchmarks",
+      "highlights": [
+        "Added official sched_ext BPF CPU scheduler support (scx_lavd --autopilot default on bare-metal, live-switchable via 'imos sched' or Welcome -> Quick Setup with 100% Secure Boot compatibility).",
+        "Packaged portable ananicy-cpp + CachyOS curated process priority rules (cachyos-ananicy-rules) directly in imagineos-repo.",
+        "Matched CachyOS memory & NVMe tuning: THP enabled=always + defrag=defer+madvise + shmem_enabled=advise, vm.compaction_proactiveness=0, and NVMe rq_affinity=2 / iostats=0 / add_random=0.",
+        "Hardware-selective AMD Zen C-state tuning: preserves processor.max_cstate=1 stability workarounds on Zen 1/Zen+/Zen 2 (family <= 23) while automatically removing it on Zen 3/4/5+ (family >= 25) for unrestricted Precision Boost 2 turbo clocks.",
+        "Added 'imos' unified CLI (RPMs, Immutable atomic overlays, Flatpaks, and GitHub AppImages with .upd_info auto-adoption) + 'imos bench' reproducible benchmark suite (schbench, sysbench, zstd, fio) with '--compare' A/B delta reports."
+      ]
+    },
+    {
       "version": "0.9-2026.12.13-1907",
       "date": "2026-12-13",
       "status": "Latest Published Release",
