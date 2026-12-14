@@ -6460,6 +6460,7 @@ kickoff.writeConfig("favorites", [
     "io.github.kolunmi.Bazaar.desktop",
     "io.github.prateekmedia.appimagepool.desktop",
     "imagineos-updater.desktop",
+    "imagineos-guide.desktop",
     "net.davidotek.pupgui2.desktop",
     "io.github.IllyaYalovyy.rttx.desktop",
     "org.kde.konsole.desktop",
@@ -7744,6 +7745,1010 @@ if __name__ == "__main__":
     sys.exit(0)
 INSTALL_OPTS_EOF
 chmod +x "${OVERLAY_DIR}/usr/local/bin/imagineos-install-options-gui"
+
+cat <<'IMOS_AI_EOF' > "${OVERLAY_DIR}/usr/local/bin/imos-appimage"
+#!/usr/bin/env python3
+"""ImagineOS GitHub AppImage Manager — download, register, desktop-integrate, and auto-update AppImages."""
+import hashlib
+import json
+import os
+import re
+import shutil
+import stat
+import subprocess
+import sys
+import urllib.error
+import urllib.request
+from pathlib import Path
+
+APP_DIR = Path(os.path.expanduser("~/Applications"))
+REG_FILE = Path(os.path.expanduser("~/.config/imagineos/appimages.json"))
+DESK_DIR = Path(os.path.expanduser("~/.local/share/applications"))
+USER_AGENT = "ImagineOS-imos/1.0"
+
+
+def load_registry() -> dict:
+    if REG_FILE.is_file():
+        try:
+            data = json.loads(REG_FILE.read_text(encoding="utf-8"))
+            if isinstance(data, dict) and isinstance(data.get("apps"), dict):
+                return data
+        except Exception:
+            pass
+    return {"apps": {}}
+
+
+def save_registry(reg: dict) -> None:
+    REG_FILE.parent.mkdir(parents=True, exist_ok=True)
+    REG_FILE.write_text(json.dumps(reg, indent=2) + "\n", encoding="utf-8")
+
+
+def parse_github_repo(spec: str) -> tuple[str, str] | None:
+    spec = spec.strip().rstrip("/")
+    m = re.match(r"^https?://github\.com/([^/]+)/([^/]+?)(?:\.git|/releases.*)?$", spec, re.I)
+    if m:
+        return m.group(1), m.group(2)
+    m = re.match(r"^([A-Za-z0-9_.-]+)/([A-Za-z0-9_.-]+)$", spec)
+    if m:
+        return m.group(1), m.group(2)
+    return None
+
+
+def gh_latest_release(owner: str, repo: str) -> dict:
+    url = f"https://api.github.com/repos/{owner}/{repo}/releases/latest"
+    req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT, "Accept": "application/vnd.github+json"})
+    with urllib.request.urlopen(req, timeout=20) as resp:
+        return json.loads(resp.read().decode("utf-8"))
+
+
+def pick_appimage_asset(assets: list[dict]) -> dict | None:
+    candidates = []
+    for a in assets:
+        name = str(a.get("name", ""))
+        low = name.lower()
+        if not low.endswith(".appimage"):
+            continue
+        if any(bad in low for bad in ("arm64", "aarch64", "armv7", "i386", "i686", "32bit", "riscv", "ppc64")):
+            continue
+        score = 0
+        if "x86_64" in low or "amd64" in low or "x64" in low:
+            score += 10
+        if "linux" in low:
+            score += 3
+        candidates.append((score, a))
+    if not candidates:
+        return None
+    candidates.sort(key=lambda x: x[0], reverse=True)
+    return candidates[0][1]
+
+
+def download_file(url: str, dest: Path) -> str:
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    tmp = dest.with_suffix(dest.suffix + ".part")
+    req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
+    h = hashlib.sha256()
+    with urllib.request.urlopen(req, timeout=180) as resp, open(tmp, "wb") as out:
+        total = int(resp.headers.get("Content-Length") or 0)
+        done = 0
+        while True:
+            chunk = resp.read(262144)
+            if not chunk:
+                break
+            out.write(chunk)
+            h.update(chunk)
+            done += len(chunk)
+            if total > 0 and sys.stdout.isatty():
+                pct = int(done * 100 / total)
+                sys.stdout.write(f"\r  Downloading {dest.name}: {pct}% ({done // 1048576}/{total // 1048576} MiB)")
+                sys.stdout.flush()
+    if sys.stdout.isatty():
+        sys.stdout.write("\n")
+    os.chmod(tmp, os.stat(tmp).st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
+    tmp.replace(dest)
+    return h.hexdigest()
+
+
+def write_desktop_entry(slug: str, display_name: str, app_path: Path) -> Path:
+    DESK_DIR.mkdir(parents=True, exist_ok=True)
+    desk = DESK_DIR / f"imos-appimage-{slug}.desktop"
+    desk.write_text(
+        "[Desktop Entry]\n"
+        "Type=Application\n"
+        f"Name={display_name}\n"
+        f"Comment=AppImage managed by ImagineOS (imos)\n"
+        f'Exec="{app_path}" %U\n'
+        "Icon=application-x-executable\n"
+        "Terminal=false\n"
+        "Categories=Utility;Application;\n"
+        "StartupNotify=true\n",
+        encoding="utf-8",
+    )
+    if shutil.which("update-desktop-database"):
+        subprocess.run(["update-desktop-database", str(DESK_DIR)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    return desk
+
+
+def cmd_install(spec: str) -> int:
+    reg = load_registry()
+    gh = parse_github_repo(spec)
+    if gh:
+        owner, repo = gh
+        slug = re.sub(r"[^a-z0-9._-]+", "-", repo.lower()).strip("-")
+        print(f"[*] Querying GitHub latest release for {owner}/{repo}...")
+        try:
+            rel = gh_latest_release(owner, repo)
+        except Exception as exc:
+            print(f"[!] Could not query GitHub release for {owner}/{repo}: {exc}", file=sys.stderr)
+            return 1
+        tag = str(rel.get("tag_name") or rel.get("name") or "latest")
+        asset = pick_appimage_asset(rel.get("assets") or [])
+        if not asset:
+            print(f"[!] No x86_64 .AppImage asset found in {owner}/{repo} release {tag}.", file=sys.stderr)
+            return 1
+        dl_url = str(asset["browser_download_url"])
+        fname = f"{slug}.AppImage"
+        dest = APP_DIR / fname
+        print(f"[*] Found {asset['name']} ({tag}) — downloading to {dest}...")
+        sha = download_file(dl_url, dest)
+        desk = write_desktop_entry(slug, repo, dest)
+        reg["apps"][slug] = {
+            "name": repo,
+            "source_type": "github",
+            "repo": f"{owner}/{repo}",
+            "source_url": f"https://github.com/{owner}/{repo}",
+            "download_url": dl_url,
+            "asset_name": str(asset["name"]),
+            "tag": tag,
+            "sha256": sha,
+            "path": str(dest),
+            "desktop": str(desk),
+        }
+        save_registry(reg)
+        print(f"[+] Installed {repo} ({tag}) -> {dest}")
+        print(f"    Tracked in {REG_FILE} (will update automatically via 'imos update' & System Updater!).")
+        return 0
+
+    if re.match(r"^https?://.*\.appimage(\?.*)?$", spec, re.I):
+        base = spec.split("?")[0].rstrip("/").split("/")[-1]
+        slug = re.sub(r"\.appimage$", "", base, flags=re.I)
+        slug = re.sub(r"[^a-z0-9._-]+", "-", slug.lower()).strip("-") or "app"
+        dest = APP_DIR / f"{slug}.AppImage"
+        print(f"[*] Downloading direct AppImage -> {dest}...")
+        sha = download_file(spec, dest)
+        desk = write_desktop_entry(slug, slug, dest)
+        reg["apps"][slug] = {
+            "name": slug,
+            "source_type": "url",
+            "source_url": spec,
+            "download_url": spec,
+            "asset_name": base,
+            "tag": "direct",
+            "sha256": sha,
+            "path": str(dest),
+            "desktop": str(desk),
+        }
+        save_registry(reg)
+        print(f"[+] Installed {slug} -> {dest}")
+        return 0
+
+    print(f"[!] Unsupported AppImage source: {spec}", file=sys.stderr)
+    print("    Pass a GitHub repo (owner/repo or https://github.com/owner/repo) or a direct .AppImage URL.", file=sys.stderr)
+    return 2
+
+
+def cmd_check() -> int:
+    reg = load_registry()
+    apps = reg.get("apps") or {}
+    for slug, info in sorted(apps.items()):
+        if info.get("source_type") != "github" or not info.get("repo"):
+            continue
+        owner, repo = info["repo"].split("/", 1)
+        try:
+            rel = gh_latest_release(owner, repo)
+            tag = str(rel.get("tag_name") or "")
+            cur = str(info.get("tag") or "")
+            if tag and tag != cur and pick_appimage_asset(rel.get("assets") or []):
+                print(f"APPIMAGE_UPDATE|{info.get('name', slug)}|{slug}|{cur} -> {tag}")
+        except Exception:
+            pass
+    return 0
+
+
+def cmd_update(target_slug: str = "") -> int:
+    reg = load_registry()
+    apps = reg.get("apps") or {}
+    if not apps:
+        print("[*] No tracked GitHub AppImages installed yet.")
+        return 0
+    updated = 0
+    for slug, info in sorted(apps.items()):
+        if target_slug and slug != target_slug.lower():
+            continue
+        if info.get("source_type") != "github" or not info.get("repo"):
+            continue
+        owner, repo = info["repo"].split("/", 1)
+        cur_tag = str(info.get("tag") or "")
+        try:
+            rel = gh_latest_release(owner, repo)
+            new_tag = str(rel.get("tag_name") or rel.get("name") or "")
+            if not new_tag or new_tag == cur_tag:
+                print(f"  [ok] {info.get('name', slug)} ({cur_tag}) is up to date.")
+                continue
+            asset = pick_appimage_asset(rel.get("assets") or [])
+            if not asset:
+                print(f"  [skip] {repo} {new_tag} has no x86_64 AppImage asset.")
+                continue
+            dest = Path(info.get("path") or (APP_DIR / f"{slug}.AppImage"))
+            print(f"  [update] {repo}: {cur_tag} -> {new_tag} ({asset['name']})...")
+            sha = download_file(str(asset["browser_download_url"]), dest)
+            info["tag"] = new_tag
+            info["asset_name"] = str(asset["name"])
+            info["download_url"] = str(asset["browser_download_url"])
+            info["sha256"] = sha
+            updated += 1
+            print(f"  [+] Updated {repo} to {new_tag}!")
+        except Exception as exc:
+            print(f"  [!] Failed checking {owner}/{repo}: {exc}")
+    if updated > 0:
+        save_registry(reg)
+    print(f"[*] AppImage update check complete ({updated} updated).")
+    return 0
+
+
+def cmd_list() -> int:
+    reg = load_registry()
+    apps = reg.get("apps") or {}
+    if not apps:
+        print("No AppImages registered via imos yet. Try: imos appimage install owner/repo")
+        return 0
+    for slug, info in sorted(apps.items()):
+        src = info.get("repo") or info.get("source_url", "")
+        print(f"  {slug:22s}  {str(info.get('tag', '')):<14s}  {src}  ->  {info.get('path', '')}")
+    return 0
+
+
+def cmd_remove(slug: str) -> int:
+    reg = load_registry()
+    apps = reg.get("apps") or {}
+    key = slug.lower()
+    if key not in apps:
+        print(f"[!] AppImage '{slug}' not found in registry. Run 'imos appimage list' to see tracked apps.", file=sys.stderr)
+        return 1
+    info = apps.pop(key)
+    for pkey in ("path", "desktop"):
+        p = Path(info.get(pkey, ""))
+        if p.is_file():
+            p.unlink(missing_ok=True)
+    save_registry(reg)
+    if shutil.which("update-desktop-database"):
+        subprocess.run(["update-desktop-database", str(DESK_DIR)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    print(f"[+] Removed AppImage '{slug}' and its menu shortcut.")
+    return 0
+
+
+def read_embedded_upd_info(app_path: Path) -> str:
+    """Extract AppImage Type-2 embedded update information (.upd_info ELF section or gh-releases-zsync marker)."""
+    # 1. Try readelf / objcopy if available (exact ELF .upd_info section)
+    if shutil.which("objcopy"):
+        try:
+            tmp_out = app_path.with_suffix(".updinfo.tmp")
+            r = subprocess.run(
+                ["objcopy", "--dump-section", f".upd_info={tmp_out}", str(app_path)],
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                timeout=10,
+            )
+            if r.returncode == 0 and tmp_out.is_file():
+                raw = tmp_out.read_bytes().split(b"\x00", 1)[0].decode("utf-8", errors="ignore").strip()
+                tmp_out.unlink(missing_ok=True)
+                if raw:
+                    return raw
+            tmp_out.unlink(missing_ok=True)
+        except Exception:
+            pass
+    # 2. Pure-Python fast scan of ELF header/runtime (first 1 MiB) for gh-releases-zsync / zsync / bintray-zsync
+    try:
+        with open(app_path, "rb") as fh:
+            head = fh.read(1048576)
+        m = re.search(rb"(gh-releases-zsync\|[^\x00\r\n]{3,240}|zsync\|https?://[^\x00\r\n]{4,240})", head)
+        if m:
+            return m.group(1).decode("utf-8", errors="ignore").strip()
+    except Exception:
+        pass
+    return ""
+
+
+def parse_upd_info_to_source(upd_info: str) -> tuple[str, str] | None:
+    """Convert AppImage .upd_info string into ('github', 'owner/repo') or ('url', 'https://...')."""
+    if not upd_info:
+        return None
+    parts = upd_info.split("|")
+    if parts[0] == "gh-releases-zsync" and len(parts) >= 3 and parts[1] and parts[2]:
+        return ("github", f"{parts[1]}/{parts[2]}")
+    if parts[0] == "zsync" and len(parts) >= 2 and parts[1].startswith(("http://", "https://")):
+        url = parts[1]
+        if url.lower().endswith(".zsync"):
+            url = url[:-6]
+        return ("url", url)
+    return None
+
+
+def file_sha256(path: Path) -> str:
+    h = hashlib.sha256()
+    with open(path, "rb") as fh:
+        while True:
+            chunk = fh.read(262144)
+            if not chunk:
+                break
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def cmd_adopt(path_str: str, source_spec: str = "") -> int:
+    src_path = Path(os.path.expanduser(path_str)).resolve()
+    if not src_path.is_file():
+        print(f"[!] AppImage file not found: {src_path}", file=sys.stderr)
+        return 1
+
+    src_type = ""
+    src_val = ""
+    if source_spec:
+        gh = parse_github_repo(source_spec)
+        if gh:
+            src_type, src_val = "github", f"{gh[0]}/{gh[1]}"
+        elif source_spec.startswith(("http://", "https://")):
+            src_type, src_val = "url", source_spec
+        else:
+            print(f"[!] Invalid source URL or GitHub repo: {source_spec}", file=sys.stderr)
+            return 2
+    else:
+        upd_info = read_embedded_upd_info(src_path)
+        parsed = parse_upd_info_to_source(upd_info)
+        if parsed:
+            src_type, src_val = parsed
+            print(f"[+] Detected embedded AppImage update info: {src_type} -> {src_val}")
+        else:
+            print(f"[!] No embedded update info found inside {src_path.name}.")
+            print(f"    Specify a source manually: imos appimage adopt \"{src_path}\" owner/repo")
+            return 1
+
+    base = re.sub(r"\.appimage$", "", src_path.name, flags=re.I)
+    slug = re.sub(r"[^a-z0-9._-]+", "-", base.lower()).strip("-") or "app"
+    dest = src_path
+    if not str(src_path).startswith(str(APP_DIR.resolve())):
+        APP_DIR.mkdir(parents=True, exist_ok=True)
+        dest = APP_DIR / f"{slug}.AppImage"
+        shutil.copy2(src_path, dest)
+    os.chmod(dest, os.stat(dest).st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
+
+    sha = file_sha256(dest)
+    desk = write_desktop_entry(slug, base, dest)
+    reg = load_registry()
+    entry = {
+        "name": base,
+        "source_type": src_type,
+        "source_url": f"https://github.com/{src_val}" if src_type == "github" else src_val,
+        "download_url": "" if src_type == "github" else src_val,
+        "asset_name": dest.name,
+        "tag": "adopted",
+        "sha256": sha,
+        "path": str(dest),
+        "desktop": str(desk),
+    }
+    if src_type == "github":
+        entry["repo"] = src_val
+    reg["apps"][slug] = entry
+    save_registry(reg)
+    print(f"[+] Adopted '{slug}' ({src_type}: {src_val}) -> {dest}")
+    print("    Run 'imos appimage update' (or System Updater) to check/pull the latest release!")
+    return 0
+
+
+def cmd_set_source(slug: str, source_spec: str) -> int:
+    reg = load_registry()
+    apps = reg.get("apps") or {}
+    key = slug.lower()
+    if key not in apps:
+        print(f"[!] AppImage '{slug}' not found. Use 'imos appimage adopt <path> <source>' for new files.", file=sys.stderr)
+        return 1
+    gh = parse_github_repo(source_spec)
+    if gh:
+        apps[key]["source_type"] = "github"
+        apps[key]["repo"] = f"{gh[0]}/{gh[1]}"
+        apps[key]["source_url"] = f"https://github.com/{gh[0]}/{gh[1]}"
+        apps[key]["tag"] = apps[key].get("tag") or "adopted"
+    elif source_spec.startswith(("http://", "https://")):
+        apps[key]["source_type"] = "url"
+        apps[key]["source_url"] = source_spec
+        apps[key]["download_url"] = source_spec
+        apps[key].pop("repo", None)
+    else:
+        print(f"[!] Invalid GitHub repo or URL: {source_spec}", file=sys.stderr)
+        return 2
+    save_registry(reg)
+    print(f"[+] Updated source for '{slug}' -> {apps[key]['source_url']}")
+    return 0
+
+
+def cmd_scan(scan_dir: str = "") -> int:
+    target = Path(os.path.expanduser(scan_dir or str(APP_DIR)))
+    if not target.is_dir():
+        print(f"[*] Directory does not exist: {target}")
+        return 0
+    reg = load_registry()
+    tracked_paths = {str(Path(v.get("path", "")).resolve()) for v in (reg.get("apps") or {}).values() if v.get("path")}
+    found = sorted(p for p in target.iterdir() if p.is_file() and p.name.lower().endswith(".appimage"))
+    if not found:
+        print(f"[*] No .AppImage files found in {target}.")
+        return 0
+    adopted = 0
+    for fp in found:
+        if str(fp.resolve()) in tracked_paths:
+            print(f"  [tracked]   {fp.name}")
+            continue
+        upd = read_embedded_upd_info(fp)
+        parsed = parse_upd_info_to_source(upd)
+        if parsed:
+            print(f"  [auto-add]  {fp.name} -> {parsed[0]}:{parsed[1]}")
+            if cmd_adopt(str(fp)) == 0:
+                adopted += 1
+        else:
+            print(f"  [untracked] {fp.name}  (no embedded update info — link via: imos appimage adopt \"{fp}\" owner/repo)")
+    print(f"[*] Scan complete ({adopted} newly registered from embedded update info).")
+    return 0
+
+
+def main() -> int:
+    if len(sys.argv) < 2:
+        print("Usage: imos-appimage {install <repo-or-url>|adopt <file> [repo-or-url]|set-source <slug> <repo-or-url>|scan [dir]|update [slug]|check|list|remove <slug>}")
+        return 2
+    sub = sys.argv[1]
+    if sub == "install" and len(sys.argv) >= 3:
+        return cmd_install(sys.argv[2])
+    if sub in ("adopt", "track", "link", "register") and len(sys.argv) >= 3:
+        return cmd_adopt(sys.argv[2], sys.argv[3] if len(sys.argv) >= 4 else "")
+    if sub in ("set-source", "set-url") and len(sys.argv) >= 4:
+        return cmd_set_source(sys.argv[2], sys.argv[3])
+    if sub == "scan":
+        return cmd_scan(sys.argv[2] if len(sys.argv) >= 3 else "")
+    if sub == "update":
+        return cmd_update(sys.argv[2] if len(sys.argv) >= 3 else "")
+    if sub == "check":
+        return cmd_check()
+    if sub == "list":
+        return cmd_list()
+    if sub in ("remove", "rm") and len(sys.argv) >= 3:
+        return cmd_remove(sys.argv[2])
+    print("Usage: imos-appimage {install <repo-or-url>|adopt <file> [repo-or-url]|set-source <slug> <repo-or-url>|scan [dir]|update [slug]|check|list|remove <slug>}")
+    return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main())
+IMOS_AI_EOF
+chmod +x "${OVERLAY_DIR}/usr/local/bin/imos-appimage"
+
+cat <<'IMOS_CLI_EOF' > "${OVERLAY_DIR}/usr/local/bin/imos"
+#!/usr/bin/env bash
+set -uo pipefail
+
+# ==============================================================================
+# imos — ImagineOS Unified CLI (RPMs, Immutable Atomic Overlays, Flatpaks & GitHub AppImages)
+# ==============================================================================
+
+PURPLE='\033[1;35m'
+CYAN='\033[1;36m'
+GREEN='\033[1;32m'
+YELLOW='\033[1;33m'
+RED='\033[1;31m'
+DIM='\033[2m'
+RESET='\033[0m'
+
+is_immutable() {
+    command -v transactional-update >/dev/null 2>&1 && {
+        [[ -f /etc/imagineos-immutable ]] || findmnt -n -o OPTIONS / 2>/dev/null | grep -qw ro
+    }
+}
+
+need_root() {
+    if [[ "$(id -u)" -ne 0 ]]; then
+        exec sudo -E "$0" "$@"
+    fi
+}
+
+edition_label() {
+    if is_immutable; then
+        echo "ImagineOS Immutable (Atomic Btrfs / transactional-update)"
+    else
+        echo "ImagineOS Slowroll (Mutable / zypper)"
+    fi
+}
+
+print_help() {
+    echo -e "${PURPLE}imos${RESET} — ImagineOS Unified Package, Flatpak & AppImage CLI  ${DIM}[$(edition_label)]${RESET}"
+    echo ""
+    echo -e "${CYAN}Unified Package Commands (Auto-detects RPM / Flatpak / GitHub AppImage):${RESET}"
+    echo "  imos install <pkg|app-id|github-url>  Install RPM (atomic overlay on Immutable), Flatpak, or GitHub AppImage"
+    echo "  imos remove  <pkg>                    Remove RPM package(s) (aliases: rm, uninstall)"
+    echo "  imos update                           Update system RPMs + Flatpaks + tracked GitHub AppImages"
+    echo "  imos search  <query>                  Search RPM & Flatpak repositories (alias: se)"
+    echo "  imos info    <pkg>                    Show detailed RPM package info"
+    echo ""
+    echo -e "${CYAN}Flatpak Commands (alias: fp):${RESET}"
+    echo "  imos flatpak install <app-id>         Install Flatpak app from Flathub"
+    echo "  imos flatpak remove  <app-id>         Uninstall Flatpak app"
+    echo "  imos flatpak search  <query>          Search Flathub & configured Flatpak remotes"
+    echo "  imos flatpak list                     List installed Flatpak apps"
+    echo "  imos flatpak update                   Update system & user Flatpaks"
+    echo ""
+    echo -e "${CYAN}GitHub AppImage Commands (alias: ai):${RESET}"
+    echo "  imos appimage install <owner/repo|url>      Download latest AppImage from GitHub, create shortcut & track updates"
+    echo "  imos appimage adopt   <file> [repo|url]     Register an existing AppImage (auto-reads embedded .upd_info if present!)"
+    echo "  imos appimage set-source <name> <repo|url>  Attach or change the GitHub/download URL for a tracked AppImage"
+    echo "  imos appimage scan    [dir]                 Scan ~/Applications for untracked AppImages & auto-register embedded sources"
+    echo "  imos appimage update  [name]                Check GitHub & update all tracked AppImages"
+    echo "  imos appimage list                          List tracked AppImages"
+    echo "  imos appimage remove  <name>                Remove a tracked AppImage and its shortcut"
+    echo ""
+    echo -e "${CYAN}Immutable Snapshot Commands:${RESET}"
+    echo "  imos status                           Show edition, active snapshot & pending snapshot"
+    echo "  imos snapshots                        List Snapper Btrfs snapshots"
+    echo "  imos rollback [num]                   Roll back to previous (or specified) snapshot"
+    echo "  imos shell                            Open an interactive transactional-update snapshot shell"
+    echo "  imos apply                            Apply pending snapshot live (when supported)"
+    echo ""
+    echo -e "${CYAN}ImagineOS Helpers:${RESET}"
+    echo "  imos codecs | nvidia | mok | welcome | updater | guide"
+    echo ""
+}
+
+CMD="${1:-help}"
+shift || true
+
+case "$CMD" in
+    -h|--help|help)
+        print_help
+        exit 0
+        ;;
+
+    flatpak|fp)
+        SUB="${1:-help}"
+        shift || true
+        case "$SUB" in
+            install|in|add)
+                flatpak install --system -y flathub "$@" || flatpak install -y "$@"
+                exit $?
+                ;;
+            remove|rm|uninstall)
+                flatpak uninstall -y "$@"
+                exit $?
+                ;;
+            search|se)
+                flatpak search "$@"
+                exit $?
+                ;;
+            list|ls)
+                flatpak list --app
+                exit $?
+                ;;
+            update|up)
+                flatpak update --system -y --noninteractive || true
+                flatpak update --user -y --noninteractive || true
+                exit 0
+                ;;
+            *)
+                echo "Usage: imos flatpak {install|remove|search|list|update} [args...]"
+                exit 2
+                ;;
+        esac
+        ;;
+
+    appimage|ai)
+        exec /usr/local/bin/imos-appimage "$@"
+        ;;
+
+    install|in|add)
+        if [[ $# -eq 0 ]]; then
+            echo -e "${RED}[!] Usage: imos install <rpm-pkg | flatpak-id | https://github.com/owner/repo>${RESET}" >&2
+            exit 2
+        fi
+        # Smart auto-routing for single GitHub/AppImage URL or reverse-DNS Flatpak ID
+        if [[ $# -eq 1 ]]; then
+            if [[ "$1" =~ ^https?://github\.com/[^/]+/[^/]+ ]] || [[ "$1" =~ \.[Aa]pp[Ii]mage(\?.*)?$ ]]; then
+                exec /usr/local/bin/imos-appimage install "$1"
+            fi
+            if [[ "$1" =~ ^[a-zA-Z0-9_-]+\.[a-zA-Z0-9_-]+\.[a-zA-Z0-9_.-]+$ ]] && [[ ! "$1" =~ \.rpm$ ]]; then
+                echo -e "${PURPLE}[imos]${RESET} Detected Flatpak app ID — installing via Flathub: $1"
+                flatpak install --system -y flathub "$1" || flatpak install -y "$1"
+                exit $?
+            fi
+        fi
+        need_root "$CMD" "$@"
+        if is_immutable; then
+            echo -e "${PURPLE}[imos]${RESET} Installing into next atomic Btrfs snapshot overlay: $*"
+            transactional-update --continue pkg install --auto-agree-with-licenses "$@"
+            rc=$?
+            if [[ "$rc" -eq 0 ]]; then
+                echo -e "${GREEN}[+] Installed in new atomic snapshot!${RESET} Reboot to activate (or run ${CYAN}imos status${RESET})."
+            fi
+            exit "$rc"
+        else
+            echo -e "${PURPLE}[imos]${RESET} Installing via zypper: $*"
+            zypper --gpg-auto-import-keys in --auto-agree-with-licenses "$@"
+            exit $?
+        fi
+        ;;
+
+    remove|rm|uninstall|del)
+        if [[ $# -eq 0 ]]; then
+            echo -e "${RED}[!] Usage: imos remove <package...>${RESET}" >&2
+            exit 2
+        fi
+        if [[ $# -eq 1 ]] && [[ "$1" =~ ^[a-zA-Z0-9_-]+\.[a-zA-Z0-9_-]+\.[a-zA-Z0-9_.-]+$ ]]; then
+            flatpak uninstall -y "$1"
+            exit $?
+        fi
+        need_root "$CMD" "$@"
+        if is_immutable; then
+            echo -e "${PURPLE}[imos]${RESET} Removing from next atomic Btrfs snapshot: $*"
+            transactional-update --continue pkg remove "$@"
+            rc=$?
+            [[ "$rc" -eq 0 ]] && echo -e "${GREEN}[+] Removed in new atomic snapshot!${RESET} Reboot to activate."
+            exit "$rc"
+        else
+            echo -e "${PURPLE}[imos]${RESET} Removing via zypper: $*"
+            zypper rm "$@"
+            exit $?
+        fi
+        ;;
+
+    update|up|upgrade|dup)
+        # Update user-owned tracked GitHub AppImages & user Flatpaks BEFORE elevating to root
+        if [[ "$(id -u)" -ne 0 ]]; then
+            if command -v imos-appimage >/dev/null 2>&1; then
+                echo -e "${PURPLE}[imos]${RESET} Checking tracked GitHub AppImages for updates..."
+                /usr/local/bin/imos-appimage update || true
+            fi
+            if command -v flatpak >/dev/null 2>&1; then
+                echo -e "${PURPLE}[imos]${RESET} Updating user Flatpaks..."
+                flatpak update --user -y --noninteractive || true
+            fi
+        fi
+        need_root "$CMD" "$@"
+        if systemctl is-active --quiet imagineos-repo-refresh.service 2>/dev/null; then
+            systemctl stop imagineos-repo-refresh.service >/dev/null 2>&1 || true
+        fi
+        if is_immutable; then
+            echo -e "${PURPLE}[imos]${RESET} Updating ImagineOS Immutable (atomic transactional-update dup)..."
+            transactional-update --continue dup "$@"
+            rc=$?
+            if command -v flatpak >/dev/null 2>&1; then
+                echo -e "${PURPLE}[imos]${RESET} Updating system Flatpaks..."
+                flatpak update --system -y --noninteractive || true
+            fi
+            [[ "$rc" -eq 0 ]] && echo -e "${GREEN}[+] Atomic update complete!${RESET} Reboot to activate the new snapshot (${CYAN}imos status${RESET})."
+            exit "$rc"
+        else
+            echo -e "${PURPLE}[imos]${RESET} Refreshing repositories & updating ImagineOS Slowroll..."
+            zypper --gpg-auto-import-keys ref && zypper dup --auto-agree-with-licenses "$@"
+            rc=$?
+            if command -v flatpak >/dev/null 2>&1; then
+                echo -e "${PURPLE}[imos]${RESET} Updating system Flatpaks..."
+                flatpak update --system -y --noninteractive || true
+            fi
+            exit "$rc"
+        fi
+        ;;
+
+    search|se)
+        if [[ $# -eq 0 ]]; then
+            echo -e "${RED}[!] Usage: imos search <query>${RESET}" >&2
+            exit 2
+        fi
+        echo -e "${PURPLE}=== RPM Packages ===${RESET}"
+        zypper se "$@" || true
+        if command -v flatpak >/dev/null 2>&1; then
+            echo -e "\n${PURPLE}=== Flatpak Apps (Flathub) ===${RESET}"
+            flatpak search "$@" 2>/dev/null | head -n 20 || true
+        fi
+        exit 0
+        ;;
+
+    info)
+        if [[ $# -eq 0 ]]; then
+            echo -e "${RED}[!] Usage: imos info <package>${RESET}" >&2
+            exit 2
+        fi
+        zypper info "$@"
+        exit $?
+        ;;
+
+    status)
+        echo -e "${PURPLE}Edition:${RESET}  $(edition_label)"
+        grep -E '^(PRETTY_NAME|VERSION)=' /etc/os-release 2>/dev/null || true
+        echo -e "${PURPLE}Kernel:${RESET}   $(uname -r)"
+        echo -e "${PURPLE}Root FS:${RESET}  $(findmnt -n -o FSTYPE,OPTIONS / 2>/dev/null || true)"
+        if is_immutable; then
+            echo ""
+            if [[ "$(id -u)" -eq 0 ]]; then
+                transactional-update status 2>&1 || true
+            else
+                sudo transactional-update status 2>&1 || true
+            fi
+        fi
+        exit 0
+        ;;
+
+    snapshots|snap|snaps)
+        need_root "$CMD" "$@"
+        command -v snapper >/dev/null 2>&1 && exec snapper list "$@"
+        echo -e "${YELLOW}[!] snapper is not installed on this system.${RESET}"
+        exit 1
+        ;;
+
+    rollback)
+        need_root "$CMD" "$@"
+        if ! is_immutable; then
+            echo -e "${YELLOW}[!] Rollback via transactional-update is for ImagineOS Immutable.${RESET}"
+            exit 1
+        fi
+        transactional-update rollback "$@"
+        rc=$?
+        [[ "$rc" -eq 0 ]] && echo -e "${GREEN}[+] Rollback prepared — reboot to boot the restored snapshot.${RESET}"
+        exit "$rc"
+        ;;
+
+    shell)
+        need_root "$CMD" "$@"
+        if ! is_immutable; then
+            exec bash -l
+        fi
+        exec transactional-update --continue shell "$@"
+        ;;
+
+    apply)
+        need_root "$CMD" "$@"
+        is_immutable && exec transactional-update apply "$@"
+        echo -e "${GREEN}[*] Mutable edition applies updates immediately.${RESET}"
+        exit 0
+        ;;
+
+    codecs)
+        need_root "$CMD" "$@"
+        exec /usr/local/sbin/imagineos-install-codecs.sh "$@"
+        ;;
+
+    nvidia)
+        need_root "$CMD" "$@"
+        exec /usr/local/sbin/imagineos-install-nvidia.sh --force "$@"
+        ;;
+
+    mok)
+        need_root "$CMD" "$@"
+        exec /usr/local/sbin/imagineos-setup-secureboot.sh --mok-only "$@"
+        ;;
+
+    welcome)
+        exec /usr/local/bin/imagineos-welcome "$@"
+        ;;
+
+    updater)
+        exec /usr/local/bin/imagineos-updater "$@"
+        ;;
+
+    guide)
+        exec xdg-open /usr/share/imagineos/docs/imagineos-guide.html
+        ;;
+
+    *)
+        echo -e "${RED}[!] Unknown imos command: ${CMD}${RESET}" >&2
+        echo "    Run 'imos --help' to see available commands." >&2
+        exit 2
+        ;;
+esac
+IMOS_CLI_EOF
+chmod +x "${OVERLAY_DIR}/usr/local/bin/imos"
+
+mkdir -p "${OVERLAY_DIR}/usr/share/imagineos/docs" "${OVERLAY_DIR}/etc/skel/Documents"
+cat <<'IMOS_GUIDE_EOF' > "${OVERLAY_DIR}/usr/share/imagineos/docs/imagineos-guide.html"
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ImagineOS Guide &amp; imos Reference</title>
+<style>
+  :root {
+    --bg: #141122;
+    --card: #1e1933;
+    --border: #3c2f68;
+    --accent: #a855f7;
+    --accent-bg: #7c3aed;
+    --text: #ede9fe;
+    --muted: #b9add6;
+    --code-bg: #120e21;
+    --green: #4ade80;
+    --cyan: #38bdf8;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; padding: 32px 20px;
+    background: var(--bg); color: var(--text);
+    font-family: "Noto Sans", system-ui, sans-serif;
+    line-height: 1.6;
+  }
+  .wrap { max-width: 960px; margin: 0 auto; }
+  header {
+    background: linear-gradient(135deg, #241944, #1b1433);
+    border: 1px solid var(--border);
+    border-radius: 14px; padding: 28px 32px; margin-bottom: 24px;
+  }
+  h1 { margin: 0 0 6px; font-size: 2rem; color: #f5f3ff; }
+  h2 { color: #d8b4fe; margin: 0 0 12px; font-size: 1.35rem; }
+  h3 { color: var(--cyan); margin: 16px 0 8px; font-size: 1.05rem; }
+  p.sub { margin: 0; color: var(--muted); }
+  section {
+    background: var(--card); border: 1px solid var(--border);
+    border-radius: 12px; padding: 22px 26px; margin-bottom: 20px;
+  }
+  table { width: 100%; border-collapse: collapse; margin-top: 10px; }
+  th, td {
+    text-align: left; padding: 10px 12px;
+    border-bottom: 1px solid #302557; vertical-align: top;
+  }
+  th { color: #e9d5ff; background: #261f42; }
+  code, pre {
+    font-family: "Hack", "DejaVu Sans Mono", monospace;
+    background: var(--code-bg); color: #e9d5ff;
+    border: 1px solid #312654; border-radius: 6px;
+  }
+  code { padding: 2px 6px; font-size: 0.92em; }
+  pre { padding: 14px 16px; overflow-x: auto; line-height: 1.5; }
+  .badge {
+    display: inline-block; padding: 2px 10px; border-radius: 99px;
+    background: var(--accent-bg); color: #fff; font-size: 0.8rem; font-weight: 700;
+    margin-bottom: 8px;
+  }
+  .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 16px; }
+  .box { background: #18132b; border: 1px solid #35295e; border-radius: 10px; padding: 16px 18px; }
+  ul { padding-left: 20px; margin: 6px 0; }
+  li { margin-bottom: 5px; }
+  footer { text-align: center; color: var(--muted); font-size: 0.88rem; margin-top: 28px; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <span class="badge">ImagineOS Offline Reference</span>
+    <h1>ImagineOS Guide &amp; <code>imos</code> CLI Reference</h1>
+    <p class="sub">Everything you need for ImagineOS Slowroll (Rolling) and ImagineOS Immutable (Atomic Btrfs) — available anytime offline.</p>
+  </header>
+
+  <section>
+    <h2>1. The <code>imos</code> Unified Command-Line Tool</h2>
+    <p><code>imos</code> is ImagineOS's unified CLI for installing, removing, and updating <strong>RPM packages</strong> (automatic atomic overlay on Immutable, direct <code>zypper</code> on Rolling), <strong>Flatpaks</strong>, and <strong>GitHub AppImages</strong>.</p>
+    <pre># System updates (RPMs + Flatpaks + all tracked GitHub AppImages!)
+imos update
+
+# Install RPM packages (automatically layered into next atomic snapshot on Immutable)
+imos install htop fastfetch neovim
+
+# Install Flatpak apps (auto-detects Flathub IDs or use `imos flatpak`)
+imos install com.spotify.Client
+imos flatpak search blender
+
+# Download, adopt &amp; auto-update AppImages (auto-reads embedded .upd_info too!)
+imos appimage install owner/repo
+imos install https://github.com/owner/repo
+imos appimage adopt ~/Applications/MyApp.AppImage                 # auto-reads embedded update info!
+imos appimage adopt ~/Applications/MyApp.AppImage owner/repo      # or link a GitHub repo manually
+imos appimage scan                                                # scan ~/Applications &amp; auto-register
+imos appimage set-source myapp https://github.com/owner/repo
+imos appimage list
+imos appimage update
+imos appimage remove &lt;name&gt;
+
+# Immutable snapshot &amp; rollback commands
+imos status
+imos snapshots
+imos rollback          # Roll back to previous snapshot on next reboot
+imos shell             # Open an interactive transactional-update snapshot shell
+
+# Built-in ImagineOS helpers
+imos codecs            # Install Packman + OpenH264 Extra Media Codecs
+imos nvidia            # Auto-detect &amp; install kernel-matched NVIDIA G06 drivers
+imos mok               # Queue UEFI Secure Boot MOK enrollment (password: imagineos)
+imos welcome           # Open ImagineOS Welcome &amp; Quick Setup GUI
+imos updater           # Open ImagineOS System Updater GUI</pre>
+  </section>
+
+  <section>
+    <h2>2. ImagineOS Immutable vs. ImagineOS Slowroll (Rolling)</h2>
+    <p>Both editions share the exact same KDE Plasma 6 purple desktop, universal Intel &amp; AMD kernel tuning, curated repos, Secure Boot support, and pre-installed tools. Choose the model that fits how you work:</p>
+    <table>
+      <thead>
+        <tr>
+          <th>Feature</th>
+          <th>ImagineOS Immutable (Atomic Btrfs)</th>
+          <th>ImagineOS Slowroll (Rolling)</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td><strong>Root Filesystem</strong></td>
+          <td>Read-only Btrfs snapshot (<code>ro=vfs</code>) + writable <code>/etc</code>, <code>/var</code>, <code>/home</code></td>
+          <td>Traditional writable Btrfs root</td>
+        </tr>
+        <tr>
+          <td><strong>System Updates</strong></td>
+          <td>Atomic background snapshots (<code>transactional-update</code>); active on reboot with instant GRUB rollback</td>
+          <td>Live in-place rolling updates via System Updater / <code>zypper dup</code></td>
+        </tr>
+        <tr>
+          <td><strong>App Installation</strong></td>
+          <td>Flatpaks (Bazaar), GitHub AppImages (<code>imos</code> / AM-GUI), Distrobox/Podman, or overlay RPMs via <code>imos install</code></td>
+          <td>Direct RPMs (Myrlyn / <code>imos</code> / <code>zypper</code>), Flatpaks, and AppImages</td>
+        </tr>
+        <tr>
+          <td><strong>Best For</strong></td>
+          <td>Everyday users, gamers, creators, and anyone who wants an unbreakable desktop with 1-click GRUB rollbacks</td>
+          <td>Power users &amp; tinkerers who frequently modify system libraries, kernel modules, or custom services live</td>
+        </tr>
+      </tbody>
+    </table>
+  </section>
+
+  <section>
+    <h2>3. UEFI Secure Boot &amp; MOK Enrollment</h2>
+    <p>ImagineOS ships Microsoft-signed <code>shim</code> and openSUSE-signed GRUB/kernel packages. If Secure Boot is enabled on your PC, a blue <strong>Perform MOK management</strong> screen may appear <strong>once</strong> after install or after adding NVIDIA/VirtualBox drivers:</p>
+    <div class="box">
+      <ol>
+        <li>Select <strong>Enroll MOK</strong></li>
+        <li>Select <strong>Continue &rarr; Yes</strong></li>
+        <li>Enter the one-time enrollment password: <code>imagineos</code></li>
+        <li>Select <strong>Reboot</strong></li>
+      </ol>
+      <p style="margin:6px 0 0;color:#b9add6;font-size:0.9rem;">Note: <code>imagineos</code> is a one-time UEFI key confirmation code cleared automatically after reboot (not your login password).</p>
+    </div>
+  </section>
+
+  <section>
+    <h2>4. Built-In System Tools</h2>
+    <div class="grid">
+      <div class="box">
+        <h3>ImagineOS Welcome &amp; Quick Setup</h3>
+        <p>Switch or install your Default Web Browser, connect Tailscale VPN, toggle VM Host SSH Access, install Extra Media Codecs, or check Secure Boot status.</p>
+      </div>
+      <div class="box">
+        <h3>System Updater</h3>
+        <p>Updates system RPMs (atomic snapshots on Immutable), Flatpaks, and tracked GitHub AppImages in one place — with live lock visibility and conflict resolution.</p>
+      </div>
+      <div class="box">
+        <h3>System Settings (Cockpit) &amp; YaST</h3>
+        <p>Accessible directly from both the Application Menu and <strong>KDE System Settings &rarr; System</strong> for storage, Btrfs snapshots, services, and advanced configuration.</p>
+      </div>
+    </div>
+  </section>
+
+  <footer>ImagineOS &middot; Built on openSUSE Slowroll &middot; https://imagineos.net</footer>
+</div>
+</body>
+</html>
+IMOS_GUIDE_EOF
+cp -f "${OVERLAY_DIR}/usr/share/imagineos/docs/imagineos-guide.html" "${OVERLAY_DIR}/etc/skel/Documents/ImagineOS-Guide.html"
+
+cat <<'IMOS_GUIDE_DESK_EOF' > "${OVERLAY_DIR}/usr/share/applications/imagineos-guide.desktop"
+[Desktop Entry]
+Type=Application
+Name=ImagineOS Guide & imos Reference
+GenericName=Offline Documentation
+Comment=Offline guide for ImagineOS Rolling & Immutable, imos CLI, AppImages, and Secure Boot
+Exec=xdg-open /usr/share/imagineos/docs/imagineos-guide.html
+Icon=help-contents
+Terminal=false
+Categories=Documentation;System;Utility;
+StartupNotify=true
+IMOS_GUIDE_DESK_EOF
 
 cat <<INNER_EOF > "${CAL_MOD}/shellprocess_post_install.conf"
 ---
