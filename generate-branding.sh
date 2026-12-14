@@ -760,6 +760,16 @@ if [[ "$DO_REFRESH" -eq 1 ]]; then
     zypper --non-interactive --gpg-auto-import-keys refresh 2>&1 || true
 fi
 
+IS_IMMUTABLE=0
+if command -v transactional-update >/dev/null 2>&1 && { [[ -f /etc/imagineos-immutable ]] || findmnt -n -o OPTIONS / 2>/dev/null | grep -qw ro; }; then
+    IS_IMMUTABLE=1
+fi
+
+if [[ "$IS_IMMUTABLE" -eq 1 ]]; then
+    echo "PROGRESS:20:Building new atomic Btrfs snapshot (transactional-update dup)..."
+    transactional-update --non-interactive --continue dup 2>&1
+    ZYP_RC=$?
+else
 echo "PROGRESS:20:Installing system RPM updates (using already-refreshed metadata)..."
 python3 - "$SOLUTIONS" <<'PYAPPLY'
 import os
@@ -844,6 +854,7 @@ finally:
 sys.exit(proc.wait())
 PYAPPLY
 ZYP_RC=$?
+fi
 
 echo "PROGRESS:80:Updating system Flatpak applications..."
 if command -v flatpak >/dev/null 2>&1; then
@@ -856,10 +867,14 @@ if [[ -x /usr/local/sbin/imagineos-reapply-branding.sh ]]; then
 fi
 
 if [[ "$ZYP_RC" -eq 0 || "$ZYP_RC" -eq 102 || "$ZYP_RC" -eq 103 ]]; then
-    if [[ "$ZYP_RC" -eq 102 ]]; then
+    if [[ "$ZYP_RC" -eq 102 || "$IS_IMMUTABLE" -eq 1 ]]; then
         echo "REBOOT_RECOMMENDED=1"
     fi
-    echo "PROGRESS:100:All updates installed successfully!"
+    if [[ "$IS_IMMUTABLE" -eq 1 ]]; then
+        echo "PROGRESS:100:New atomic snapshot ready — reboot to activate updates!"
+    else
+        echo "PROGRESS:100:All updates installed successfully!"
+    fi
     exit 0
 fi
 
@@ -3545,7 +3560,11 @@ done
 if [ "$CHANGED" -eq 1 ] && [ -n "$CURRENT_LINE" ]; then
     sed -i '/^GRUB_CMDLINE_LINUX_DEFAULT=/d' "$GRUB_FILE"
     printf '%s\n' "$CURRENT_LINE" >> "$GRUB_FILE"
-    flock -w 120 /run/imagineos-grub.lock grub2-mkconfig -o /boot/grub2/grub.cfg || true
+    if command -v transactional-update >/dev/null 2>&1 && { [[ -f /etc/imagineos-immutable ]] || ! [[ -w /usr ]]; }; then
+        transactional-update --non-interactive --continue grub.cfg >/dev/null 2>&1 || true
+    else
+        flock -w 120 /run/imagineos-grub.lock grub2-mkconfig -o /boot/grub2/grub.cfg || true
+    fi
 fi
 HWTUNE_EOF
 chmod +x "${OVERLAY_DIR}/usr/local/sbin/imagineos-hardware-tuning.sh"
@@ -3667,7 +3686,15 @@ compress="zstd"
 add_drivers+=" nvme ahci virtio_blk virtio_pci virtio_scsi sd_mod usb_storage xhci_pci btrfs ext4 xfs simpledrm "
 DRACUT_FAST_EOF
 
-if command -v dracut >/dev/null 2>&1; then
+IS_IMMUTABLE=0
+if command -v transactional-update >/dev/null 2>&1 && { [[ -f /etc/imagineos-immutable ]] || findmnt -n -o OPTIONS / 2>/dev/null | grep -qw ro; }; then
+    IS_IMMUTABLE=1
+fi
+
+if [[ "$IS_IMMUTABLE" -eq 1 ]]; then
+    echo "[$(date -Is)] Immutable root detected — queuing host-only initrd via transactional-update..." >> "$LOG_FILE"
+    transactional-update --non-interactive --continue initrd >> "$LOG_FILE" 2>&1 || true
+elif command -v dracut >/dev/null 2>&1; then
     echo "[$(date -Is)] Rebuilding lean zstd host-only initramfs..." >> "$LOG_FILE"
     dracut --hostonly --hostonly-cmdline --zstd --regenerate-all --force >> "$LOG_FILE" 2>&1 || true
 fi
@@ -3679,7 +3706,11 @@ if /usr/lib64/ld-linux-x86-64.so.2 --help 2>/dev/null | grep -q "x86-64-v3 (supp
         notify_active_sessions \
             "x86-64-v3 CPU Detected — Enabling Optimized Libraries" \
             "Your CPU supports AVX2/FMA (x86-64-v3). ImagineOS is enabling openSUSE's hardware-accelerated v3 libraries for faster compression, crypto, media, and creative workloads (with automatic safe fallback)."
-        zypper --non-interactive --gpg-auto-import-keys in --no-confirm patterns-glibc-hwcaps-x86_64_v3 >> "$LOG_FILE" 2>&1 || true
+        if [[ "$IS_IMMUTABLE" -eq 1 ]]; then
+            transactional-update --non-interactive --continue pkg in --no-confirm patterns-glibc-hwcaps-x86_64_v3 >> "$LOG_FILE" 2>&1 || true
+        else
+            zypper --non-interactive --gpg-auto-import-keys in --no-confirm patterns-glibc-hwcaps-x86_64_v3 >> "$LOG_FILE" 2>&1 || true
+        fi
     fi
 fi
 
@@ -3914,6 +3945,36 @@ echo "[$(date -Is)] Starting ImagineOS Extra Media Codecs installer" >> "$LOG_FI
 CODEC_REPOS=(--repo packman-slowroll --repo slowroll-update --repo slowroll-oss --repo slowroll-non-oss)
 CORE_PKGS=(vlc-codecs gstreamer-plugins-libav gstreamer-plugins-ugly gstreamer-plugins-ugly-codecs)
 
+IN_INSTALLER=0
+[[ "${1:-}" == "--in-installer" ]] && IN_INSTALLER=1
+IS_IMMUTABLE=0
+if [[ "$IN_INSTALLER" -eq 0 ]] && command -v transactional-update >/dev/null 2>&1 && { [[ -f /etc/imagineos-immutable ]] || findmnt -n -o OPTIONS / 2>/dev/null | grep -qw ro; }; then
+    IS_IMMUTABLE=1
+fi
+
+if [[ "$IN_INSTALLER" -eq 1 ]]; then
+    if ! curl -fsSI --max-time 6 https://ftp.gwdg.de/pub/linux/misc/packman/suse/openSUSE_Slowroll/Essentials/repodata/repomd.xml >/dev/null 2>&1; then
+        echo "[*] Internet unreachable (offline install) — skipping optional codecs during install." >> "$LOG_FILE"
+        exit 0
+    fi
+fi
+
+if [[ "$IS_IMMUTABLE" -eq 1 ]]; then
+    echo "PROGRESS:10:Immutable root detected — installing codecs into next atomic snapshot..."
+    zypper --non-interactive --gpg-auto-import-keys refresh packman-slowroll openh264 slowroll-update slowroll-oss slowroll-non-oss >> "$LOG_FILE" 2>&1 || true
+    echo "PROGRESS:40:Installing Packman multimedia codecs via transactional-update..."
+    transactional-update --non-interactive --continue pkg in --allow-vendor-change --allow-downgrade --auto-agree-with-licenses \
+        "${CORE_PKGS[@]}" >> "$LOG_FILE" 2>&1
+    RC_IMM=$?
+    echo "PROGRESS:80:Installing optional Cisco OpenH264 browser codec..."
+    transactional-update --non-interactive --continue pkg in --auto-agree-with-licenses mozilla-openh264 >> "$LOG_FILE" 2>&1 || true
+    if [[ "$RC_IMM" -eq 0 || "$RC_IMM" -eq 102 || "$RC_IMM" -eq 103 ]]; then
+        echo "PROGRESS:100:Extra media codecs installed in new atomic snapshot — reboot once to activate!"
+        exit 0
+    fi
+    exit "$RC_IMM"
+fi
+
 wait_for_zypper_lock 8 || exit 7
 echo "PROGRESS:10:Refreshing Packman Essentials & OpenH264 repositories..."
 for _ref_try in 1 2 3; do
@@ -4048,6 +4109,12 @@ case "$CMD" in
         esac
         echo "[*] Preparing to install ${PKG}..."
         wait_for_zypper_lock || { echo "[!] Package manager is busy; please try again shortly."; exit 7; }
+        if command -v transactional-update >/dev/null 2>&1 && { [[ -f /etc/imagineos-immutable ]] || findmnt -n -o OPTIONS / 2>/dev/null | grep -qw ro; }; then
+            transactional-update --non-interactive --continue pkg in --auto-agree-with-licenses "$PKG"
+            _rc=$?
+            [[ "$_rc" -eq 0 ]] && echo "[+] ${PKG} installed in next atomic snapshot — reboot to use!"
+            exit "$_rc"
+        fi
         zypper --non-interactive --gpg-auto-import-keys in --auto-agree-with-licenses "$PKG"
         exit $?
         ;;
@@ -6989,6 +7056,14 @@ btrfsSubvolumes:
       subvolume: /@home
     - mountPoint: /var
       subvolume: /@var
+    - mountPoint: /opt
+      subvolume: /@opt
+    - mountPoint: /usr/local
+      subvolume: /@usr_local
+    - mountPoint: /root
+      subvolume: /@root
+    - mountPoint: /srv
+      subvolume: /@srv
 INNER_EOF
 
 cat <<INNER_EOF > "${CAL_MOD}/unpackfs.conf"
@@ -7147,15 +7222,537 @@ fi
 SB_HELPER_EOF
 chmod +x "${OVERLAY_DIR}/usr/local/sbin/imagineos-setup-secureboot.sh"
 
+cat <<'NV_HELPER_EOF' > "${OVERLAY_DIR}/usr/local/sbin/imagineos-install-nvidia.sh"
+#!/usr/bin/env bash
+set -uo pipefail
+
+# ImagineOS NVIDIA GPU Auto-Detection & Kernel-Matched Driver Installer
+# Works in: (1) Calamares/AutoYaST installer chroot, (2) Mutable OS, (3) Immutable OS (transactional-update)
+
+IN_INSTALLER=0
+FORCE=0
+for _arg in "$@"; do
+    case "$_arg" in
+        --in-installer) IN_INSTALLER=1 ;;
+        --force) FORCE=1 ;;
+    esac
+done
+
+LOG_FILE="/var/log/imagineos-install-nvidia.log"
+mkdir -p /var/log
+touch "$LOG_FILE" 2>/dev/null && chmod 644 "$LOG_FILE" 2>/dev/null || true
+
+log() {
+    echo "$*" | tee -a "$LOG_FILE"
+}
+
+# 1. Detect NVIDIA GPU via PCI vendor ID 10de
+if [[ "$FORCE" -eq 0 ]]; then
+    if ! command -v lspci >/dev/null 2>&1; then
+        log "[*] lspci not available — skipping NVIDIA auto-detection."
+        exit 0
+    fi
+    GPU_LINES="$(lspci -nn 2>/dev/null | grep -iE 'VGA|3D|Display' || true)"
+    if ! grep -qi '\[10de:' <<< "$GPU_LINES"; then
+        log "[*] No NVIDIA GPU detected — open-source Mesa drivers will be used."
+        exit 0
+    fi
+    log "[*] NVIDIA GPU detected: $(grep -i '\[10de:' <<< "$GPU_LINES" | head -n 1)"
+fi
+
+# 2. Verify online connectivity so offline installs never hang or fail
+if ! curl -fsSI --max-time 6 https://download.nvidia.com/opensuse/tumbleweed/repodata/repomd.xml >/dev/null 2>&1; then
+    log "[!] Internet unreachable (offline install) — skipping NVIDIA driver download. You can install later via System Updater / Myrlyn."
+    exit 0
+fi
+
+# 3. Refresh only the 3 needed repos cleanly (fast & conflict-free)
+NVIDIA_REPOS=(--repo nvidia --repo slowroll-update --repo slowroll-oss)
+zypper --non-interactive --gpg-auto-import-keys refresh nvidia slowroll-update slowroll-oss >> "$LOG_FILE" 2>&1 || true
+
+# 4. Match the exact installed kernel-default version to avoid KMP/kernel version mismatches
+KVER="$(rpm -q --qf '%{VERSION}\n' kernel-default 2>/dev/null | sort -V | tail -n 1 || true)"
+log "[*] Installed kernel-default version: ${KVER:-unknown}"
+
+# Prefer openSUSE-signed open kernel module (supports Turing/RTX 20xx/30xx/40xx/50xx + Secure Boot!)
+# Fall back to proprietary nvidia-driver-G06-kmp-default if signed open KMP isn't available for this kernel
+KMP_PKG="nvidia-open-driver-G06-signed-kmp-default"
+if [[ -n "$KVER" ]]; then
+    if ! zypper --non-interactive --no-refresh se -s "$KMP_PKG" 2>/dev/null | grep -q "_k${KVER}"; then
+        if zypper --non-interactive --no-refresh se -s nvidia-driver-G06-kmp-default 2>/dev/null | grep -q "_k${KVER}"; then
+            KMP_PKG="nvidia-driver-G06-kmp-default"
+        fi
+    fi
+fi
+
+NV_PKGS=(
+    "$KMP_PKG"
+    nvidia-common-G06
+    nvidia-compute-G06
+    nvidia-compute-G06-32bit
+    nvidia-compute-utils-G06
+    nvidia-gl-G06
+    nvidia-gl-G06-32bit
+    nvidia-video-G06
+    nvidia-video-G06-32bit
+)
+
+IS_IMMUTABLE=0
+if [[ "$IN_INSTALLER" -eq 0 ]] && command -v transactional-update >/dev/null 2>&1 && { [[ -f /etc/imagineos-immutable ]] || findmnt -n -o OPTIONS / 2>/dev/null | grep -qw ro; }; then
+    IS_IMMUTABLE=1
+fi
+
+log "[*] Installing NVIDIA driver stack (${NV_PKGS[*]})..."
+if [[ "$IS_IMMUTABLE" -eq 1 ]]; then
+    transactional-update --non-interactive --continue pkg in --auto-agree-with-licenses "${NV_PKGS[@]}" >> "$LOG_FILE" 2>&1
+    RC=$?
+else
+    zypper --non-interactive --gpg-auto-import-keys --no-refresh in --auto-agree-with-licenses "${NVIDIA_REPOS[@]}" "${NV_PKGS[@]}" >> "$LOG_FILE" 2>&1
+    RC=$?
+fi
+
+if [[ "$RC" -eq 0 || "$RC" -eq 102 || "$RC" -eq 103 ]]; then
+    log "[+] NVIDIA driver installation completed (rc=${RC})."
+    # Queue Secure Boot MOK certs if UEFI Secure Boot is active
+    if [[ -x /usr/local/sbin/imagineos-setup-secureboot.sh ]]; then
+        /usr/local/sbin/imagineos-setup-secureboot.sh --mok-only >> "$LOG_FILE" 2>&1 || true
+    fi
+    exit 0
+fi
+
+log "[!] NVIDIA driver installation returned exit code ${RC} — see ${LOG_FILE}."
+exit 0
+NV_HELPER_EOF
+chmod +x "${OVERLAY_DIR}/usr/local/sbin/imagineos-install-nvidia.sh"
+
+cat <<'SEAL_IMM_EOF' > "${OVERLAY_DIR}/usr/local/sbin/imagineos-seal-immutable.sh"
+#!/usr/bin/env bash
+set -uo pipefail
+
+# ImagineOS Immutable Root Sealer (openSUSE MicroOS / Kalpa read-only Btrfs + Snapper + nested /etc)
+# Runs inside installer chroot (Calamares shellprocess@post_install or AutoYaST chroot-scripts)
+# ONLY when building/installing ImagineOS Immutable.
+
+LOG_FILE="/var/log/imagineos-seal-immutable.log"
+mkdir -p /var/log
+exec > >(tee -a "$LOG_FILE") 2>&1
+
+echo "[*] ImagineOS Immutable Sealer starting..."
+
+# Only run on Immutable installs (indicated by /etc/imagineos-immutable-live or /etc/imagineos-immutable or --force)
+FORCE=0
+[[ "${1:-}" == "--force" ]] && FORCE=1
+if [[ "$FORCE" -eq 0 && ! -f /etc/imagineos-immutable-live && ! -f /etc/imagineos-immutable ]]; then
+    echo "[*] Mutable ImagineOS installation detected — skipping immutable sealing."
+    exit 0
+fi
+
+# Mark installed OS as ImagineOS Immutable and clean up live-only marker
+rm -f /etc/imagineos-immutable-live
+printf 'IMAGINEOS_EDITION="immutable"\n' > /etc/imagineos-immutable
+
+# Enable transactional-update & Snapper timers; disable snapper-zypp-plugin if present
+systemctl enable transactional-update.timer 2>/dev/null || true
+systemctl enable snapper-cleanup.timer 2>/dev/null || true
+systemctl enable snapper-timeline.timer 2>/dev/null || true
+systemctl disable snapper-boot.timer 2>/dev/null || true
+
+# Ensure zypper multiversion is disabled (transactional-update manages kernels per snapshot)
+if [[ -f /etc/zypp/zypp.conf ]]; then
+    sed -i 's/^multiversion =.*/multiversion =/' /etc/zypp/zypp.conf 2>/dev/null || true
+fi
+
+# Ensure GRUB boots Btrfs snapshots natively
+if [[ -f /etc/default/grub ]]; then
+    if grep -q '^SUSE_BTRFS_SNAPSHOT_BOOTING=' /etc/default/grub; then
+        sed -i 's/^SUSE_BTRFS_SNAPSHOT_BOOTING=.*/SUSE_BTRFS_SNAPSHOT_BOOTING=true/' /etc/default/grub
+    else
+        echo 'SUSE_BTRFS_SNAPSHOT_BOOTING=true' >> /etc/default/grub
+    fi
+    # Strip hardcoded rootflags=subvol=/@ so Btrfs default subvolume governs active snapshot
+    sed -i -E 's/rootflags=subvol=[^ "'\'']* ?//g' /etc/default/grub
+fi
+
+# Verify target root filesystem is Btrfs
+ROOT_FSTYPE="$(findmnt -n -o FSTYPE / 2>/dev/null || true)"
+if [[ "$ROOT_FSTYPE" != "btrfs" ]]; then
+    echo "[!] Root filesystem is '${ROOT_FSTYPE:-unknown}' (not btrfs) — cannot seal read-only Btrfs snapshot."
+    exit 0
+fi
+
+# Check if YaST + read-only-root-fs ALREADY configured Snapper RO root & nested /etc subvolume
+if grep -qE '^\S+\s+/\.snapshots\s+btrfs' /etc/fstab 2>/dev/null && grep -qE '^\S+\s+/etc\s+none\s+.*bind' /etc/fstab 2>/dev/null; then
+    echo "[+] YaST/read-only-root-fs already created Snapper Btrfs RO layout + nested /etc subvolume."
+    # Ensure root mount in fstab has ro=vfs
+    if ! awk '$2 == "/" { print $4 }' /etc/fstab | grep -qw 'ro=vfs'; then
+        gawk -i inplace '$2 == "/" { if ($4 !~ /(^|,)ro(=vfs)?(,|$)/) $4 = "ro=vfs," $4; else gsub(/(^|,)ro(,|$)/, "\\1ro=vfs\\2", $4) } { print }' /etc/fstab 2>/dev/null || true
+    fi
+    # Ensure /boot/writable exists
+    if [[ ! -d /boot/writable ]] && command -v btrfs >/dev/null 2>&1; then
+        btrfs subvolume create /boot/writable 2>/dev/null || mkdir -p /boot/writable
+    fi
+    dracut --force --regenerate-all 2>/dev/null || true
+    flock -w 120 /run/imagineos-grub.lock grub2-mkconfig -o /boot/grub2/grub.cfg 2>/dev/null || true
+    echo "[+] Immutable YaST target verified and finalized."
+    exit 0
+fi
+
+# Calamares / fresh Btrfs root path: convert /@ into openSUSE MicroOS/Kalpa Snapper Snapshot #1 + nested /etc
+ROOT_SRC="$(findmnt -n -o SOURCE / 2>/dev/null || true)"
+ROOT_DEV="${ROOT_SRC%%\[*}"
+ROOT_UUID="$(blkid -s UUID -o value "$ROOT_DEV" 2>/dev/null || true)"
+if [[ -z "$ROOT_DEV" || -z "$ROOT_UUID" ]]; then
+    echo "[!] Could not determine root Btrfs device/UUID (${ROOT_SRC}) — aborting seal."
+    exit 1
+fi
+
+echo "[*] Sealing Btrfs root ${ROOT_DEV} (UUID=${ROOT_UUID}) into Snapper Snapshot #1..."
+MNT_TOP="$(mktemp -d /tmp/imagineos-btrfs-top.XXXXXX)"
+cleanup_top() {
+    umount -R "${MNT_TOP}/@/.snapshots/1/snapshot/dev" 2>/dev/null || true
+    umount "${MNT_TOP}/@/.snapshots/1/snapshot/proc" 2>/dev/null || true
+    umount "${MNT_TOP}/@/.snapshots/1/snapshot/sys" 2>/dev/null || true
+    umount "${MNT_TOP}/@/.snapshots/1/snapshot/boot/efi" 2>/dev/null || true
+    umount "${MNT_TOP}" 2>/dev/null || true
+    rmdir "${MNT_TOP}" 2>/dev/null || true
+}
+trap cleanup_top EXIT
+
+mount -o subvolid=5 "$ROOT_DEV" "$MNT_TOP"
+
+# Ensure base @ subvolume exists (Calamares creates /@)
+if [[ ! -d "${MNT_TOP}/@" ]]; then
+    echo "[!] Expected /@ subvolume not found under ${MNT_TOP} — skipping seal."
+    exit 0
+fi
+
+# Create writable sibling subvolumes if Calamares didn't create them
+for sub in @var @home @opt @usr_local @root @srv; do
+    if [[ ! -d "${MNT_TOP}/${sub}" ]]; then
+        btrfs subvolume create "${MNT_TOP}/${sub}"
+    fi
+done
+
+# Create /@/boot/writable subvolume for GRUB environment block on RO root
+mkdir -p "${MNT_TOP}/@/boot"
+if [[ ! -d "${MNT_TOP}/@/boot/writable" ]]; then
+    btrfs subvolume create "${MNT_TOP}/@/boot/writable"
+fi
+
+# Create Snapper @/.snapshots subvolume and initial Snapshot #1
+if [[ ! -d "${MNT_TOP}/@/.snapshots" ]]; then
+    btrfs subvolume create "${MNT_TOP}/@/.snapshots"
+fi
+mkdir -p "${MNT_TOP}/@/.snapshots/1"
+
+SNAP1="${MNT_TOP}/@/.snapshots/1/snapshot"
+if [[ -d "$SNAP1" ]]; then
+    btrfs property set -ts "$SNAP1" ro false 2>/dev/null || true
+    btrfs subvolume delete "$SNAP1" 2>/dev/null || rm -rf "$SNAP1"
+fi
+
+# Create Snapshot #1 as writable first so we can nest the writable /etc subvolume & update fstab/initrd
+btrfs subvolume snapshot "${MNT_TOP}/@" "$SNAP1"
+
+# Create Snapper config + Snapshot #1 metadata
+mkdir -p "${SNAP1}/etc/snapper/configs" "${SNAP1}/etc/sysconfig" "${SNAP1}/.snapshots" "${SNAP1}/boot/writable"
+cat <<'SNAP_CFG_EOF' > "${SNAP1}/etc/snapper/configs/root"
+SUBVOLUME="/"
+FSTYPE="btrfs"
+QGROUP=""
+SPACE_LIMIT="0.5"
+FREE_LIMIT="0.2"
+ALLOW_USERS=""
+ALLOW_GROUPS=""
+SYNC_ACL="no"
+BACKGROUND_COMPARISON="yes"
+NUMBER_CLEANUP="yes"
+NUMBER_MIN_AGE="1800"
+NUMBER_LIMIT="2-10"
+NUMBER_LIMIT_IMPORTANT="4-10"
+TIMELINE_CREATE="no"
+TIMELINE_CLEANUP="yes"
+TIMELINE_MIN_AGE="1800"
+TIMELINE_LIMIT_HOURLY="5"
+TIMELINE_LIMIT_DAILY="7"
+TIMELINE_LIMIT_WEEKLY="0"
+TIMELINE_LIMIT_MONTHLY="0"
+TIMELINE_LIMIT_YEARLY="0"
+EMPTY_PRE_POST_CLEANUP="yes"
+EMPTY_PRE_POST_MIN_AGE="1800"
+SNAP_CFG_EOF
+
+if [[ -f "${SNAP1}/etc/sysconfig/snapper" ]]; then
+    grep -q '^SNAPPER_CONFIGS=' "${SNAP1}/etc/sysconfig/snapper" \
+        && sed -i 's/^SNAPPER_CONFIGS=.*/SNAPPER_CONFIGS="root"/' "${SNAP1}/etc/sysconfig/snapper" \
+        || echo 'SNAPPER_CONFIGS="root"' >> "${SNAP1}/etc/sysconfig/snapper"
+else
+    echo 'SNAPPER_CONFIGS="root"' > "${SNAP1}/etc/sysconfig/snapper"
+fi
+
+cat <<SNAP_INFO_EOF > "${MNT_TOP}/@/.snapshots/1/info.xml"
+<?xml version="1.0"?>
+<snapshot>
+  <type>single</type>
+  <num>1</num>
+  <date>$(date -u '+%Y-%m-%d %H:%M:%S')</date>
+  <description>Initial ImagineOS Immutable Snapshot</description>
+</snapshot>
+SNAP_INFO_EOF
+
+# Convert /etc inside Snapshot #1 into a nested writable Btrfs subvolume (openSUSE 2026 read-only-root-fs layout)
+echo "[*] Creating nested writable /etc Btrfs subvolume inside Snapshot #1..."
+mv "${SNAP1}/etc" "${SNAP1}/etc.imagineos-orig"
+btrfs subvolume create "${SNAP1}/etc"
+rsync --quiet --archive --xattrs --acls "${SNAP1}/etc.imagineos-orig/" "${SNAP1}/etc/"
+rm -rf "${SNAP1}/etc.imagineos-orig"
+
+# Build canonical MicroOS/Kalpa fstab inside Snapshot #1 preserving EFI and swap entries
+EFI_LINE="$(grep -E '\s/boot/efi\s' "${SNAP1}/etc/fstab" 2>/dev/null | head -n 1 || true)"
+SWAP_LINE="$(grep -E '\sswap\s' "${SNAP1}/etc/fstab" 2>/dev/null | head -n 1 || true)"
+
+cat <<FSTAB_EOF > "${SNAP1}/etc/fstab"
+# /etc/fstab — ImagineOS Immutable (openSUSE transactional-update + Snapper read-only Btrfs root)
+UUID=${ROOT_UUID}  /               btrfs  ro=vfs,defaults 0 0
+UUID=${ROOT_UUID}  /.snapshots     btrfs  subvol=/@/.snapshots,defaults 0 0
+/etc               /etc            none   bind,x-initrd.mount 0 0
+UUID=${ROOT_UUID}  /var            btrfs  subvol=/@var,defaults,x-initrd.mount 0 0
+UUID=${ROOT_UUID}  /home           btrfs  subvol=/@home,defaults 0 0
+UUID=${ROOT_UUID}  /opt            btrfs  subvol=/@opt,defaults 0 0
+UUID=${ROOT_UUID}  /usr/local      btrfs  subvol=/@usr_local,defaults 0 0
+UUID=${ROOT_UUID}  /root           btrfs  subvol=/@root,defaults,x-initrd.mount 0 0
+UUID=${ROOT_UUID}  /srv            btrfs  subvol=/@srv,defaults 0 0
+UUID=${ROOT_UUID}  /boot/writable  btrfs  subvol=/@/boot/writable,defaults 0 0
+tmpfs              /tmp            tmpfs  defaults,noatime,mode=1777 0 0
+FSTAB_EOF
+[[ -n "$EFI_LINE" ]] && printf '%s\n' "$EFI_LINE" >> "${SNAP1}/etc/fstab"
+[[ -n "$SWAP_LINE" ]] && printf '%s\n' "$SWAP_LINE" >> "${SNAP1}/etc/fstab"
+
+# Rebuild initrd & grub.cfg inside Snapshot #1 chroot so 50writable-etc & ro=vfs boot cleanly
+mount --rbind /dev "${SNAP1}/dev"
+mount -t proc proc "${SNAP1}/proc"
+mount -t sysfs sysfs "${SNAP1}/sys"
+if mountpoint -q /boot/efi 2>/dev/null; then
+    mkdir -p "${SNAP1}/boot/efi"
+    mount --bind /boot/efi "${SNAP1}/boot/efi"
+fi
+
+echo "[*] Rebuilding initrd (with 50writable-etc & btrfs) and GRUB inside Snapshot #1..."
+chroot "$SNAP1" /usr/bin/dracut --force --regenerate-all 2>&1 || true
+chroot "$SNAP1" /usr/sbin/grub2-mkconfig -o /boot/grub2/grub.cfg 2>&1 || true
+if [[ -x "${SNAP1}/usr/local/sbin/imagineos-setup-secureboot.sh" ]]; then
+    chroot "$SNAP1" /usr/local/sbin/imagineos-setup-secureboot.sh 2>&1 || true
+fi
+
+# Unmount chroot binds before sealing Snapshot #1 read-only
+umount "${SNAP1}/boot/efi" 2>/dev/null || true
+umount -R "${SNAP1}/dev" 2>/dev/null || true
+umount "${SNAP1}/proc" 2>/dev/null || true
+umount "${SNAP1}/sys" 2>/dev/null || true
+
+# Seal Snapshot #1 read-only (nested /etc subvolume remains read-write!) and set as default Btrfs subvolume
+btrfs property set -ts "$SNAP1" ro true
+SNAP1_ID="$(btrfs subvolume list "$MNT_TOP" | awk '/@\/\.snapshots\/1\/snapshot$/ { print $2; exit }')"
+if [[ -n "$SNAP1_ID" ]]; then
+    btrfs subvolume set-default "$SNAP1_ID" "$MNT_TOP"
+    echo "[+] Sealed Snapshot #1 (subvolid=${SNAP1_ID}, ro=true) as default bootable root!"
+else
+    echo "[!] Could not find Snapshot #1 subvolid!"
+    exit 1
+fi
+SEAL_IMM_EOF
+chmod +x "${OVERLAY_DIR}/usr/local/sbin/imagineos-seal-immutable.sh"
+
+cat <<'INSTALL_OPTS_EOF' > "${OVERLAY_DIR}/usr/local/bin/imagineos-install-options-gui"
+#!/usr/bin/env python3
+"""Pre-install options dialog for ImagineOS Live Installer (Optional Codecs & NVIDIA Auto-Detection)."""
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+from PyQt6.QtCore import Qt
+from PyQt6.QtGui import QIcon, QPixmap
+from PyQt6.QtWidgets import (
+    QApplication,
+    QCheckBox,
+    QDialog,
+    QFrame,
+    QHBoxLayout,
+    QLabel,
+    QPushButton,
+    QVBoxLayout,
+)
+
+OPTS_FILE = Path("/run/imagineos-install-opts.env")
+
+
+def detect_nvidia_gpu() -> str:
+    try:
+        r = subprocess.run(["lspci", "-nn"], capture_output=True, text=True, timeout=5)
+        for line in r.stdout.splitlines():
+            if any(k in line for k in ("VGA", "3D", "Display")) and "[10de:" in line.lower():
+                parts = line.split(": ", 1)
+                return parts[1].strip() if len(parts) > 1 else line.strip()
+    except Exception:
+        pass
+    return ""
+
+
+class InstallOptionsDialog(QDialog):
+    def __init__(self):
+        super().__init__()
+        self.nv_gpu = detect_nvidia_gpu()
+        is_immutable = os.path.exists("/etc/imagineos-immutable-live")
+        edition = "ImagineOS Immutable" if is_immutable else "ImagineOS"
+
+        self.setWindowTitle(f"{edition} — Optional Install Components")
+        self.setFixedWidth(560)
+        for ic in ("/usr/share/pixmaps/imagineos-start.png", "/usr/share/pixmaps/distributor-logo.png"):
+            if os.path.exists(ic):
+                self.setWindowIcon(QIcon(ic))
+                break
+
+        self.setStyleSheet("""
+            QDialog, QWidget {
+                background-color: #1a162b;
+                color: #ede9fe;
+                font-family: "Noto Sans", sans-serif;
+                font-size: 10pt;
+            }
+            QFrame#card {
+                background-color: #211b38;
+                border: 1px solid #493b7a;
+                border-radius: 10px;
+            }
+            QCheckBox {
+                color: #f5f3ff;
+                font-weight: 600;
+                spacing: 10px;
+            }
+            QPushButton {
+                background-color: #2a2146;
+                color: #f3ecff;
+                border: 1px solid #493b7a;
+                border-radius: 6px;
+                padding: 8px 16px;
+                font-weight: 600;
+            }
+            QPushButton:hover { background-color: #3b2672; border-color: #a855f7; }
+            QPushButton#primaryBtn {
+                background-color: #7c3aed;
+                border-color: #a855f7;
+                color: #ffffff;
+            }
+            QPushButton#primaryBtn:hover { background-color: #8b5cf6; }
+        """)
+
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(20, 18, 20, 18)
+        lay.setSpacing(12)
+
+        hdr = QHBoxLayout()
+        logo = QLabel()
+        for ic in ("/usr/share/pixmaps/imagineos-start.png", "/usr/share/pixmaps/distributor-logo.png"):
+            if os.path.exists(ic):
+                logo.setPixmap(QPixmap(ic).scaled(44, 44, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation))
+                break
+        hdr.addWidget(logo)
+        tcol = QVBoxLayout()
+        t = QLabel(f"{edition} Install Options")
+        t.setStyleSheet("font-size: 14pt; font-weight: bold; color: #f5f3ff;")
+        sub = QLabel("Choose optional components to install automatically before first boot (requires internet; safely skipped if offline).")
+        sub.setWordWrap(True)
+        sub.setStyleSheet("color: #c4b5fd; font-size: 9.2pt;")
+        tcol.addWidget(t)
+        tcol.addWidget(sub)
+        hdr.addLayout(tcol, 1)
+        lay.addLayout(hdr)
+
+        # Codecs card
+        c_card = QFrame()
+        c_card.setObjectName("card")
+        cl = QVBoxLayout(c_card)
+        cl.setContentsMargins(14, 12, 14, 12)
+        self.codecs_cb = QCheckBox("Install Extra Media Codecs during installation (Recommended)")
+        self.codecs_cb.setChecked(True)
+        cl.addWidget(self.codecs_cb)
+        c_desc = QLabel(
+            "Downloads H.264, H.265/HEVC, AAC, MP3, and VLC codecs from Packman Essentials & OpenH264 directly into your initial system snapshot."
+        )
+        c_desc.setWordWrap(True)
+        c_desc.setStyleSheet("color: #c4b5e0; font-size: 9pt; background: transparent; margin-left: 26px;")
+        cl.addWidget(c_desc)
+        lay.addWidget(c_card)
+
+        # NVIDIA card
+        n_card = QFrame()
+        n_card.setObjectName("card")
+        nl = QVBoxLayout(n_card)
+        nl.setContentsMargins(14, 12, 14, 12)
+        if self.nv_gpu:
+            self.nvidia_cb = QCheckBox("Install NVIDIA Graphics Drivers during installation (Detected)")
+            self.nvidia_cb.setChecked(True)
+            n_desc_txt = f"Detected GPU: {self.nv_gpu}\nInstalls kernel-matched NVIDIA G06 drivers so your system boots directly with full hardware acceleration."
+        else:
+            self.nvidia_cb = QCheckBox("NVIDIA Graphics Drivers (No NVIDIA GPU detected)")
+            self.nvidia_cb.setChecked(False)
+            self.nvidia_cb.setEnabled(False)
+            n_desc_txt = "AMD, Intel, and VirtualBox/KVM GPUs already use built-in open-source Mesa drivers out of the box."
+        nl.addWidget(self.nvidia_cb)
+        n_desc = QLabel(n_desc_txt)
+        n_desc.setWordWrap(True)
+        n_desc.setStyleSheet("color: #c4b5e0; font-size: 9pt; background: transparent; margin-left: 26px;")
+        nl.addWidget(n_desc)
+        lay.addWidget(n_card)
+
+        # Buttons
+        btns = QHBoxLayout()
+        skip_btn = QPushButton("Skip Extras & Continue")
+        skip_btn.clicked.connect(self.on_skip)
+        btns.addWidget(skip_btn)
+        btns.addStretch(1)
+        go_btn = QPushButton("Continue to Installer →")
+        go_btn.setObjectName("primaryBtn")
+        go_btn.clicked.connect(self.on_continue)
+        btns.addWidget(go_btn)
+        lay.addLayout(btns)
+
+    def _write_opts(self, codecs: bool, nvidia: bool):
+        try:
+            OPTS_FILE.write_text(
+                f"INSTALL_CODECS={1 if codecs else 0}\nINSTALL_NVIDIA={1 if nvidia else 0}\n",
+                encoding="utf-8",
+            )
+            os.chmod(OPTS_FILE, 0o644)
+        except Exception:
+            pass
+
+    def on_skip(self):
+        self._write_opts(False, False)
+        self.accept()
+
+    def on_continue(self):
+        self._write_opts(self.codecs_cb.isChecked(), self.nvidia_cb.isChecked() and bool(self.nv_gpu))
+        self.accept()
+
+
+if __name__ == "__main__":
+    app = QApplication(sys.argv)
+    dlg = InstallOptionsDialog()
+    dlg.exec()
+    sys.exit(0)
+INSTALL_OPTS_EOF
+chmod +x "${OVERLAY_DIR}/usr/local/bin/imagineos-install-options-gui"
+
 cat <<INNER_EOF > "${CAL_MOD}/shellprocess_post_install.conf"
 ---
 dontChroot: false
-timeout: 180
+timeout: 600
 script:
+    - "if [ -f /run/imagineos-install-opts.env ]; then . /run/imagineos-install-opts.env; [ \"\${INSTALL_NVIDIA:-0}\" = 1 ] && /usr/local/sbin/imagineos-install-nvidia.sh --in-installer || true; [ \"\${INSTALL_CODECS:-0}\" = 1 ] && /usr/local/sbin/imagineos-install-codecs.sh --in-installer || true; fi"
     - "/usr/local/sbin/imagineos-hardware-tuning.sh || true"
-    - "sed -i 's/^SUSE_BTRFS_SNAPSHOT_BOOTING=.*/SUSE_BTRFS_SNAPSHOT_BOOTING=false/' /etc/default/grub 2>/dev/null || true"
-    - "grub2-mkconfig -o /boot/grub2/grub.cfg || true"
-    - "/usr/local/sbin/imagineos-setup-secureboot.sh || true"
+    - "if [ -f /etc/imagineos-immutable-live ]; then /usr/local/sbin/imagineos-seal-immutable.sh || true; else sed -i 's/^SUSE_BTRFS_SNAPSHOT_BOOTING=.*/SUSE_BTRFS_SNAPSHOT_BOOTING=false/' /etc/default/grub 2>/dev/null || true; grub2-mkconfig -o /boot/grub2/grub.cfg || true; /usr/local/sbin/imagineos-setup-secureboot.sh || true; fi"
     - "touch /.autorelabel"
 INNER_EOF
 
@@ -7206,6 +7803,9 @@ if [[ -n "${DISPLAY:-}" ]]; then
     export QT_QPA_PLATFORM=xcb
 fi
 export QT_AUTO_SCREEN_SCALE_FACTOR=1
+if [[ -x /usr/local/bin/imagineos-install-options-gui && -n "${DISPLAY:-}" ]]; then
+    /usr/local/bin/imagineos-install-options-gui || true
+fi
 exec /usr/bin/calamares "$@"
 CAL_ROOT_EOF
 chmod +x "${OVERLAY_DIR}/usr/local/sbin/imagineos-calamares-launch"
@@ -7506,6 +8106,10 @@ set -uo pipefail
 
 VAULT="/usr/share/imagineos/branding"
 [[ -d "$VAULT" ]] || exit 0
+# On Immutable systems at runtime, /usr is read-only (RPM %post & libzypp commit plugin run inside the writable snapshot chroot)
+if [[ ! -w /usr ]]; then
+    exit 0
+fi
 [[ -f "${VAULT}/grub.env" ]] && source "${VAULT}/grub.env"
 DISTRO_ID="${IMAGINEOS_DISTRO_ID:-imagineos}"
 

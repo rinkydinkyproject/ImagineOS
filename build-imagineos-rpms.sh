@@ -175,7 +175,10 @@ build_pkg "imagineos-tools" \
     "etc/xdg/autostart/imagineos-codecs-firstboot.desktop" \
     "usr/share/polkit-1/actions/org.imagineos.codecs.policy" \
     "usr/local/sbin/imagineos-setup-helper.sh" \
-    "usr/share/polkit-1/actions/org.imagineos.setup.policy"
+    "usr/share/polkit-1/actions/org.imagineos.setup.policy" \
+    "usr/local/sbin/imagineos-install-nvidia.sh" \
+    "usr/local/sbin/imagineos-seal-immutable.sh" \
+    "usr/local/bin/imagineos-install-options-gui"
 
 build_pkg "imagineos-branding-themes" \
     "ImagineOS Purple Dark System Themes & Permanent Branding Guard (OS Identity, SDDM, Plymouth, GRUB, YaST2, Cockpit, Browsers, Euro-Office)" \
