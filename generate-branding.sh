@@ -662,6 +662,80 @@ for _rf in /etc/zypp/repos.d/*.repo; do
     fi
 done
 
+# Give System Updater GUI immediate priority over background metadata refresh,
+# and visualize live progress if another real zypper/Myrlyn/boot-optimizer task holds the lock.
+acquire_zypper_priority() {
+    # 1. Background metadata refresh only reads repodata — safe to yield immediately to GUI
+    if systemctl is-active --quiet imagineos-repo-refresh.service 2>/dev/null; then
+        echo "PROGRESS:8:Pausing background repository check so System Updater takes priority..."
+        echo "[priority] Stopping background imagineos-repo-refresh.service so System Updater GUI runs immediately."
+        systemctl stop imagineos-repo-refresh.service >/dev/null 2>&1 || true
+        for _w in 1 2 3 4 5 6; do
+            [[ -f /var/run/zypp.pid ]] || break
+            _p="$(cat /var/run/zypp.pid 2>/dev/null | tr -dc '0-9')"
+            [[ -n "$_p" && -d "/proc/${_p}" ]] || break
+            sleep 1
+        done
+    fi
+
+    # 2. If a real transaction holds /var/run/zypp.pid (e.g. boot optimizer, Myrlyn, manual zypper),
+    #    stream live holder details & elapsed time into the GUI and auto-resume once clear.
+    local waited=0
+    local last_holder=""
+    local last_opt_line=""
+    while [[ -f /var/run/zypp.pid ]]; do
+        local pid
+        pid="$(cat /var/run/zypp.pid 2>/dev/null | tr -dc '0-9')"
+        if [[ -z "$pid" || ! -d "/proc/${pid}" ]]; then
+            break
+        fi
+        local comm args holder
+        comm="$(ps -p "$pid" -o comm= 2>/dev/null | xargs || echo zypper)"
+        args="$(ps -p "$pid" -o args= 2>/dev/null | cut -c1-120 || true)"
+        if systemctl is-active --quiet imagineos-boot-optimizer.service 2>/dev/null || grep -qiE "boot-optimizer|x86_64_v3" <<< "$args"; then
+            holder="ImagineOS First-Boot Optimizer (x86-64-v3)"
+        elif grep -qi "myrlyn" <<< "$comm $args"; then
+            holder="Myrlyn Package Manager"
+        elif grep -qiE "y2start|yast" <<< "$comm $args"; then
+            holder="YaST Software Manager"
+        elif grep -qi "packagekit" <<< "$comm $args"; then
+            holder="PackageKit"
+        elif grep -qi "imagineos-install-codecs" <<< "$args"; then
+            holder="ImagineOS Media Codecs Installer"
+        else
+            holder="${comm} (PID ${pid})"
+        fi
+
+        if [[ "$holder" != "$last_holder" ]]; then
+            echo "[zypper lock] Waiting for ${holder} (PID ${pid}) — System Updater will resume automatically once finished."
+            last_holder="$holder"
+        fi
+
+        if [[ "$holder" == "ImagineOS First-Boot Optimizer (x86-64-v3)" && -f /var/log/imagineos-boot-optimizer.log ]]; then
+            local opt_line
+            opt_line="$(tail -n 1 /var/log/imagineos-boot-optimizer.log 2>/dev/null || true)"
+            if [[ -n "$opt_line" && "$opt_line" != "$last_opt_line" ]]; then
+                echo "[boot-optimizer] ${opt_line}"
+                last_opt_line="$opt_line"
+            fi
+        fi
+
+        echo "PROGRESS:8:Waiting for ${holder} to finish... (${waited}s elapsed)"
+        sleep 2
+        waited=$((waited + 2))
+        if [[ "$waited" -ge 300 ]]; then
+            echo "[zypper lock] Still held by ${holder} after 5 minutes — proceeding to check zypper."
+            break
+        fi
+    done
+
+    if [[ "$waited" -gt 0 ]]; then
+        echo "[zypper lock] Package manager lock released after ${waited}s — resuming System Updater."
+    fi
+}
+
+acquire_zypper_priority
+
 SOLUTIONS=""
 DO_REFRESH=0
 for arg in "$@"; do
@@ -805,6 +879,87 @@ for _rf in /etc/zypp/repos.d/*.repo; do
         rm -f "$_rf" 2>/dev/null || true
     fi
 done
+
+# Give System Updater GUI immediate priority over background metadata refresh,
+# and visualize live progress if another real zypper/Myrlyn/boot-optimizer task holds the lock.
+acquire_zypper_priority() {
+    # 1. Background metadata refresh only reads repodata — safe to yield immediately to GUI
+    if systemctl is-active --quiet imagineos-repo-refresh.service 2>/dev/null; then
+        echo "STATUS:Pausing background repository check so System Updater takes priority..."
+        echo "LOG:[priority] Stopping background imagineos-repo-refresh.service so System Updater GUI runs immediately."
+        systemctl stop imagineos-repo-refresh.service >/dev/null 2>&1 || true
+        for _w in 1 2 3 4 5 6; do
+            [[ -f /var/run/zypp.pid ]] || break
+            _p="$(cat /var/run/zypp.pid 2>/dev/null | tr -dc '0-9')"
+            [[ -n "$_p" && -d "/proc/${_p}" ]] || break
+            sleep 1
+        done
+    fi
+
+    # 2. If a real transaction holds /var/run/zypp.pid (e.g. boot optimizer, Myrlyn, manual zypper),
+    #    stream live holder details & elapsed time into the GUI and auto-resume once clear.
+    local waited=0
+    local last_holder=""
+    local last_opt_line=""
+    while [[ -f /var/run/zypp.pid ]]; do
+        local pid
+        pid="$(cat /var/run/zypp.pid 2>/dev/null | tr -dc '0-9')"
+        if [[ -z "$pid" || ! -d "/proc/${pid}" ]]; then
+            break
+        fi
+        local comm args holder
+        comm="$(ps -p "$pid" -o comm= 2>/dev/null | xargs || echo zypper)"
+        args="$(ps -p "$pid" -o args= 2>/dev/null | cut -c1-120 || true)"
+        if systemctl is-active --quiet imagineos-boot-optimizer.service 2>/dev/null || grep -qiE "boot-optimizer|x86_64_v3" <<< "$args"; then
+            holder="ImagineOS First-Boot Optimizer (x86-64-v3)"
+        elif grep -qi "myrlyn" <<< "$comm $args"; then
+            holder="Myrlyn Package Manager"
+        elif grep -qiE "y2start|yast" <<< "$comm $args"; then
+            holder="YaST Software Manager"
+        elif grep -qi "packagekit" <<< "$comm $args"; then
+            holder="PackageKit"
+        elif grep -qi "imagineos-install-codecs" <<< "$args"; then
+            holder="ImagineOS Media Codecs Installer"
+        else
+            holder="${comm} (PID ${pid})"
+        fi
+
+        if [[ "$holder" != "$last_holder" ]]; then
+            echo "LOG:[zypper lock] Waiting for ${holder} (PID ${pid}) — System Updater will resume automatically once finished."
+            last_holder="$holder"
+        fi
+
+        if [[ "$holder" == "ImagineOS First-Boot Optimizer (x86-64-v3)" && -f /var/log/imagineos-boot-optimizer.log ]]; then
+            local opt_line
+            opt_line="$(tail -n 1 /var/log/imagineos-boot-optimizer.log 2>/dev/null || true)"
+            if [[ -n "$opt_line" && "$opt_line" != "$last_opt_line" ]]; then
+                echo "LOG:[boot-optimizer] ${opt_line}"
+                last_opt_line="$opt_line"
+            fi
+        fi
+
+        echo "STATUS:Waiting for ${holder} to finish... (${waited}s elapsed)"
+        sleep 2
+        waited=$((waited + 2))
+        if [[ "$waited" -ge 300 ]]; then
+            echo "LOG:[zypper lock] Still held by ${holder} after 5 minutes — proceeding to check zypper."
+            break
+        fi
+    done
+
+    if [[ "$waited" -gt 0 ]]; then
+        echo "LOG:[zypper lock] Package manager lock released after ${waited}s — resuming System Updater."
+    fi
+}
+
+if [[ "${1:-}" != "--check-conflicts" ]]; then
+    acquire_zypper_priority
+else
+    if systemctl is-active --quiet imagineos-repo-refresh.service 2>/dev/null; then
+        systemctl stop imagineos-repo-refresh.service >/dev/null 2>&1 || true
+        sleep 1
+    fi
+fi
 
 if [[ "${1:-}" == "--check-conflicts" ]]; then
     python3 - <<'PYCONFLICT'
@@ -2842,7 +2997,7 @@ chmod +x "${OVERLAY_DIR}/usr/local/bin/imagineos-cockpit"
 cat <<'COCKPIT_DESK_EOF' > "${OVERLAY_DIR}/usr/share/applications/imagineos-cockpit.desktop"
 [Desktop Entry]
 Type=Application
-Name=Cockpit Web Console
+Name=System Settings (Cockpit)
 GenericName=System Administration Console
 Comment=Manage services, storage, Btrfs snapshots, networking, and repos in a standalone Helium web app
 Exec=/usr/local/bin/imagineos-cockpit
@@ -2858,7 +3013,7 @@ mkdir -p "${OVERLAY_DIR}/usr/share/plasma/systemsettings/externalmodules"
 cat <<'COCKPIT_KCM_EOF' > "${OVERLAY_DIR}/usr/share/plasma/systemsettings/externalmodules/imagineos-cockpit-systemsettings.desktop"
 [Desktop Entry]
 Type=Service
-Name=Cockpit Web Console
+Name=System Settings (Cockpit)
 GenericName=System Administration Console
 Comment=Manage services, storage, Btrfs snapshots, networking, and repos
 Icon=utilities-system-monitor
@@ -3200,6 +3355,11 @@ for _rf in /etc/zypp/repos.d/*.repo; do
         rm -f "$_rf" 2>/dev/null || true
     fi
 done
+
+# Yield immediately if System Updater GUI or its helpers are running (GUI always has priority)
+if pgrep -f 'imagineos-updater|imagineos-refresh-repos|imagineos-apply-updates' >/dev/null 2>&1; then
+    exit 0
+fi
 
 # Skip cleanly (exit 0) if another zypper/PackageKit/boot-optimizer instance currently holds the lock
 if [[ -f /var/run/zypp.pid ]]; then
