@@ -6,11 +6,39 @@
       "date": "2026-12-13",
       "status": "Latest Published Release",
       "badge": "latest",
-      "summary": "Major polish pass introducing the official ImagineOS GPG-signed RPM repository, vector-crisp HD logo & wallpaper, System Updater conflict resolution, Adaptive Boot & x86-64-v3 Optimizer, patent-clean ISO media with on-demand Media Codecs installer, and cleaner repo priorities.",
+      "summary": "Major release introducing ImagineOS Welcome Quick Setup wizards (Default Browser, Tailscale VPN, VM SSH/Shared Folders, Secure Boot MOK), full UEFI Secure Boot support, 5 universal Intel + AMD kernel optimizations, SourceForge fast CDN mirror & imagineos.net custom domain, clean 0-failure bare-metal & VM boot polish, and automatic Ventoy/USB repo cleanup.",
       "highlights": [
         {
+          "tag": "new",
+          "text": "ImagineOS Welcome Quick Setup (Optional): one-click Default Web Browser switcher/installer, Tailscale VPN setup wizard, VM Host Access (SSH + Shared Folders), and Secure Boot MOK helper."
+        },
+        {
+          "tag": "new",
+          "text": "Full UEFI Secure Boot & MOK Support: Microsoft-signed shim + openSUSE-signed GRUB on both Live & DVD installs, automatic MOK enrollment (one-time password: imagineos), Live Desktop README, and DVD pre-reboot notice."
+        },
+        {
           "tag": "improved",
-          "text": "Security & Privacy Hardening: enabled firewalld by default, bound Cockpit strictly to 127.0.0.1:9090, disabled RustDesk background autostart, added gaming-safe kernel/network sysctls, Wi-Fi MAC randomization, zero-telemetry KDE/Helium policies, and Cloudflare 1.1.1.1 (DoT) + DHCP DNS via systemd-resolved."
+          "text": "Universal Intel & AMD Kernel Optimizations: native /dev/ntsync for Wine/Proton, Multi-Gen LRU (MGLRU) + THP madvise, nowatchdog + preempt=full, ZRAM/TCP FastOpen sysctls, and laptop-aware intel_pstate/amd_pstate tuning."
+        },
+        {
+          "tag": "improved",
+          "text": "Faster Global Downloads & New Domain: SourceForge CDN primary mirror, BEP-19 WebSeed BitTorrent downloads, and live custom domain https://imagineos.net/."
+        },
+        {
+          "tag": "new",
+          "text": "Better VM Integration & Essential Console Tools: automatic VirtualBox Shared Folder access (vboxsf), KVM/QEMU spice-vdagent & qemu-guest-agent, bare-metal/Wayland VBox guards (0 failed units), plus nano, less, more, and pre-installed (inactive) openssh-server."
+        },
+        {
+          "tag": "fixed",
+          "text": "Bare-Metal & Live/DVD Audit Fixes: automatic Ventoy/USB media repo cleanup, Btrfs /usr/local systemd-resolved boot-order fix, Calamares duplicate /tmp fstab fix, sddm notify-send fix, lock-safe imagineos-repo-refresh, and clean loading screens with GRUB build-number sync."
+        },
+        {
+          "tag": "fixed",
+          "text": "Scoped Extra Media Codecs Installer: fast conflict-free Packman Essentials + OpenH264 installation with zypper lock auto-wait and clear status logging (/var/log/imagineos-install-codecs.log)."
+        },
+        {
+          "tag": "improved",
+          "text": "Security & Privacy Hardening: enabled firewalld by default, bound Cockpit strictly to 127.0.0.1:9090, disabled RustDesk background autostart, Wi-Fi MAC randomization, zero-telemetry KDE/Helium policies, and Cloudflare 1.1.1.1 (DoT) + DHCP DNS."
         },
         {
           "tag": "new",
@@ -62,6 +90,14 @@
         }
       ],
       "details": [
+        "Expanded ImagineOS Welcome (/usr/local/bin/imagineos-welcome) with a new optional Quick Setup tab backed by whitelisted Polkit helper /usr/local/sbin/imagineos-setup-helper.sh (Default Browser switcher/installer, Tailscale VPN wizard, VM SSH/Shared Folder host access with SELinux restorecon, and Secure Boot MOK enrollment).",
+        "Added /usr/local/sbin/imagineos-setup-secureboot.sh (shim-install for both /EFI/imagineos/shim.efi and /EFI/BOOT/bootx64.efi plus automatic mokutil --import with one-time password imagineos for un-enrolled UEFI certs), Live Desktop Secure-Boot-MOK-README.txt, and DVD AutoYaST pre-reboot MOK notice.",
+        "Added 5 universal Intel + AMD kernel/runtime optimizations: /dev/ntsync autoload + udev uaccess, MGLRU (lru_gen=y) + THP madvise/defer+madvise, nowatchdog nmi_watchdog=0 preempt=full, ZRAM/writeback/TCP FastOpen sysctls, and vendor/chassis-aware intel_pstate/amd_pstate tuning.",
+        "Added automatic vboxsf group membership inside Oracle VirtualBox VMs (Calamares, AutoYaST, Live CD, and imagineos-boot-optimizer RPM), added spice-vdagent, qemu-guest-agent, openssh-server (disabled by default), openssh-clients, less, and nano to distro.conf.",
+        "Fixed bare-metal & VM audit findings: systemd-resolved After=local-fs.target drop-in for Btrfs /usr/local, ConditionVirtualization=oracle drop-ins for vboxadd-service and app-vboxclient@autostart, flock lock around grub2-mkconfig, Calamares duplicate /tmp fstab entry removed, UID >= 1000 filter for boot-optimizer notify-send, and enabled imagineos-repo-refresh.timer on Live installs.",
+        "Added automatic stripping of stale cd:/, dvd:/, hd:/, iso:, dm-name-ventoy, and imagineos-local .repo files across AutoYaST, System Updater, background repo refresh, and Extra Media Codecs installer, plus DVD linuxrc self_update=0 insecure=1 fix.",
+        "Updated imagineos-reapply-branding.sh to sync GRUB_DISTRIBUTOR, GRUB theme header, and grub2-mkconfig on build upgrades while keeping KDE Plasma and Plymouth loading screens clean without version clutter.",
+        "Fixed SourceForge FRS rsync 3.1 compatibility (sftp pre-mkdir + rsync -avP) in publish-release.sh and launched https://imagineos.net/ on Cloudflare + GitHub Pages.",
         "Added automatic 12-hour upstream extras refresh in fetch-extras.sh, surgical self-healing slowroll-update pass in Live ISO config.sh, and pre-registration of the 5 imagineos-* RPMs so fresh installs need minimal/zero post-install updates.",
         "Added gaming/Flatpak/VPN-safe /etc/sysctl.d/99-imagineos-security.conf, NetworkManager privacy settings (connectivity checks disabled, Wi-Fi MAC randomization, IPv6 privacy extensions), KDE PlasmaUserFeedback=0, and Helium zero-telemetry policies.",
         "Bound Cockpit Web Console strictly to 127.0.0.1:9090 (/etc/systemd/system/cockpit.socket.d/10-imagineos-localhost.conf) and disabled rustdesk.service background autostart.",
@@ -82,7 +118,8 @@
         "Refined Cockpit login branding.css to display 'Log in with your ImagineOS Login.' and 'ImagineOS System Console' without modifying upstream HTML/JS."
       ],
       "release_url": "https://github.com/rinkydinkyproject/ImagineOS/releases/tag/v0.9-2026.12.13-1044",
-      "archive_url": "https://archive.org/details/imagineos-0-9-2026-12-13-1044"
+      "archive_url": "https://archive.org/details/imagineos-0-9-2026-12-13-1044",
+      "sourceforge_url": "https://sourceforge.net/projects/imagineos/files/releases/v0.9-2026.12.13-1044/"
     },
     {
       "version": "0.9-2026.12.06-2337",
