@@ -412,6 +412,8 @@ systemctl mask NetworkManager-wait-online.service 2>/dev/null || true
 systemctl disable cups.service 2>/dev/null || true
 systemctl enable cups.socket 2>/dev/null || true
 systemctl enable imagineos-boot-optimizer.service 2>/dev/null || true
+systemctl enable imagineos-repo-refresh.timer 2>/dev/null || true
+systemctl disable sshd.service 2>/dev/null || true
 systemctl enable --force sddm.service
 
 LIVE_U="\${LIVE_USER:-${LIVE_USER}}"
@@ -442,6 +444,42 @@ USER_HOME="/home/\${LIVE_U}"
 mkdir -p "\${USER_HOME}/.config" "\${USER_HOME}/.local" "\${USER_HOME}/Desktop"
 cp -rn /etc/skel/.config/. "\${USER_HOME}/.config/" 2>/dev/null || true
 cp -rn /etc/skel/.local/. "\${USER_HOME}/.local/" 2>/dev/null || true
+# Place Secure Boot MOK enrollment instructions on the Live Desktop (Live session only)
+cat <<MOK_README_EOF > "\${USER_HOME}/Desktop/Secure-Boot-MOK-README.txt"
+================================================================
+  ImagineOS — Secure Boot (MOK) Enrollment Guide
+================================================================
+
+ImagineOS ships with Microsoft-signed shim and openSUSE-signed
+GRUB + kernel packages so it works with UEFI Secure Boot enabled.
+
+If Secure Boot is enabled on your PC, a blue "Perform MOK
+management" (MokManager) screen may appear ONCE on your first
+reboot after installing ImagineOS (or after installing NVIDIA /
+VirtualBox kernel drivers).
+
+What to do on the blue MokManager screen:
+  1. Select:  Enroll MOK
+  2. Select:  Continue  ->  Yes
+  3. Enter the one-time enrollment password:
+
+         imagineos
+
+  4. Select:  Reboot
+
+Notes:
+  - "imagineos" is strictly a ONE-TIME UEFI key confirmation
+    code cleared immediately after reboot (NOT your login
+    password).
+  - If your system boots straight to ImagineOS without showing
+    the blue screen, your firmware already trusts the keys and
+    no action is needed!
+  - You can also check Secure Boot status or re-queue MOK keys
+    anytime inside "ImagineOS Welcome -> Quick Setup".
+================================================================
+MOK_README_EOF
+chmod 644 "\${USER_HOME}/Desktop/Secure-Boot-MOK-README.txt"
+
 # Hide duplicate upstream calamares.desktop so Install ImagineOS is the single Live installer entry
 if [ -f /usr/share/applications/calamares.desktop ]; then
     grep -q "^NoDisplay=" /usr/share/applications/calamares.desktop && sed -i "s/^NoDisplay=.*/NoDisplay=true/" /usr/share/applications/calamares.desktop || echo "NoDisplay=true" >> /usr/share/applications/calamares.desktop

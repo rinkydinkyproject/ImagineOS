@@ -3418,6 +3418,7 @@ notify_active_sessions() {
     for uid_dir in /run/user/[0-9]*; do
         [[ -d "$uid_dir" ]] || continue
         local uid="${uid_dir##*/}"
+        [[ "$uid" =~ ^[0-9]+$ && "$uid" -ge 1000 && "$uid" -lt 65534 ]] || continue
         local user
         user="$(id -nu "$uid" 2>/dev/null || true)"
         [[ -n "$user" && "$user" != "root" && -S "${uid_dir}/bus" ]] || continue
@@ -3767,9 +3768,13 @@ if [[ "$RC1" -ne 0 && "$RC1" -ne 102 && "$RC1" -ne 103 && "$RC1" -ne 7 ]]; then
     RC1=${PIPESTATUS[0]}
 fi
 
-echo "PROGRESS:65:Switching remaining FFmpeg/libav multimedia libraries to Packman Essentials..."
-run_zypper_retry 65 zypper --gpg-auto-import-keys --no-refresh dup --from packman-slowroll --allow-vendor-change --allow-downgrade --auto-agree-with-licenses \
-    "${CODEC_REPOS[@]}" 2>&1 | tee -a "$LOG_FILE" || true
+if rpm -q --qf "%{VENDOR}\n" libavcodec62 2>/dev/null | grep -qi packman; then
+    echo "PROGRESS:70:FFmpeg/libav multimedia libraries already switched to Packman Essentials."
+else
+    echo "PROGRESS:65:Switching remaining FFmpeg/libav multimedia libraries to Packman Essentials..."
+    zypper --non-interactive --gpg-auto-import-keys --no-refresh dup --from packman-slowroll --allow-vendor-change --allow-downgrade --auto-agree-with-licenses \
+        "${CODEC_REPOS[@]}" 2>&1 | tee -a "$LOG_FILE" || true
+fi
 
 echo "PROGRESS:85:Installing optional Cisco OpenH264 browser/media extras (best-effort)..."
 wait_for_zypper_lock 85 || true
@@ -3817,6 +3822,238 @@ cat <<'CODECS_POL_EOF' > "${OVERLAY_DIR}/usr/share/polkit-1/actions/org.imagineo
 </policyconfig>
 CODECS_POL_EOF
 
+cat <<'SETUP_HELPER_EOF' > "${OVERLAY_DIR}/usr/local/sbin/imagineos-setup-helper.sh"
+#!/usr/bin/env bash
+set -uo pipefail
+
+# ImagineOS Privileged Quick Setup Helper (invoked via pkexec from ImagineOS Welcome)
+# Strictly whitelisted actions only.
+
+CMD="${1:-}"
+shift || true
+
+wait_for_zypper_lock() {
+    local waited=0
+    while [[ -f /var/run/zypp.pid ]]; do
+        local pid
+        pid="$(cat /var/run/zypp.pid 2>/dev/null || true)"
+        if [[ -n "$pid" && -d "/proc/${pid}" ]]; then
+            if [[ "$waited" -eq 0 ]]; then
+                echo "[*] Waiting for another package manager task (PID ${pid}) to finish..."
+            fi
+            sleep 3
+            waited=$((waited + 3))
+            [[ "$waited" -ge 180 ]] && return 1
+        else
+            break
+        fi
+    done
+    return 0
+}
+
+validate_user() {
+    local u="$1"
+    [[ "$u" =~ ^[a-z_][a-z0-9_-]{0,31}$ ]] || return 1
+    id "$u" >/dev/null 2>&1 || return 1
+    local uid
+    uid="$(id -u "$u" 2>/dev/null || echo 0)"
+    [[ "$uid" -ge 1000 && "$uid" -lt 65534 ]] || return 1
+    return 0
+}
+
+case "$CMD" in
+    install-browser)
+        PKG="${1:-}"
+        case "$PKG" in
+            brave-browser|MozillaFirefox|vivaldi-stable|google-chrome-stable|microsoft-edge-stable|opera-stable|librewolf) ;;
+            *)
+                echo "[!] Unsupported browser package: ${PKG}"
+                exit 2
+                ;;
+        esac
+        echo "[*] Preparing to install ${PKG}..."
+        wait_for_zypper_lock || { echo "[!] Package manager is busy; please try again shortly."; exit 7; }
+        zypper --non-interactive --gpg-auto-import-keys in --auto-agree-with-licenses "$PKG"
+        exit $?
+        ;;
+
+    tailscale-enable)
+        echo "[*] Enabling and starting tailscaled service..."
+        systemctl enable --now tailscaled.service
+        exit $?
+        ;;
+
+    tailscale-disable)
+        echo "[*] Disconnecting and disabling Tailscale service..."
+        command -v tailscale >/dev/null 2>&1 && tailscale down >/dev/null 2>&1 || true
+        systemctl disable --now tailscaled.service
+        echo "[+] Tailscale service disabled."
+        exit 0
+        ;;
+
+    tailscale-down)
+        echo "[*] Disconnecting Tailscale..."
+        tailscale down
+        exit $?
+        ;;
+
+    tailscale-up)
+        OP_USER="${1:-}"
+        shift || true
+        if ! validate_user "$OP_USER"; then
+            echo "[!] Invalid operator username: ${OP_USER}"
+            exit 2
+        fi
+        SAFE_FLAGS=("--operator=${OP_USER}")
+        for f in "$@"; do
+            case "$f" in
+                --accept-routes|--ssh|--accept-dns=false)
+                    SAFE_FLAGS+=("$f")
+                    ;;
+            esac
+        done
+        echo "[*] Ensuring tailscaled service is active..."
+        systemctl enable --now tailscaled.service
+        for _i in 1 2 3 4 5; do
+            [[ -S /run/tailscale/tailscaled.sock ]] && break
+            sleep 1
+        done
+        echo "[*] Running: tailscale up ${SAFE_FLAGS[*]}"
+        # Run with timeout so interactive login completes or returns auth URL cleanly
+        timeout 90 tailscale up "${SAFE_FLAGS[@]}" 2>&1
+        RC=$?
+        if [[ "$RC" -eq 124 ]]; then
+            echo "[*] Waiting for browser authentication — finish logging in on your browser, then click Refresh Status."
+            exit 0
+        fi
+        exit "$RC"
+        ;;
+
+    ssh-enable)
+        TARGET_USER="${1:-}"
+        PUBKEY_FILE="${2:-}"
+        if ! validate_user "$TARGET_USER"; then
+            echo "[!] Invalid target username: ${TARGET_USER}"
+            exit 2
+        fi
+        TARGET_HOME="$(getent passwd "$TARGET_USER" | cut -d: -f6)"
+        if [[ -z "$TARGET_HOME" || ! -d "$TARGET_HOME" ]]; then
+            echo "[!] Home directory not found for ${TARGET_USER}"
+            exit 2
+        fi
+
+        if ! systemctl list-unit-files sshd.service 2>/dev/null | grep -q sshd.service; then
+            echo "[*] Installing openssh-server..."
+            wait_for_zypper_lock || { echo "[!] Package manager is busy; please try again shortly."; exit 7; }
+            zypper --non-interactive --gpg-auto-import-keys in --auto-agree-with-licenses openssh-server openssh-clients || exit $?
+        fi
+
+        if [[ -n "$PUBKEY_FILE" && -f "$PUBKEY_FILE" ]]; then
+            KEY_LINE="$(grep -m1 -E '^(ssh-(ed25519|rsa|dss)|ecdsa-sha2-nistp(256|384|521)|sk-ssh-ed25519@openssh\.com|sk-ecdsa-sha2-nistp256@openssh\.com) ' "$PUBKEY_FILE" | tr -d '\r' || true)"
+            if [[ -n "$KEY_LINE" ]]; then
+                mkdir -p "${TARGET_HOME}/.ssh"
+                touch "${TARGET_HOME}/.ssh/authorized_keys"
+                if ! grep -Fq "$KEY_LINE" "${TARGET_HOME}/.ssh/authorized_keys" 2>/dev/null; then
+                    printf '%s\n' "$KEY_LINE" >> "${TARGET_HOME}/.ssh/authorized_keys"
+                    echo "[+] Added SSH public key to ${TARGET_HOME}/.ssh/authorized_keys"
+                else
+                    echo "[*] SSH public key already present in authorized_keys."
+                fi
+                chown -R "${TARGET_USER}:$(id -gn "$TARGET_USER")" "${TARGET_HOME}/.ssh"
+                chmod 700 "${TARGET_HOME}/.ssh"
+                chmod 600 "${TARGET_HOME}/.ssh/authorized_keys"
+                if command -v restorecon >/dev/null 2>&1; then
+                    restorecon -Rv "${TARGET_HOME}/.ssh" >/dev/null 2>&1 || true
+                fi
+            else
+                echo "[!] Provided SSH key did not match a valid OpenSSH public key format (skipped)."
+            fi
+        fi
+
+        echo "[*] Enabling and starting sshd.service..."
+        systemctl enable --now sshd.service || exit $?
+
+        if command -v firewall-cmd >/dev/null 2>&1 && systemctl is-active --quiet firewalld.service 2>/dev/null; then
+            echo "[*] Opening SSH (port 22) in firewalld..."
+            firewall-cmd --add-service=ssh --permanent >/dev/null 2>&1 || true
+            firewall-cmd --reload >/dev/null 2>&1 || true
+        fi
+
+        EXTRA_G="systemd-journal"
+        getent group vboxsf >/dev/null 2>&1 && EXTRA_G="${EXTRA_G},vboxsf"
+        usermod -aG "$EXTRA_G" "$TARGET_USER" 2>/dev/null || true
+
+        echo "[+] Host SSH access is now ACTIVE for ${TARGET_USER}!"
+        exit 0
+        ;;
+
+    ssh-disable)
+        echo "[*] Stopping and disabling sshd.service..."
+        systemctl disable --now sshd.service >/dev/null 2>&1 || true
+        if command -v firewall-cmd >/dev/null 2>&1 && systemctl is-active --quiet firewalld.service 2>/dev/null; then
+            echo "[*] Closing SSH (port 22) in firewalld..."
+            firewall-cmd --remove-service=ssh --permanent >/dev/null 2>&1 || true
+            firewall-cmd --reload >/dev/null 2>&1 || true
+        fi
+        echo "[+] SSH server disabled and firewall port closed."
+        exit 0
+        ;;
+
+    vboxsf-grant)
+        TARGET_USER="${1:-}"
+        if ! validate_user "$TARGET_USER"; then
+            echo "[!] Invalid username: ${TARGET_USER}"
+            exit 2
+        fi
+        if getent group vboxsf >/dev/null 2>&1; then
+            usermod -aG vboxsf "$TARGET_USER"
+            echo "[+] Added ${TARGET_USER} to vboxsf group (log out and back in for group change to take effect in desktop apps)."
+            exit 0
+        else
+            echo "[!] vboxsf group does not exist (VirtualBox Guest Additions not installed)."
+            exit 1
+        fi
+        ;;
+
+    mok-enroll)
+        if [[ -x /usr/local/sbin/imagineos-setup-secureboot.sh ]]; then
+            /usr/local/sbin/imagineos-setup-secureboot.sh --mok-only
+            exit $?
+        else
+            echo "[!] imagineos-setup-secureboot.sh not found."
+            exit 1
+        fi
+        ;;
+
+    *)
+        echo "[!] Unknown setup action: ${CMD}"
+        exit 2
+        ;;
+esac
+SETUP_HELPER_EOF
+chmod +x "${OVERLAY_DIR}/usr/local/sbin/imagineos-setup-helper.sh"
+
+cat <<'SETUP_POL_EOF' > "${OVERLAY_DIR}/usr/share/polkit-1/actions/org.imagineos.setup.policy"
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE policyconfig PUBLIC "-//freedesktop//DTD PolicyKit Policy Configuration 1.0//EN"
+ "http://www.freedesktop.org/standards/PolicyKit/1/policyconfig.dtd">
+<policyconfig>
+  <vendor>ImagineOS Project</vendor>
+  <vendor_url>https://imagineos.net</vendor_url>
+  <action id="org.imagineos.setup.run">
+    <description>ImagineOS Quick Setup System Action</description>
+    <message>Authentication is required to apply the selected ImagineOS Quick Setup change.</message>
+    <icon_name>preferences-system</icon_name>
+    <defaults>
+      <allow_any>auth_admin</allow_any>
+      <allow_inactive>auth_admin_keep</allow_inactive>
+      <allow_active>auth_admin_keep</allow_active>
+    </defaults>
+    <annotate key="org.freedesktop.policykit.exec.path">/usr/local/sbin/imagineos-setup-helper.sh</annotate>
+  </action>
+</policyconfig>
+SETUP_POL_EOF
+
 mkdir -p "${OVERLAY_DIR}/usr/share/imagineos"
 if [[ -f "${PROJECT_DIR}/website/changelog.json" ]]; then
     cp -f "${PROJECT_DIR}/website/changelog.json" "${OVERLAY_DIR}/usr/share/imagineos/changelog.json"
@@ -3824,13 +4061,18 @@ fi
 
 cat <<'WELCOME_GUI_EOF' > "${OVERLAY_DIR}/usr/local/bin/imagineos-welcome"
 #!/usr/bin/env python3
-"""ImagineOS Welcome, What's New Highlights & First-Boot Media Codecs Setup."""
+"""ImagineOS Welcome, What's New Highlights, First-Boot Media Codecs & Optional Quick Setup."""
+import getpass
+import glob
 import html
 import json
 import os
+import re
 import shutil
+import socket
 import subprocess
 import sys
+import tempfile
 import time
 from pathlib import Path
 
@@ -3839,9 +4081,12 @@ from PyQt6.QtGui import QDesktopServices, QIcon, QPixmap
 from PyQt6.QtWidgets import (
     QApplication,
     QCheckBox,
+    QFileDialog,
     QFrame,
+    QGridLayout,
     QHBoxLayout,
     QLabel,
+    QLineEdit,
     QMainWindow,
     QPlainTextEdit,
     QProgressBar,
@@ -3859,7 +4104,19 @@ CHANGELOG_PATHS = [
     Path("/usr/share/imagineos/changelog.json"),
     Path("/opt/imagineos/changelog.json"),
 ]
-WEB_CHANGELOG_URL = "https://rinkydinkyproject.github.io/ImagineOS/changelog.html"
+WEB_CHANGELOG_URL = "https://imagineos.net/changelog.html"
+SETUP_HELPER = "/usr/local/sbin/imagineos-setup-helper.sh"
+
+BROWSERS = [
+    ("LibreWolf", "librewolf.desktop", "librewolf", ["librewolf"]),
+    ("Helium", "helium.desktop", "", ["helium", "/opt/helium/helium"]),
+    ("Brave", "brave-browser.desktop", "brave-browser", ["brave-browser", "brave-browser-stable"]),
+    ("Firefox", "firefox.desktop", "MozillaFirefox", ["firefox"]),
+    ("Vivaldi", "vivaldi-stable.desktop", "vivaldi-stable", ["vivaldi-stable", "vivaldi"]),
+    ("Google Chrome", "google-chrome.desktop", "google-chrome-stable", ["google-chrome-stable", "google-chrome"]),
+    ("Microsoft Edge", "microsoft-edge.desktop", "microsoft-edge-stable", ["microsoft-edge-stable", "microsoft-edge"]),
+    ("Opera", "opera.desktop", "opera-stable", ["opera"]),
+]
 
 
 def is_live_session() -> bool:
@@ -3877,6 +4134,166 @@ def codecs_already_installed() -> bool:
         return r.returncode == 0
     except Exception:
         return False
+
+
+def detect_vm() -> str:
+    try:
+        r = subprocess.run(
+            ["systemd-detect-virt", "--vm"],
+            capture_output=True,
+            text=True,
+            timeout=4,
+        )
+        val = r.stdout.strip().lower()
+        if r.returncode == 0 and val and val != "none":
+            return val
+    except Exception:
+        pass
+    return ""
+
+
+def get_primary_ip() -> str:
+    try:
+        s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        s.settimeout(1.0)
+        s.connect(("1.1.1.1", 80))
+        ip = s.getsockname()[0]
+        s.close()
+        return ip
+    except Exception:
+        return "127.0.0.1"
+
+
+def browser_is_installed(desktop: str, bins: list[str]) -> bool:
+    if os.path.exists(f"/usr/share/applications/{desktop}") or os.path.exists(
+        os.path.expanduser(f"~/.local/share/applications/{desktop}")
+    ):
+        return True
+    for b in bins:
+        if os.path.isabs(b) and os.path.exists(b):
+            return True
+        if shutil.which(b):
+            return True
+    return False
+
+
+def get_default_browser_desktop() -> str:
+    try:
+        r = subprocess.run(
+            ["xdg-settings", "get", "default-web-browser"],
+            capture_output=True,
+            text=True,
+            timeout=4,
+        )
+        if r.returncode == 0 and r.stdout.strip():
+            return r.stdout.strip()
+    except Exception:
+        pass
+    return ""
+
+
+def set_default_browser_desktop(desktop: str) -> bool:
+    ok = False
+    try:
+        r = subprocess.run(
+            ["xdg-settings", "set", "default-web-browser", desktop],
+            capture_output=True,
+            text=True,
+            timeout=8,
+        )
+        ok = r.returncode == 0
+    except Exception:
+        pass
+    if shutil.which("kwriteconfig6"):
+        try:
+            subprocess.run(
+                [
+                    "kwriteconfig6",
+                    "--file",
+                    "kdeglobals",
+                    "--group",
+                    "General",
+                    "--key",
+                    "BrowserApplication",
+                    desktop,
+                ],
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                timeout=5,
+            )
+            ok = True
+        except Exception:
+            pass
+    return ok
+
+
+def get_tailscale_status() -> tuple[str, str]:
+    """Return (state_key, display_text): connected | disconnected | disabled | missing."""
+    if not shutil.which("tailscale"):
+        return ("missing", "Not Installed")
+    try:
+        svc = subprocess.run(
+            ["systemctl", "is-active", "tailscaled.service"],
+            capture_output=True,
+            text=True,
+            timeout=4,
+        )
+        if svc.stdout.strip() != "active":
+            return ("disabled", "Service Inactive / Disabled")
+        st = subprocess.run(
+            ["tailscale", "status", "--json"],
+            capture_output=True,
+            text=True,
+            timeout=5,
+        )
+        if st.returncode == 0 and st.stdout.strip():
+            data = json.loads(st.stdout)
+            bstate = str(data.get("BackendState", ""))
+            ips = data.get("TailscaleIPs") or []
+            if bstate == "Running":
+                ip_str = ips[0] if ips else ""
+                return ("connected", f"Connected ({ip_str})" if ip_str else "Connected")
+            if bstate == "NeedsLogin":
+                return ("disconnected", "Needs Sign-In")
+            return ("disconnected", bstate or "Disconnected")
+    except Exception:
+        pass
+    return ("disconnected", "Disconnected")
+
+
+def get_ssh_status() -> tuple[bool, str]:
+    try:
+        r = subprocess.run(
+            ["systemctl", "is-active", "sshd.service"],
+            capture_output=True,
+            text=True,
+            timeout=4,
+        )
+        active = r.stdout.strip() == "active"
+        if active:
+            user = getpass.getuser()
+            ip = get_primary_ip()
+            return (True, f"Active  (ssh {user}@{ip})")
+        return (False, "Inactive — Firewall Closed (Default)")
+    except Exception:
+        return (False, "Inactive")
+
+
+def get_secureboot_status() -> tuple[str, str]:
+    if not os.path.isdir("/sys/firmware/efi"):
+        return ("bios", "Legacy BIOS (Secure Boot N/A)")
+    if not shutil.which("mokutil"):
+        return ("unknown", "UEFI (mokutil not installed)")
+    try:
+        r = subprocess.run(["mokutil", "--sb-state"], capture_output=True, text=True, timeout=4)
+        out = (r.stdout + "\n" + r.stderr).strip()
+        if "SecureBoot enabled" in out:
+            return ("enabled", "UEFI Secure Boot Enabled")
+        if "SecureBoot disabled" in out:
+            return ("disabled", "UEFI Secure Boot Disabled")
+        return ("unknown", out.splitlines()[0] if out else "UEFI")
+    except Exception:
+        return ("unknown", "UEFI")
 
 
 def load_changelog() -> dict:
@@ -3941,21 +4358,21 @@ class CodecInstallWorker(QThread):
     finished_install = pyqtSignal(bool, str)
 
     def run(self):
+        pkexec = shutil.which("pkexec") or "/usr/bin/pkexec"
+        script = "/usr/local/sbin/imagineos-install-codecs.sh"
+        if not os.path.exists(script):
+            self.finished_install.emit(False, "Codec installer helper not found on this system.")
+            return
         try:
-            pkexec_bin = shutil.which("pkexec") or (
-                "/usr/bin/pkexec" if os.path.exists("/usr/bin/pkexec") else None
-            )
-            if not pkexec_bin:
-                self.finished_install.emit(False, "pkexec not found.")
-                return
             proc = subprocess.Popen(
-                [pkexec_bin, "/usr/local/sbin/imagineos-install-codecs.sh"],
+                [pkexec, script],
                 stdout=subprocess.PIPE,
                 stderr=subprocess.STDOUT,
                 text=True,
                 bufsize=1,
             )
             assert proc.stdout is not None
+            last_msg = "Installing extra media codecs..."
             opt_skipped = False
             for raw in proc.stdout:
                 line = raw.rstrip("\r\n")
@@ -3963,86 +4380,131 @@ class CodecInstallWorker(QThread):
                     parts = line.split(":", 2)
                     if len(parts) == 3:
                         try:
-                            self.progress.emit(int(parts[1]), parts[2])
+                            pct = int(parts[1])
                         except ValueError:
-                            pass
-                elif line == "OPT_SKIPPED:1":
+                            pct = 50
+                        last_msg = parts[2].strip()
+                        self.progress.emit(pct, last_msg)
+                        continue
+                elif line.startswith("OPT_SKIPPED:"):
                     opt_skipped = True
-                elif line.strip():
+                    continue
+                if line:
                     self.log_line.emit(line)
             rc = proc.wait()
             if rc == 0:
                 if opt_skipped:
                     self.finished_install.emit(
                         True,
-                        "Extra media codecs installed! (Optional OpenH264 plugin was skipped due to upstream repo availability — Packman FFmpeg already covers H.264/HEVC/AAC.)",
+                        "Core multimedia codecs installed! Optional gstreamer-plugin-openh264 was skipped (already covered by Packman FFmpeg).",
                     )
                 else:
-                    self.finished_install.emit(
-                        True,
-                        "Extra media codecs installed! VLC, browsers, and media players now support H.264/HEVC/AAC.",
-                    )
+                    self.finished_install.emit(True, last_msg or "Extra media codecs installed successfully!")
             elif rc in (126, 127):
-                self.finished_install.emit(
-                    False,
-                    "Authentication cancelled — you can install extra media codecs anytime from ImagineOS Welcome.",
-                )
+                self.finished_install.emit(False, "Codec installation cancelled (authentication was not completed).")
             elif rc == 7:
                 self.finished_install.emit(
                     False,
-                    "Another package manager or background update check is still busy. Please wait a moment for it to finish, then click Install again.",
+                    "Another package update (zypper) is still running in the background. Wait a moment and click Install Extra Codecs again.",
                 )
             else:
-                self.finished_install.emit(
-                    False,
-                    f"Codec installation did not complete (exit code {rc}). Check the log details below and retry.",
-                )
+                self.finished_install.emit(False, f"Codec installation exited with code {rc}. Expand Output for details.")
         except Exception as exc:
-            self.finished_install.emit(False, str(exc))
+            self.finished_install.emit(False, f"Error starting codec installer: {exc}")
+
+
+class SetupActionWorker(QThread):
+    log_line = pyqtSignal(str)
+    auth_url = pyqtSignal(str)
+    finished_action = pyqtSignal(bool, str)
+
+    def __init__(self, args: list[str], title: str, cleanup_path: str = ""):
+        super().__init__()
+        self.args = args
+        self.title = title
+        self.cleanup_path = cleanup_path
+
+    def run(self):
+        pkexec = shutil.which("pkexec") or "/usr/bin/pkexec"
+        if not os.path.exists(SETUP_HELPER):
+            self.finished_action.emit(False, "Setup helper script not found on this system.")
+            return
+        url_re = re.compile(r"(https://login\.tailscale\.com/\S+)")
+        opened_url = False
+        try:
+            proc = subprocess.Popen(
+                [pkexec, SETUP_HELPER, *self.args],
+                stdout=subprocess.PIPE,
+                stderr=subprocess.STDOUT,
+                text=True,
+                bufsize=1,
+            )
+            assert proc.stdout is not None
+            for raw in proc.stdout:
+                line = raw.rstrip("\r\n")
+                if line:
+                    self.log_line.emit(line)
+                    m = url_re.search(line)
+                    if m and not opened_url:
+                        opened_url = True
+                        self.auth_url.emit(m.group(1))
+            rc = proc.wait()
+            if rc == 0:
+                self.finished_action.emit(True, f"{self.title} completed.")
+            elif rc in (126, 127):
+                self.finished_action.emit(False, f"{self.title} cancelled (authentication dismissed).")
+            else:
+                self.finished_action.emit(False, f"{self.title} exited with code {rc}.")
+        except Exception as exc:
+            self.finished_action.emit(False, f"{self.title} failed: {exc}")
+        finally:
+            if self.cleanup_path and os.path.exists(self.cleanup_path):
+                try:
+                    os.remove(self.cleanup_path)
+                except Exception:
+                    pass
 
 
 def build_changelog_html(changelog: dict) -> str:
+    releases = changelog.get("releases") or []
     section_colors = {
-        "Added": "#a855f7",
-        "Improved": "#38bdf8",
-        "Fixed": "#4ade80",
-        "Security & Licensing": "#fbbf24",
+        "Added": "#4ade80",
+        "Changed": "#38bdf8",
+        "Fixed": "#c084fc",
+        "Removed": "#f87171",
+        "Security": "#fbbf24",
+    }
+    tag_colors = {
+        "new": "#c084fc",
+        "visual": "#f472b6",
+        "improved": "#38bdf8",
+        "fixed": "#4ade80",
+        "licensing": "#fbbf24",
     }
     blocks = []
-    for idx, rel in enumerate(changelog.get("releases", [])):
+    for idx, rel in enumerate(releases):
         ver = html.escape(str(rel.get("version", "")))
-        title = html.escape(str(rel.get("title", "")))
         date = html.escape(str(rel.get("date", "")))
-        channel = html.escape(str(rel.get("status") or rel.get("channel") or "Release"))
+        channel = html.escape(str(rel.get("status") or rel.get("channel") or "Beta"))
+        title = html.escape(str(rel.get("title", f"ImagineOS {ver}")))
         summary = html.escape(str(rel.get("summary", "")))
-        latest_badge = (
-            '<span style="background:#7c3aed;color:#fff;padding:2px 8px;border-radius:10px;font-size:8.5pt;font-weight:bold;margin-left:8px;">LATEST</span>'
-            if idx == 0
-            else ""
-        )
+        badge_bg = "#7c3aed" if idx == 0 else "#2e244d"
+        badge_txt = "LATEST" if idx == 0 else channel.upper()
         parts = [
-            '<div style="background:#17122a;border:1px solid #352a5c;border-radius:10px;padding:14px 16px;margin-bottom:14px;">',
-            f'<div style="margin-bottom:6px;"><span style="font-size:12.5pt;font-weight:bold;color:#f3e8ff;">ImagineOS {ver}</span>'
-            f'{latest_badge}'
-            f'<span style="color:#a79bc4;font-size:9pt;margin-left:10px;">{channel}'
-            + (f" · {date}" if date else "")
-            + "</span></div>",
+            f'<div style="background-color:#1e1933;border:1px solid #3c2f68;border-radius:10px;padding:14px 16px;margin-bottom:14px;">',
+            f'<div style="margin-bottom:6px;">'
+            f'<span style="background-color:{badge_bg};color:#ffffff;padding:2px 8px;border-radius:4px;font-size:8.5pt;font-weight:bold;">{badge_txt}</span> '
+            f'<span style="font-size:12pt;font-weight:bold;color:#f3e8ff;">ImagineOS {ver}</span> '
+            f'<span style="color:#a79bc4;font-size:9pt;">· {date}</span>'
+            f'</div>',
+            f'<div style="color:#d8b4fe;font-weight:bold;font-size:10pt;margin-bottom:4px;">{title}</div>',
         ]
-        if title:
-            parts.append(f'<div style="color:#d8b4fe;font-weight:600;margin-bottom:4px;">{title}</div>')
         if summary:
-            parts.append(f'<div style="color:#c4b5e0;font-size:9.5pt;margin-bottom:10px;">{summary}</div>')
+            parts.append(f'<div style="color:#c4b5e0;font-size:9.5pt;margin-bottom:8px;">{summary}</div>')
 
-        tag_colors = {
-            "new": "#a855f7",
-            "visual": "#ec4899",
-            "improved": "#38bdf8",
-            "fixed": "#4ade80",
-            "licensing": "#fbbf24",
-        }
         highlights = rel.get("highlights") or []
         if highlights:
-            parts.append('<div style="color:#d8b4fe;font-weight:bold;font-size:9.5pt;margin-top:6px;margin-bottom:4px;">Highlights</div>')
+            parts.append('<div style="color:#e9d5ff;font-weight:bold;font-size:9.5pt;margin-top:6px;margin-bottom:4px;">Highlights</div>')
             parts.append('<ul style="margin:0 0 8px 18px;padding:0;color:#f3ecff;font-size:9.5pt;">')
             for item in highlights:
                 if isinstance(item, dict):
@@ -4087,21 +4549,32 @@ def build_changelog_html(changelog: dict) -> str:
 
 
 class WelcomeSetupWindow(QMainWindow):
-    def __init__(self, changelog: dict, state: dict, first_boot: bool = False, focus_codecs: bool = False):
+    def __init__(
+        self,
+        changelog: dict,
+        state: dict,
+        first_boot: bool = False,
+        focus_codecs: bool = False,
+        open_tab: str = "",
+    ):
         super().__init__()
         self.changelog = changelog
         self.state = state
         self.first_boot = first_boot
         self._worker = None
+        self._setup_worker = None
+        self._pending_default_desktop = ""
+        self._browser_buttons: dict[str, QPushButton] = {}
 
         releases = changelog.get("releases") or []
         self.latest = releases[0] if releases else {}
         self.latest_ver = str(self.latest.get("version", "0.9"))
         self.codecs_installed = codecs_already_installed()
+        self.vm_type = detect_vm()
 
-        self.setWindowTitle(f"ImagineOS {self.latest_ver} — Welcome & What's New")
-        self.resize(740, 640)
-        self.setMinimumSize(640, 520)
+        self.setWindowTitle(f"ImagineOS {self.latest_ver} — Welcome & Quick Setup")
+        self.resize(780, 680)
+        self.setMinimumSize(680, 560)
 
         for icon_path in ("/usr/share/pixmaps/imagineos-start.png", "/usr/share/pixmaps/distributor-logo.png"):
             if os.path.exists(icon_path):
@@ -4161,12 +4634,25 @@ class WelcomeSetupWindow(QMainWindow):
             }
             QPushButton#primaryBtn {
                 background-color: #7c3aed;
+                border-color: #a855f7;
                 color: #ffffff;
-                border: 1px solid #a855f7;
-                padding: 8px 16px;
             }
             QPushButton#primaryBtn:hover {
                 background-color: #8b5cf6;
+            }
+            QPushButton#activeBtn {
+                background-color: #14532d;
+                border-color: #22c55e;
+                color: #dcfce7;
+            }
+            QPushButton#dangerBtn {
+                background-color: #3b1728;
+                border-color: #be123c;
+                color: #fecdd3;
+            }
+            QPushButton#dangerBtn:hover {
+                background-color: #5c1f3a;
+                border-color: #fb7185;
             }
             QPushButton#linkBtn {
                 background-color: transparent;
@@ -4183,6 +4669,17 @@ class WelcomeSetupWindow(QMainWindow):
                 background-color: #242138;
                 color: #6c6885;
                 border-color: #322e4a;
+            }
+            QLineEdit {
+                background-color: #120e21;
+                color: #ede9fe;
+                border: 1px solid #493b7a;
+                border-radius: 6px;
+                padding: 6px 10px;
+                font-size: 9.3pt;
+            }
+            QLineEdit:focus {
+                border-color: #a855f7;
             }
             QProgressBar {
                 background-color: #130f24;
@@ -4257,7 +4754,7 @@ class WelcomeSetupWindow(QMainWindow):
         self.tabs = QTabWidget()
         root.addWidget(self.tabs, 1)
 
-        # --- Tab 1: Welcome & Setup ---
+        # --- Tab 1: Overview & Codecs ---
         tab1_scroll = QScrollArea()
         tab1_scroll.setWidgetResizable(True)
         tab1_content = QWidget()
@@ -4266,7 +4763,6 @@ class WelcomeSetupWindow(QMainWindow):
         t1.setContentsMargins(10, 10, 10, 10)
         t1.setSpacing(12)
 
-        # Highlights card
         hi_card = QFrame()
         hi_card.setObjectName("card")
         hi_lay = QVBoxLayout(hi_card)
@@ -4279,9 +4775,14 @@ class WelcomeSetupWindow(QMainWindow):
         hi_top.addWidget(hi_title)
         hi_top.addStretch(1)
 
+        quick_btn = QPushButton("Quick Setup →")
+        quick_btn.setObjectName("linkBtn")
+        quick_btn.clicked.connect(lambda: self.tabs.setCurrentIndex(1))
+        hi_top.addWidget(quick_btn)
+
         full_btn = QPushButton("Detailed Changelog →")
         full_btn.setObjectName("linkBtn")
-        full_btn.clicked.connect(lambda: self.tabs.setCurrentIndex(1))
+        full_btn.clicked.connect(lambda: self.tabs.setCurrentIndex(2))
         hi_top.addWidget(full_btn)
 
         web_btn = QPushButton("Open on Web ↗")
@@ -4341,11 +4842,11 @@ class WelcomeSetupWindow(QMainWindow):
         c_lay.addLayout(c_top)
 
         self.codec_status_lbl = QLabel(
-            "Install optional patented multimedia codecs (H.264, HEVC, AAC, MP3, VLC & FFmpeg via Packman Essentials "
-            "and Cisco OpenH264). Kept separate from the base ISO for clean licensing — one click installs them anytime."
+            "Install optional patent-encumbered multimedia codecs (H.264, H.265/HEVC, AAC, MP3, VLC codecs) "
+            "directly from Packman Essentials & Cisco OpenH264. Kept out of the ISO for clean redistribution."
         )
         self.codec_status_lbl.setWordWrap(True)
-        self.codec_status_lbl.setStyleSheet("color: #cfc6ea; font-size: 9.4pt; background: transparent;")
+        self.codec_status_lbl.setStyleSheet("color: #d4c8ec; font-size: 9.4pt; background: transparent;")
         c_lay.addWidget(self.codec_status_lbl)
 
         self.progress = QProgressBar()
@@ -4356,8 +4857,8 @@ class WelcomeSetupWindow(QMainWindow):
 
         self.log_box = QPlainTextEdit()
         self.log_box.setReadOnly(True)
-        self.log_box.setVisible(False)
         self.log_box.setMaximumHeight(130)
+        self.log_box.setVisible(False)
         c_lay.addWidget(self.log_box)
 
         c_btns = QHBoxLayout()
@@ -4371,7 +4872,8 @@ class WelcomeSetupWindow(QMainWindow):
         self.install_btn = QPushButton(
             "Reinstall / Refresh Codecs" if self.codecs_installed else "Install Extra Media Codecs"
         )
-        self.install_btn.setObjectName("primaryBtn" if not self.codecs_installed else "")
+        if not self.codecs_installed:
+            self.install_btn.setObjectName("primaryBtn")
         self.install_btn.clicked.connect(self.on_install_codecs)
         c_btns.addWidget(self.install_btn)
         c_lay.addLayout(c_btns)
@@ -4379,20 +4881,241 @@ class WelcomeSetupWindow(QMainWindow):
         t1.addWidget(codec_card)
         t1.addStretch(1)
         tab1_scroll.setWidget(tab1_content)
-        self.tabs.addTab(tab1_scroll, "What's New & Setup")
+        self.tabs.addTab(tab1_scroll, "Overview & Codecs")
 
-        # --- Tab 2: Detailed Changelog ---
-        tab2 = QWidget()
-        tab2.setStyleSheet("background-color: #161226;")
-        t2 = QVBoxLayout(tab2)
-        t2.setContentsMargins(8, 8, 8, 8)
-        t2.setSpacing(8)
+        # --- Tab 2: Quick Setup (Optional) ---
+        tab2_scroll = QScrollArea()
+        tab2_scroll.setWidgetResizable(True)
+        tab2_content = QWidget()
+        tab2_content.setStyleSheet("background-color: #161226;")
+        t2 = QVBoxLayout(tab2_content)
+        t2.setContentsMargins(10, 10, 10, 10)
+        t2.setSpacing(12)
 
+        intro_lbl = QLabel(
+            "Optional post-install setup tools — everything below is 100% optional and can be changed or skipped anytime."
+        )
+        intro_lbl.setWordWrap(True)
+        intro_lbl.setStyleSheet("color: #c4b5e0; font-size: 9.4pt; background: transparent;")
+        t2.addWidget(intro_lbl)
+
+        # Card 2A: Default Web Browser
+        br_card = QFrame()
+        br_card.setObjectName("card")
+        br_lay = QVBoxLayout(br_card)
+        br_lay.setContentsMargins(16, 14, 16, 14)
+        br_lay.setSpacing(8)
+
+        br_top = QHBoxLayout()
+        br_title = QLabel("Default Web Browser")
+        br_title.setStyleSheet("font-size: 11.2pt; font-weight: bold; color: #e9d5ff; background: transparent;")
+        br_top.addWidget(br_title)
+        br_top.addStretch(1)
+        self.browser_badge = QLabel()
+        br_top.addWidget(self.browser_badge)
+        br_lay.addLayout(br_top)
+
+        br_desc = QLabel(
+            "Switch instantly between pre-installed browsers (LibreWolf, Helium) or install and set another browser from ImagineOS repos."
+        )
+        br_desc.setWordWrap(True)
+        br_desc.setStyleSheet("color: #c4b5e0; font-size: 9.2pt; background: transparent;")
+        br_lay.addWidget(br_desc)
+
+        br_grid = QGridLayout()
+        br_grid.setSpacing(8)
+        for idx, (b_name, b_desk, b_pkg, b_bins) in enumerate(BROWSERS):
+            btn = QPushButton(b_name)
+            btn.clicked.connect(
+                lambda _checked=False, n=b_name, d=b_desk, p=b_pkg, bi=b_bins: self.on_select_browser(n, d, p, bi)
+            )
+            self._browser_buttons[b_desk] = btn
+            br_grid.addWidget(btn, idx // 4, idx % 4)
+        br_lay.addLayout(br_grid)
+        t2.addWidget(br_card)
+
+        # Card 2B: Tailscale VPN Setup Wizard (Optional)
+        ts_card = QFrame()
+        ts_card.setObjectName("card")
+        ts_lay = QVBoxLayout(ts_card)
+        ts_lay.setContentsMargins(16, 14, 16, 14)
+        ts_lay.setSpacing(8)
+
+        ts_top = QHBoxLayout()
+        ts_title = QLabel("Tailscale VPN Setup (Optional)")
+        ts_title.setStyleSheet("font-size: 11.2pt; font-weight: bold; color: #e9d5ff; background: transparent;")
+        ts_top.addWidget(ts_title)
+        ts_top.addStretch(1)
+        self.ts_badge = QLabel()
+        ts_top.addWidget(self.ts_badge)
+        ts_lay.addLayout(ts_top)
+
+        ts_desc = QLabel(
+            "Connect this machine to your private Tailscale mesh network (opens browser sign-in automatically) or disable Tailscale if you don't use it."
+        )
+        ts_desc.setWordWrap(True)
+        ts_desc.setStyleSheet("color: #c4b5e0; font-size: 9.2pt; background: transparent;")
+        ts_lay.addWidget(ts_desc)
+
+        ts_opts = QHBoxLayout()
+        self.ts_routes_cb = QCheckBox("Accept Subnet Routes")
+        self.ts_ssh_cb = QCheckBox("Enable Tailscale SSH")
+        self.ts_tray_cb = QCheckBox("Open Trayscale Tray Icon")
+        self.ts_tray_cb.setChecked(True)
+        ts_opts.addWidget(self.ts_routes_cb)
+        ts_opts.addWidget(self.ts_ssh_cb)
+        ts_opts.addWidget(self.ts_tray_cb)
+        ts_opts.addStretch(1)
+        ts_lay.addLayout(ts_opts)
+
+        ts_btns = QHBoxLayout()
+        self.ts_connect_btn = QPushButton("Connect / Sign In to Tailscale")
+        self.ts_connect_btn.setObjectName("primaryBtn")
+        self.ts_connect_btn.clicked.connect(self.on_tailscale_connect)
+        ts_btns.addWidget(self.ts_connect_btn)
+
+        self.ts_disc_btn = QPushButton("Disconnect")
+        self.ts_disc_btn.clicked.connect(self.on_tailscale_disconnect)
+        ts_btns.addWidget(self.ts_disc_btn)
+
+        self.ts_disable_btn = QPushButton("Disable Service")
+        self.ts_disable_btn.setObjectName("dangerBtn")
+        self.ts_disable_btn.clicked.connect(self.on_tailscale_disable)
+        ts_btns.addWidget(self.ts_disable_btn)
+
+        ts_refresh_btn = QPushButton("Refresh")
+        ts_refresh_btn.setObjectName("linkBtn")
+        ts_refresh_btn.clicked.connect(self.refresh_quick_setup_status)
+        ts_btns.addWidget(ts_refresh_btn)
+        ts_btns.addStretch(1)
+        ts_lay.addLayout(ts_btns)
+        t2.addWidget(ts_card)
+
+        # Card 2C: VM Integration & Optional Host Access (SSH + Shared Folders)
+        vm_card = QFrame()
+        vm_card.setObjectName("codecCard" if self.vm_type else "card")
+        vm_lay = QVBoxLayout(vm_card)
+        vm_lay.setContentsMargins(16, 14, 16, 14)
+        vm_lay.setSpacing(8)
+
+        vm_top = QHBoxLayout()
+        vm_heading = (
+            f"VM Integration & Host Access ({self.vm_type.upper()} Detected)"
+            if self.vm_type
+            else "Remote SSH Host Access (Optional)"
+        )
+        vm_title = QLabel(vm_heading)
+        vm_title.setStyleSheet("font-size: 11.2pt; font-weight: bold; color: #e9d5ff; background: transparent;")
+        vm_top.addWidget(vm_title)
+        vm_top.addStretch(1)
+        self.ssh_badge = QLabel()
+        vm_top.addWidget(self.ssh_badge)
+        vm_lay.addLayout(vm_top)
+
+        vm_desc = QLabel(
+            "OpenSSH Server is pre-installed but disabled & firewall-closed by default for security. "
+            "Optionally enable SSH access for your host machine and import an SSH public key (SELinux labels applied automatically)."
+        )
+        vm_desc.setWordWrap(True)
+        vm_desc.setStyleSheet("color: #c4b5e0; font-size: 9.2pt; background: transparent;")
+        vm_lay.addWidget(vm_desc)
+
+        self.sf_status_lbl = QLabel()
+        self.sf_status_lbl.setWordWrap(True)
+        self.sf_status_lbl.setStyleSheet("color: #a5f3fc; font-size: 9pt; background: transparent;")
+        vm_lay.addWidget(self.sf_status_lbl)
+
+        key_row = QHBoxLayout()
+        self.ssh_key_input = QLineEdit()
+        self.ssh_key_input.setPlaceholderText("Optional: paste host SSH public key (ssh-ed25519 AAAA...)")
+        key_row.addWidget(self.ssh_key_input, 1)
+
+        import_key_btn = QPushButton("Import .pub File...")
+        import_key_btn.setObjectName("linkBtn")
+        import_key_btn.clicked.connect(self.on_import_ssh_key)
+        key_row.addWidget(import_key_btn)
+        vm_lay.addLayout(key_row)
+
+        vm_btns = QHBoxLayout()
+        self.ssh_enable_btn = QPushButton("Enable Host SSH Access")
+        self.ssh_enable_btn.setObjectName("primaryBtn")
+        self.ssh_enable_btn.clicked.connect(self.on_ssh_enable)
+        vm_btns.addWidget(self.ssh_enable_btn)
+
+        self.ssh_disable_btn = QPushButton("Disable SSH & Close Port")
+        self.ssh_disable_btn.setObjectName("dangerBtn")
+        self.ssh_disable_btn.clicked.connect(self.on_ssh_disable)
+        vm_btns.addWidget(self.ssh_disable_btn)
+
+        if self.vm_type == "oracle":
+            self.vboxsf_btn = QPushButton("Fix Shared Folder Group (vboxsf)")
+            self.vboxsf_btn.clicked.connect(self.on_vboxsf_grant)
+            vm_btns.addWidget(self.vboxsf_btn)
+
+        vm_btns.addStretch(1)
+        vm_lay.addLayout(vm_btns)
+        t2.addWidget(vm_card)
+
+        # Card 2D: Secure Boot & MOK Enrollment
+        sb_card = QFrame()
+        sb_card.setObjectName("card")
+        sb_lay = QVBoxLayout(sb_card)
+        sb_lay.setContentsMargins(16, 14, 16, 14)
+        sb_lay.setSpacing(8)
+
+        sb_top = QHBoxLayout()
+        sb_title = QLabel("UEFI Secure Boot & MOK Key Enrollment")
+        sb_title.setStyleSheet("font-size: 11.2pt; font-weight: bold; color: #e9d5ff; background: transparent;")
+        sb_top.addWidget(sb_title)
+        sb_top.addStretch(1)
+        self.sb_badge = QLabel()
+        sb_top.addWidget(self.sb_badge)
+        sb_lay.addLayout(sb_top)
+
+        sb_desc = QLabel(
+            "If you see the blue MokManager screen on reboot (with Secure Boot enabled or after installing NVIDIA/VirtualBox drivers), "
+            "choose: <b>Enroll MOK → Continue → Yes</b> and enter the one-time password <b>imagineos</b>, then select <b>Reboot</b>."
+        )
+        sb_desc.setWordWrap(True)
+        sb_desc.setTextFormat(Qt.TextFormat.RichText)
+        sb_desc.setStyleSheet("color: #c4b5e0; font-size: 9.2pt; background: transparent;")
+        sb_lay.addWidget(sb_desc)
+
+        sb_btns = QHBoxLayout()
+        self.mok_btn = QPushButton("Queue Secure Boot MOK Enrollment (Password: imagineos)")
+        self.mok_btn.clicked.connect(self.on_mok_enroll)
+        sb_btns.addWidget(self.mok_btn)
+        sb_btns.addStretch(1)
+        sb_lay.addLayout(sb_btns)
+        t2.addWidget(sb_card)
+
+        # Shared Quick Setup output box
+        self.setup_status_lbl = QLabel("")
+        self.setup_status_lbl.setWordWrap(True)
+        self.setup_status_lbl.setStyleSheet("color: #c4b5fd; font-size: 9.4pt; font-weight: 600; background: transparent;")
+        self.setup_status_lbl.setVisible(False)
+        t2.addWidget(self.setup_status_lbl)
+
+        self.setup_log_box = QPlainTextEdit()
+        self.setup_log_box.setReadOnly(True)
+        self.setup_log_box.setMaximumHeight(130)
+        self.setup_log_box.setVisible(False)
+        t2.addWidget(self.setup_log_box)
+
+        t2.addStretch(1)
+        tab2_scroll.setWidget(tab2_content)
+        self.tabs.addTab(tab2_scroll, "Quick Setup")
+
+        # --- Tab 3: Detailed Changelog ---
+        tab3 = QWidget()
+        tab3.setStyleSheet("background-color: #161226;")
+        t3 = QVBoxLayout(tab3)
+        t3.setContentsMargins(8, 8, 8, 8)
         browser = QTextBrowser()
         browser.setOpenExternalLinks(True)
         browser.setHtml(build_changelog_html(self.changelog))
-        t2.addWidget(browser, 1)
-        self.tabs.addTab(tab2, "Full Changelog")
+        t3.addWidget(browser)
+        self.tabs.addTab(tab3, "Detailed Changelog")
 
         # Footer
         foot = QHBoxLayout()
@@ -4412,22 +5135,200 @@ class WelcomeSetupWindow(QMainWindow):
         foot.addWidget(self.close_btn)
         root.addLayout(foot)
 
-        if focus_codecs:
+        self.refresh_quick_setup_status()
+
+        if open_tab == "setup":
+            self.tabs.setCurrentIndex(1)
+        elif focus_codecs:
+            self.tabs.setCurrentIndex(0)
             self.install_btn.setFocus()
+
+    def _set_badge(self, lbl: QLabel, text: str, tone: str):
+        styles = {
+            "green": "background:#14532d;color:#bbf7d0;border:1px solid #22c55e;",
+            "purple": "background:#3b1d7a;color:#e9d5ff;border:1px solid #a855f7;",
+            "amber": "background:#451a03;color:#fde68a;border:1px solid #f59e0b;",
+            "muted": "background:#242138;color:#b9add6;border:1px solid #493b7a;",
+        }
+        lbl.setText(text)
+        lbl.setStyleSheet(
+            styles.get(tone, styles["muted"])
+            + "border-radius:10px;padding:2px 10px;font-size:8.6pt;font-weight:bold;"
+        )
 
     def _refresh_codec_badge(self):
         if self.codecs_installed:
-            self.codec_badge.setText("✓ Installed")
-            self.codec_badge.setStyleSheet(
-                "background:#14532d;color:#bbf7d0;border:1px solid #22c55e;"
-                "border-radius:10px;padding:2px 10px;font-size:8.8pt;font-weight:bold;"
-            )
+            self._set_badge(self.codec_badge, "✓ Installed", "green")
         else:
-            self.codec_badge.setText("Recommended on First Boot")
-            self.codec_badge.setStyleSheet(
-                "background:#3b1d7a;color:#e9d5ff;border:1px solid #a855f7;"
-                "border-radius:10px;padding:2px 10px;font-size:8.8pt;font-weight:bold;"
+            self._set_badge(self.codec_badge, "Recommended on First Boot", "purple")
+
+    def refresh_quick_setup_status(self):
+        # 1. Default browser
+        cur_desk = get_default_browser_desktop()
+        cur_name = cur_desk.replace(".desktop", "") if cur_desk else "Not Set"
+        for b_name, b_desk, b_pkg, b_bins in BROWSERS:
+            btn = self._browser_buttons[b_desk]
+            installed = browser_is_installed(b_desk, b_bins)
+            if cur_desk == b_desk:
+                cur_name = b_name
+                btn.setText(f"✓ {b_name}")
+                btn.setObjectName("activeBtn")
+                btn.setToolTip(f"{b_name} is your current default web browser.")
+            elif installed:
+                btn.setText(b_name)
+                btn.setObjectName("")
+                btn.setToolTip(f"Switch default browser to {b_name} (already installed).")
+            else:
+                btn.setText(f"+ {b_name}")
+                btn.setObjectName("")
+                btn.setToolTip(f"Install {b_name} ({b_pkg}) and set as default browser.")
+            btn.style().unpolish(btn)
+            btn.style().polish(btn)
+        self._set_badge(self.browser_badge, f"Default: {cur_name}", "purple")
+
+        # 2. Tailscale
+        ts_key, ts_txt = get_tailscale_status()
+        ts_tone = "green" if ts_key == "connected" else ("amber" if ts_key == "disconnected" else "muted")
+        self._set_badge(self.ts_badge, ts_txt, ts_tone)
+
+        # 3. SSH & Shared Folders
+        ssh_on, ssh_txt = get_ssh_status()
+        self._set_badge(self.ssh_badge, ssh_txt, "green" if ssh_on else "muted")
+        sf_dirs = sorted(d for d in glob.glob("/media/*") if os.path.isdir(d))
+        if self.vm_type == "oracle":
+            in_vboxsf = False
+            try:
+                g = subprocess.run(["id", "-nG"], capture_output=True, text=True, timeout=3)
+                in_vboxsf = "vboxsf" in g.stdout.split()
+            except Exception:
+                pass
+            sf_list = ", ".join(sf_dirs) if sf_dirs else "None mounted yet"
+            self.sf_status_lbl.setText(
+                f"VirtualBox Shared Folders: {sf_list}  ·  vboxsf group: {'✓ active' if in_vboxsf else 'not active yet'}"
             )
+            self.sf_status_lbl.setVisible(True)
+        elif sf_dirs:
+            self.sf_status_lbl.setText(f"Mounted shared/media folders: {', '.join(sf_dirs)}")
+            self.sf_status_lbl.setVisible(True)
+        else:
+            self.sf_status_lbl.setVisible(False)
+
+        # 4. Secure Boot
+        sb_key, sb_txt = get_secureboot_status()
+        sb_tone = "green" if sb_key == "enabled" else ("amber" if sb_key == "disabled" else "muted")
+        self._set_badge(self.sb_badge, sb_txt, sb_tone)
+        self.mok_btn.setEnabled(sb_key != "bios")
+
+    def _run_setup_action(self, args: list[str], title: str, cleanup_path: str = ""):
+        if self._setup_worker is not None and self._setup_worker.isRunning():
+            return
+        self.setup_status_lbl.setText(f"Running: {title}...")
+        self.setup_status_lbl.setVisible(True)
+        self.setup_log_box.clear()
+        self.setup_log_box.setVisible(True)
+        w = SetupActionWorker(args, title, cleanup_path=cleanup_path)
+        w.log_line.connect(self.setup_log_box.appendPlainText)
+        w.auth_url.connect(self._open_tailscale_url)
+        w.finished_action.connect(self._on_setup_done)
+        self._setup_worker = w
+        w.start()
+
+    def _open_tailscale_url(self, url: str):
+        self.setup_status_lbl.setText("Opening Tailscale login page in your browser...")
+        QDesktopServices.openUrl(QUrl(url))
+
+    def _on_setup_done(self, ok: bool, msg: str):
+        if ok and self._pending_default_desktop:
+            desk = self._pending_default_desktop
+            self._pending_default_desktop = ""
+            set_default_browser_desktop(desk)
+            msg = f"Browser installed and set as default ({desk.replace('.desktop', '')})!"
+        else:
+            self._pending_default_desktop = ""
+        self.setup_status_lbl.setText(msg)
+        self.refresh_quick_setup_status()
+
+    def on_select_browser(self, name: str, desktop: str, pkg: str, bins: list[str]):
+        if browser_is_installed(desktop, bins):
+            ok = set_default_browser_desktop(desktop)
+            self.setup_status_lbl.setText(
+                f"✓ Default web browser set to {name}." if ok else f"Could not update default browser to {name}."
+            )
+            self.setup_status_lbl.setVisible(True)
+            self.refresh_quick_setup_status()
+        elif pkg:
+            self._pending_default_desktop = desktop
+            self._run_setup_action(["install-browser", pkg], f"Install {name}")
+
+    def on_tailscale_connect(self):
+        user = getpass.getuser()
+        args = ["tailscale-up", user]
+        if self.ts_routes_cb.isChecked():
+            args.append("--accept-routes")
+        if self.ts_ssh_cb.isChecked():
+            args.append("--ssh")
+        if self.ts_tray_cb.isChecked() and shutil.which("flatpak"):
+            try:
+                subprocess.Popen(
+                    ["flatpak", "run", "dev.deedles.Trayscale"],
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                    start_new_session=True,
+                )
+            except Exception:
+                pass
+        self._run_setup_action(args, "Tailscale Sign-In")
+
+    def on_tailscale_disconnect(self):
+        self._run_setup_action(["tailscale-down"], "Disconnect Tailscale")
+
+    def on_tailscale_disable(self):
+        self._run_setup_action(["tailscale-disable"], "Disable Tailscale Service")
+
+    def on_import_ssh_key(self):
+        start_dir = "/media" if os.path.isdir("/media") and os.listdir("/media") else os.path.expanduser("~")
+        path, _ = QFileDialog.getOpenFileName(
+            self,
+            "Select Host SSH Public Key (.pub or authorized_keys)",
+            start_dir,
+            "SSH Public Keys (*.pub authorized_keys);;All Files (*)",
+        )
+        if path:
+            try:
+                for line in Path(path).read_text(encoding="utf-8", errors="ignore").splitlines():
+                    line = line.strip()
+                    if line.startswith(("ssh-ed25519 ", "ssh-rsa ", "ecdsa-sha2-", "sk-ssh-")):
+                        self.ssh_key_input.setText(line)
+                        self.setup_status_lbl.setText(f"Loaded SSH public key from {path}.")
+                        self.setup_status_lbl.setVisible(True)
+                        return
+                self.setup_status_lbl.setText("No valid OpenSSH public key line found in selected file.")
+                self.setup_status_lbl.setVisible(True)
+            except Exception as exc:
+                self.setup_status_lbl.setText(f"Could not read key file: {exc}")
+                self.setup_status_lbl.setVisible(True)
+
+    def on_ssh_enable(self):
+        user = getpass.getuser()
+        key_txt = self.ssh_key_input.text().strip()
+        tmp_path = ""
+        args = ["ssh-enable", user]
+        if key_txt:
+            fd, tmp_path = tempfile.mkstemp(prefix="imagineos-sshkey-", suffix=".pub")
+            with os.fdopen(fd, "w", encoding="utf-8") as fh:
+                fh.write(key_txt + "\n")
+            os.chmod(tmp_path, 0o644)
+            args.append(tmp_path)
+        self._run_setup_action(args, "Enable Host SSH Access", cleanup_path=tmp_path)
+
+    def on_ssh_disable(self):
+        self._run_setup_action(["ssh-disable"], "Disable SSH Access")
+
+    def on_vboxsf_grant(self):
+        self._run_setup_action(["vboxsf-grant", getpass.getuser()], "Grant vboxsf Shared Folder Access")
+
+    def on_mok_enroll(self):
+        self._run_setup_action(["mok-enroll"], "Queue Secure Boot MOK Enrollment")
 
     def _persist_preferences(self):
         self.state["last_seen_version"] = self.latest_ver
@@ -4476,7 +5377,9 @@ class WelcomeSetupWindow(QMainWindow):
             self.details_btn.setChecked(True)
 
     def closeEvent(self, event):
-        if self._worker is not None and self._worker.isRunning():
+        if (self._worker is not None and self._worker.isRunning()) or (
+            self._setup_worker is not None and self._setup_worker.isRunning()
+        ):
             event.ignore()
             return
         self._persist_preferences()
@@ -4504,6 +5407,7 @@ def should_show_on_autostart(changelog: dict, state: dict) -> bool:
 if __name__ == "__main__":
     first_boot = "--first-boot" in sys.argv
     focus_codecs = "--focus-codecs" in sys.argv
+    open_tab = "setup" if "--tab=setup" in sys.argv else ""
     changelog = load_changelog()
     state = load_state()
 
@@ -4518,6 +5422,7 @@ if __name__ == "__main__":
         state=state,
         first_boot=first_boot,
         focus_codecs=focus_codecs,
+        open_tab=open_tab,
     )
     win.show()
     sys.exit(app.exec())
@@ -5909,8 +6814,6 @@ btrfsSubvolumes:
       subvolume: /@home
     - mountPoint: /var
       subvolume: /@var
-    - mountPoint: /tmp
-      subvolume: /@tmp
 INNER_EOF
 
 cat <<INNER_EOF > "${CAL_MOD}/unpackfs.conf"
@@ -6025,10 +6928,47 @@ EFI_DIR="/boot/efi"
 [[ -d /efi/EFI ]] && EFI_DIR="/efi"
 
 # Install Microsoft-signed shim.efi + openSUSE-signed grub.efi + MokManager.efi
-# 1) Primary NVRAM boot entry (/EFI/imagineos/shim.efi)
-"$SHIM_BIN" --config-file=/boot/grub2/grub.cfg --bootloader-id=imagineos --efi-directory="$EFI_DIR" || true
-# 2) Fallback removable path (/EFI/BOOT/bootx64.efi) for strict/buggy UEFI firmware
-"$SHIM_BIN" --config-file=/boot/grub2/grub.cfg --removable --no-nvram --efi-directory="$EFI_DIR" || true
+MOK_ONLY=0
+FORCE_MOK=0
+for _arg in "$@"; do
+    case "$_arg" in
+        --mok-only) MOK_ONLY=1; FORCE_MOK=1 ;;
+        --force-mok) FORCE_MOK=1 ;;
+    esac
+done
+
+if [[ "$MOK_ONLY" -eq 0 ]]; then
+    # 1) Primary NVRAM boot entry (/EFI/imagineos/shim.efi)
+    "$SHIM_BIN" --config-file=/boot/grub2/grub.cfg --bootloader-id=imagineos --efi-directory="$EFI_DIR" || true
+    # 2) Fallback removable path (/EFI/BOOT/bootx64.efi) for strict/buggy UEFI firmware
+    "$SHIM_BIN" --config-file=/boot/grub2/grub.cfg --removable --no-nvram --efi-directory="$EFI_DIR" || true
+fi
+
+# 3) Queue any un-enrolled UEFI Secure Boot MOK certificates (kernel/KMP/shim certs)
+#    Uses documented one-time MokManager confirmation password: imagineos
+if command -v mokutil >/dev/null 2>&1; then
+    SB_ENABLED=0
+    if mokutil --sb-state 2>/dev/null | grep -qi "SecureBoot enabled"; then
+        SB_ENABLED=1
+    fi
+    if [[ "$SB_ENABLED" -eq 1 || "$FORCE_MOK" -eq 1 ]]; then
+        QUEUED=0
+        for _cert in /etc/uefi/certs/*.crt /usr/share/efi/x86_64/shim-opensuse.der /usr/share/efi/x86_64/grub.der; do
+            [[ -s "$_cert" ]] || continue
+            if mokutil --test-key "$_cert" 2>&1 | grep -qi "is not enrolled"; then
+                if printf "imagineos\nimagineos\n" | mokutil --import "$_cert" >/dev/null 2>&1; then
+                    echo "[+] Queued Secure Boot MOK certificate: ${_cert}"
+                    QUEUED=$((QUEUED + 1))
+                fi
+            fi
+        done
+        if [[ "$QUEUED" -gt 0 ]]; then
+            echo "[*] ${QUEUED} MOK key(s) queued. On next reboot select: Enroll MOK -> Continue -> Yes -> password: imagineos -> Reboot."
+        else
+            echo "[*] All available UEFI Secure Boot MOK certificates are already enrolled."
+        fi
+    fi
+fi
 SB_HELPER_EOF
 chmod +x "${OVERLAY_DIR}/usr/local/sbin/imagineos-setup-secureboot.sh"
 

@@ -606,6 +606,10 @@ Persistent=true
 WantedBy=timers.target
 RR_TMR_EOF
 systemctl enable imagineos-repo-refresh.timer || true
+systemctl disable sshd.service 2>/dev/null || true
+
+# 10c. Configure UEFI Secure Boot (shim-install + MOK enrollment with one-time password imagineos if SB active)
+[ -x /usr/local/sbin/imagineos-setup-secureboot.sh ] && /usr/local/sbin/imagineos-setup-secureboot.sh || true
 
 # 10b. Lock in ImagineOS branding from vault & activate systemd-resolved stub symlink
 [ -x /usr/local/sbin/imagineos-reapply-branding.sh ] && /usr/local/sbin/imagineos-reapply-branding.sh || true
@@ -620,6 +624,34 @@ else
 fi
 
 rm -rf "\${STAGE_DIR}"
+]]></source>
+      </script>
+      <script>
+        <filename>secureboot-mok-notice.sh</filename>
+        <interpreter>shell</interpreter>
+        <chrooted config:type="boolean">true</chrooted>
+        <feedback config:type="boolean">true</feedback>
+        <feedback_type>message</feedback_type>
+        <source><![CDATA[#!/bin/bash
+if [ -d /sys/firmware/efi ]; then
+    echo "================================================================"
+    echo "  ImagineOS Installation Complete — Secure Boot (MOK) Notice"
+    echo "================================================================"
+    echo ""
+    echo "If Secure Boot is enabled on this computer, a blue Perform MOK
+    echo management screen may appear ONCE when the system reboots."
+    echo ""
+    echo "To complete Secure Boot key enrollment:"
+    echo "  1. Select: Enroll MOK"
+    echo "  2. Select: Continue -> Yes"
+    echo "  3. Enter the one-time enrollment password:  imagineos"
+    echo "  4. Select: Reboot"
+    echo ""
+    echo "Note: imagineos is a one-time UEFI key confirmation code"
+    echo "(not your user login password) and is cleared after reboot."
+    echo "If the system boots straight to ImagineOS, no action is needed."
+    echo "================================================================"
+fi
 ]]></source>
       </script>
     </chroot-scripts>
