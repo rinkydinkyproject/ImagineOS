@@ -124,6 +124,24 @@ exit 0
 ]]></source>
         </script>
       </ask>
+      <ask>
+        <dialog config:type="integer">0</dialog>
+        <element config:type="integer">3</element>
+        <stage>initial</stage>
+        <question>Install Extra Media Codecs during install? (H.264/HEVC/VLC via Packman; requires internet)</question>
+        <type>boolean</type>
+        <default>true</default>
+        <file>/tmp/imagineos_opt_codecs</file>
+      </ask>
+      <ask>
+        <dialog config:type="integer">0</dialog>
+        <element config:type="integer">4</element>
+        <stage>initial</stage>
+        <question>Auto-detect &amp; install NVIDIA graphics drivers if an NVIDIA GPU is present? (requires internet)</question>
+        <type>boolean</type>
+        <default>true</default>
+        <file>/tmp/imagineos_opt_nvidia</file>
+      </ask>
     </ask-list>
   </general>
 
@@ -211,7 +229,7 @@ mkdir -p "\${STAGE_DIR}/extras"
 chmod 700 "\${STAGE_DIR}"
 
 # Stage user creation answers captured by YaST ask-list (strictly 600, wiped after chroot setup)
-for f in imagineos_fullname imagineos_username imagineos_password; do
+for f in imagineos_fullname imagineos_username imagineos_password imagineos_opt_codecs imagineos_opt_nvidia; do
     if [ -f "/tmp/\${f}" ]; then
         cp -f "/tmp/\${f}" "\${STAGE_DIR}/\${f}"
         chmod 600 "\${STAGE_DIR}/\${f}"
@@ -608,11 +626,27 @@ RR_TMR_EOF
 systemctl enable imagineos-repo-refresh.timer || true
 systemctl disable sshd.service 2>/dev/null || true
 
-# 10c. Configure UEFI Secure Boot (shim-install + MOK enrollment with one-time password imagineos if SB active)
-[ -x /usr/local/sbin/imagineos-setup-secureboot.sh ] && /usr/local/sbin/imagineos-setup-secureboot.sh || true
-
 # 10b. Lock in ImagineOS branding from vault & activate systemd-resolved stub symlink
 [ -x /usr/local/sbin/imagineos-reapply-branding.sh ] && /usr/local/sbin/imagineos-reapply-branding.sh || true
+
+# 10c. Optional NVIDIA auto-detect & Extra Media Codecs requested during DVD install (gracefully skips if offline)
+if [ -f "\${STAGE_DIR}/imagineos_opt_nvidia" ] && grep -qiE '^(true|yes|1)$' "\${STAGE_DIR}/imagineos_opt_nvidia"; then
+    [ -x /usr/local/sbin/imagineos-install-nvidia.sh ] && /usr/local/sbin/imagineos-install-nvidia.sh --in-installer || true
+fi
+if [ -f "\${STAGE_DIR}/imagineos_opt_codecs" ] && grep -qiE '^(true|yes|1)$' "\${STAGE_DIR}/imagineos_opt_codecs"; then
+    [ -x /usr/local/sbin/imagineos-install-codecs.sh ] && /usr/local/sbin/imagineos-install-codecs.sh --in-installer || true
+fi
+
+# 10d. If building ImagineOS Immutable, set edition identity & seal read-only Btrfs Snapper root
+if [ "${IMAGINEOS_IMMUTABLE:-0}" = "1" ]; then
+    printf 'IMAGINEOS_EDITION="immutable"\n' > /etc/imagineos-immutable
+    sed -i 's/PRETTY_NAME="ImagineOS /PRETTY_NAME="ImagineOS Immutable /' /usr/lib/os-release 2>/dev/null || true
+    sed -i 's/GRUB_DISTRIBUTOR="ImagineOS /GRUB_DISTRIBUTOR="ImagineOS Immutable /' /etc/default/grub 2>/dev/null || true
+    [ -x /usr/local/sbin/imagineos-seal-immutable.sh ] && /usr/local/sbin/imagineos-seal-immutable.sh --force || true
+fi
+
+# 10e. Configure UEFI Secure Boot (shim-install + MOK enrollment with one-time password imagineos if SB active)
+[ -x /usr/local/sbin/imagineos-setup-secureboot.sh ] && /usr/local/sbin/imagineos-setup-secureboot.sh || true
 ln -sfn /run/systemd/resolve/stub-resolv.conf /etc/resolv.conf
 
 # 11. Ensure /var/lib/wtmpdb exists and apply SELinux contexts cleanly offline

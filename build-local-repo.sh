@@ -14,7 +14,7 @@ if [[ -z "$SOURCE_ISO" || ! -f "$SOURCE_ISO" ]]; then
     exit 1
 fi
 
-LOCAL_REPO_DIR="${PROJECT_DIR}/cache/local-repo"
+LOCAL_REPO_DIR="${PROJECT_DIR}/cache/$([[ "${IMAGINEOS_IMMUTABLE:-0}" == "1" ]] && echo local-repo-immutable || echo local-repo)"
 PKG_CACHE="${PROJECT_DIR}/cache/dvd-pkg-cache"
 mkdir -p "$LOCAL_REPO_DIR" "$PKG_CACHE"
 
@@ -62,6 +62,9 @@ $ZYP ar --priority 105 --no-gpgcheck "https://rpm.librewolf.net/" librewolf
 $ZYP refresh
 
 $ZYP addlock 'MicroOS-release*' 'patterns-microos-*' || true
+if [[ "${IMAGINEOS_IMMUTABLE:-0}" == "1" ]]; then
+    $ZYP addlock 'snapper-zypp-plugin' || true
+fi
 
 # Build full install list matching AutoYaST software selection
 INSTALL_ARGS=(

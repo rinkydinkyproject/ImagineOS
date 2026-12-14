@@ -7,7 +7,7 @@ source "${PROJECT_DIR}/distro.conf"
 KIWI_DIR="${PROJECT_DIR}/kiwi-desc"
 mkdir -p "$KIWI_DIR"
 
-VOL_ID="$(echo "${DISTRO_ID^^}_LIVE" | cut -c 1-30)"
+VOL_ID="$(echo "$([[ "${IMAGINEOS_IMMUTABLE:-0}" == "1" ]] && echo "${DISTRO_ID^^}_IMM_LIVE" || echo "${DISTRO_ID^^}_LIVE")" | cut -c 1-30)"
 # Ensure semantic X.Y.Z version required by KIWI schema
 KIWI_VER="$(python3 -c '
 import sys, re
@@ -414,6 +414,12 @@ systemctl enable cups.socket 2>/dev/null || true
 systemctl enable imagineos-boot-optimizer.service 2>/dev/null || true
 systemctl enable imagineos-repo-refresh.timer 2>/dev/null || true
 systemctl disable sshd.service 2>/dev/null || true
+if [[ "${IMAGINEOS_IMMUTABLE:-0}" == "1" ]]; then
+    printf 'IMAGINEOS_EDITION="immutable"\n' > /etc/imagineos-immutable-live
+    sed -i 's/PRETTY_NAME="ImagineOS /PRETTY_NAME="ImagineOS Immutable /' /usr/lib/os-release 2>/dev/null || true
+    sed -i 's/GRUB_DISTRIBUTOR="ImagineOS /GRUB_DISTRIBUTOR="ImagineOS Immutable /' /etc/default/grub 2>/dev/null || true
+    rpm -e --nodeps snapper-zypp-plugin 2>/dev/null || true
+fi
 systemctl enable --force sddm.service
 
 LIVE_U="\${LIVE_USER:-${LIVE_USER}}"

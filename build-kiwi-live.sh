@@ -5,7 +5,7 @@ PROJECT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "${PROJECT_DIR}/distro.conf"
 source "${PROJECT_DIR}/lib-timer.sh"
 
-TARGET_DIR="${PROJECT_DIR}/out-kiwi-live"
+TARGET_DIR="${PROJECT_DIR}/$([[ "${IMAGINEOS_IMMUTABLE:-0}" == "1" ]] && echo out-kiwi-immutable || echo out-kiwi-live)"
 BUILD_WORK_DIR="${TARGET_DIR}/work"
 
 # 1. Fetch cached extras & GPG keys first, then regenerate branding overlay and KIWI config
@@ -77,7 +77,7 @@ run_timed "Build Live ISO (kiwi-ng)" sudo kiwi-ng system build \
 # Move & rename generated ISO cleanly into out-kiwi-live/
 BUILT_ISO="$(ls -1t "${BUILD_WORK_DIR}"/*.iso 2>/dev/null | head -n 1 || true)"
 if [[ -n "$BUILT_ISO" ]]; then
-    FINAL_ISO="${TARGET_DIR}/${DISTRO_NAME}-${DISTRO_VERSION}-Live-x86_64.iso"
+    FINAL_ISO="${TARGET_DIR}/${ISO_PREFIX:-${DISTRO_NAME}}-${DISTRO_VERSION}-Live-x86_64.iso"
     sudo mv -f "$BUILT_ISO" "$FINAL_ISO"
     sudo chown "$(id -un):$(id -gn)" "$FINAL_ISO"
     echo ""

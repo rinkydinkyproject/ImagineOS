@@ -17,7 +17,8 @@ if [[ -z "$SOURCE_ISO" || ! -f "$SOURCE_ISO" ]]; then
     exit 1
 fi
 
-OUTPUT_ISO="${PROJECT_DIR}/out-dvd-remaster/${DISTRO_NAME}-${DISTRO_VERSION}-DVD-USB-x86_64.iso"
+OUT_DVD_DIR="${PROJECT_DIR}/$([[ "${IMAGINEOS_IMMUTABLE:-0}" == "1" ]] && echo out-dvd-immutable || echo out-dvd-remaster)"
+OUTPUT_ISO="${OUT_DVD_DIR}/${ISO_PREFIX:-${DISTRO_NAME}}-${DISTRO_VERSION}-DVD-USB-x86_64.iso"
 mkdir -p "$(dirname "$OUTPUT_ISO")"
 
 # 1. Fetch cached extras/GPG keys first, then regenerate branding overlay, build local offline RPM repo, and generate autoinst.xml
@@ -225,7 +226,8 @@ fi
 
 # Collect local offline add-on RPMs built by build-local-repo.sh
 shopt -s nullglob
-LOCAL_RPMS=("${PROJECT_DIR}/cache/local-repo"/*.rpm)
+LOCAL_REPO_SRC="${PROJECT_DIR}/cache/$([[ "${IMAGINEOS_IMMUTABLE:-0}" == "1" ]] && echo local-repo-immutable || echo local-repo)"
+LOCAL_RPMS=("${LOCAL_REPO_SRC}"/*.rpm)
 shopt -u nullglob
 
 if [[ ${#LOCAL_RPMS[@]} -eq 0 ]]; then
@@ -233,7 +235,7 @@ if [[ ${#LOCAL_RPMS[@]} -eq 0 ]]; then
     exit 1
 fi
 
-VOL_ID="$(echo "${DISTRO_ID^^}_DVD" | cut -c 1-30)"
+VOL_ID="$(echo "$([[ "${IMAGINEOS_IMMUTABLE:-0}" == "1" ]] && echo "${DISTRO_ID^^}_IMM_DVD" || echo "${DISTRO_ID^^}_DVD")" | cut -c 1-30)"
 
 echo "=================================================================="
 echo "   Building Offline-First Remastered DVD ISO via mksusecd         "
