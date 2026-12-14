@@ -1,16 +1,40 @@
 {
-  "updated_at": "2026-12-13",
+  "updated_at": "2026-12-14",
   "releases": [
     {
       "version": "0.9-2026.12.14",
       "date": "2026-12-14",
-      "title": "CachyOS-Class Performance Stack (sched_ext, ananicy-cpp, THP/NVMe), Selective Zen Boost & imos CLI/Benchmarks",
+      "status": "Staging Synced 4-ISO Release (Rolling + Immutable)",
+      "badge": "upcoming",
+      "summary": "Synced Rolling Slowroll + Immutable Atomic Btrfs release introducing the CachyOS-class sched_ext/ananicy-cpp/THP/NVMe performance stack, hardware-selective AMD Zen C-state boost logic, unified imos CLI + GitHub AppImage tracker, and reproducible imos bench suite.",
       "highlights": [
-        "Added official sched_ext BPF CPU scheduler support (scx_lavd --autopilot default on bare-metal, live-switchable via 'imos sched' or Welcome -> Quick Setup with 100% Secure Boot compatibility).",
-        "Packaged portable ananicy-cpp + CachyOS curated process priority rules (cachyos-ananicy-rules) directly in imagineos-repo.",
-        "Matched CachyOS memory & NVMe tuning: THP enabled=always + defrag=defer+madvise + shmem_enabled=advise, vm.compaction_proactiveness=0, and NVMe rq_affinity=2 / iostats=0 / add_random=0.",
-        "Hardware-selective AMD Zen C-state tuning: preserves processor.max_cstate=1 stability workarounds on Zen 1/Zen+/Zen 2 (family <= 23) while automatically removing it on Zen 3/4/5+ (family >= 25) for unrestricted Precision Boost 2 turbo clocks.",
-        "Added 'imos' unified CLI (RPMs, Immutable atomic overlays, Flatpaks, and GitHub AppImages with .upd_info auto-adoption) + 'imos bench' reproducible benchmark suite (schbench, sysbench, zstd, fio) with '--compare' A/B delta reports."
+        {
+          "tag": "new",
+          "text": "ImagineOS Immutable Edition (Atomic Btrfs with transactional-update, Snapper rollback, nested writable /etc, Distrobox & Podman) synced to the exact same version in both DVD-USB and Live + Calamares ISOs."
+        },
+        {
+          "tag": "new",
+          "text": "Unified 'imos' CLI (RPMs / atomic overlays, Flatpaks, GitHub AppImages with .upd_info auto-adoption & System Updater integration) plus offline HTML guide pinned in the app menu."
+        },
+        {
+          "tag": "new",
+          "text": "CachyOS-class performance stack on stock signed Slowroll kernel: sched_ext (scx_lavd --autopilot default on bare-metal, live-switchable via 'imos sched' & Welcome), portable ananicy-cpp + CachyOS rules, THP always + shmem advise, vm.compaction_proactiveness=0, and low-overhead NVMe queue tuning."
+        },
+        {
+          "tag": "improved",
+          "text": "Hardware-selective AMD Zen C-state tuning: preserves processor.max_cstate=1 stability on Zen 1/Zen+/Zen 2 (family <= 23) while automatically removing it on Zen 3/4/5+ (family >= 25) for full Precision Boost 2 turbo clocks."
+        },
+        {
+          "tag": "new",
+          "text": "Added 'imos bench' reproducible benchmark suite (schbench, sysbench, zstd, fio) with '--compare' A/B delta reports, optional pre-install Codecs & NVIDIA auto-detect in both installers, System Settings (Cockpit) & YaST in KDE System Settings, and System Updater GUI lock priority."
+        }
+      ],
+      "details": [
+        "Synced 4-ISO release (Rolling DVD-USB, Rolling Live, Immutable DVD-USB, Immutable Live) sharing one unified version number and mirrored across SourceForge, BitTorrent (HTTP WebSeeds), Internet Archive, and GitHub Releases.",
+        "Added official openSUSE scx (sched_ext) + portable ananicy-cpp + cachyos-ananicy-rules + schbench RPMs to imagineos-repo.",
+        "Updated Welcome -> Quick Setup with live CPU Scheduler (sched_ext) switching and 1-click benchmark launcher.",
+        "System Updater GUI now takes immediate priority over background metadata refresh and streams live lock holder progress if another zypper transaction is running.",
+        "Added Cockpit ('System Settings (Cockpit)') and YaST directly into KDE Plasma 6 System Settings."
       ]
     },
     {

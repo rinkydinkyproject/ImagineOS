@@ -25,7 +25,9 @@
 						<li><a href="#intro">Welcome</a></li>
 						<li><a href="#features">Highlights</a></li>
 						<li><a href="#ecosystem">Ecosystem</a></li>
+						<li><a href="#editions">Rolling vs Immutable</a></li>
 						<li><a href="#download">Download</a></li>
+						<li><a href="#imos-cli">imos CLI</a></li>
 						<li><a href="changelog.html">Changelog</a></li>
 						<li><a href="#about">About</a></li>
 						<li><a href="#credits">Credits</a></li>
@@ -134,6 +136,78 @@
 				</div>
 			</section>
 
+			<!-- Two-B: Rolling vs Immutable Comparison -->
+			<section id="editions" class="wrapper style2 fade-up">
+				<div class="inner">
+					<h2>Two Editions, One Synced Experience: Slowroll vs. Immutable</h2>
+					<p>
+						Both editions share the <strong>exact same synced build version</strong>, KDE Plasma 6 purple desktop,
+						CachyOS-class kernel/scheduler stack (<code>sched_ext</code> + <code>ananicy-cpp</code> + hardware-selective AMD/Intel tuning),
+						pre-configured repos, UEFI Secure Boot support, and the unified <code>imos</code> CLI. Pick the OS model that fits how you work:
+					</p>
+
+					<div class="compare-wrap">
+						<table class="compare-table">
+							<thead>
+								<tr>
+									<th>Feature</th>
+									<th>ImagineOS Slowroll (Rolling)</th>
+									<th>ImagineOS Immutable (Atomic Btrfs)</th>
+								</tr>
+							</thead>
+							<tbody>
+								<tr>
+									<td><strong>Root Filesystem</strong></td>
+									<td>Writable Btrfs root with Snapper pre/post snapshots</td>
+									<td>Read-only atomic Btrfs root (<code>ro=vfs</code>) + writable <code>/etc</code>, <code>/var</code>, <code>/home</code></td>
+								</tr>
+								<tr>
+									<td><strong>System Updates</strong></td>
+									<td>Live in-place via System Updater, <code>imos update</code>, or <code>zypper dup</code></td>
+									<td>Atomic next-snapshot updates via <code>transactional-update</code> (zero broken half-upgrades; active on reboot)</td>
+								</tr>
+								<tr>
+									<td><strong>Installing Software</strong></td>
+									<td>RPMs apply immediately (<code>imos install</code> / Myrlyn) + Flatpaks + AppImages</td>
+									<td>Flatpaks &amp; AppImages apply immediately; RPMs install cleanly into the atomic overlay via <code>imos install</code> + Distrobox/Podman</td>
+								</tr>
+								<tr>
+									<td><strong>Crash &amp; Update Recovery</strong></td>
+									<td>Bootable Snapper Btrfs snapshots in GRUB</td>
+									<td>100% atomic — failed updates never touch the running OS; instant <code>imos rollback</code> or GRUB snapshot boot</td>
+								</tr>
+								<tr>
+									<td><strong>Installer Options</strong></td>
+									<td>DVD-USB (offline YaST) &amp; Live (Calamares) with optional pre-install Codecs &amp; NVIDIA auto-detect</td>
+									<td>Immutable DVD-USB &amp; Immutable Live (Calamares) with the exact same optional Codecs &amp; NVIDIA auto-detect</td>
+								</tr>
+							</tbody>
+						</table>
+					</div>
+
+					<div class="persona-grid">
+						<div class="persona-card">
+							<span class="dl-badge">Choose Rolling Slowroll If…</span>
+							<h3>Power Users, Tinkerers &amp; Traditional Linux Workflows</h3>
+							<ul>
+								<li>You want RPM packages, kernel drivers, and system libraries to apply <strong>immediately without rebooting</strong>.</li>
+								<li>You frequently experiment with system-level tools, custom drivers, or traditional <code>zypper</code> / Myrlyn administration.</li>
+								<li>You still want safety nets via automatic Btrfs Snapper rollback entries in GRUB.</li>
+							</ul>
+						</div>
+						<div class="persona-card immutable-accent">
+							<span class="dl-badge immutable">Choose Immutable Atomic If…</span>
+							<h3>Set-and-Forget Reliability, Gamers, Creators &amp; Family PCs</h3>
+							<ul>
+								<li>You want an <strong>unbreakable core OS</strong> (similar to SteamOS, Bazzite, or openSUSE Kalpa) where power loss or bad updates can never corrupt your desktop.</li>
+								<li>You mostly run Steam/Lutris, Flatpaks (Bazaar), GitHub AppImages (<code>imos appimage</code>), and Distrobox containers, with occasional RPM overlays via <code>imos install</code>.</li>
+								<li>You want one-command <code>imos rollback</code> peace of mind on laptops, HTPCs, or family machines.</li>
+							</ul>
+						</div>
+					</div>
+				</div>
+			</section>
+
 			<!-- Three: Download -->
 			<section id="download" class="wrapper style1 fade-up">
 				<div class="inner">
@@ -161,25 +235,38 @@
 						</div>
 					</div>
 
-					<div class="dl-grid">
-						<!-- Primary: Fast Mirror (SourceForge) + BitTorrent WebSeeds + Archive.org Fallback -->
+					<div class="dl-grid-3">
+						<!-- Rolling Slowroll Edition -->
 						<div class="dl-card">
-							<span class="dl-badge" id="primary-dl-badge">Primary · Fast Direct Full ISO</span>
-							<h3>Direct Unsplit ISO Downloads</h3>
-							<p id="primary-dl-desc">Full single-file ISO downloads via fast global mirrors, BitTorrent with HTTP WebSeeds, and permanent Internet Archive fallback.</p>
+							<span class="dl-badge" id="primary-dl-badge">Rolling Slowroll · Fast Global Mirror</span>
+							<h3>ImagineOS Slowroll (Rolling)</h3>
+							<p id="primary-dl-desc">Traditional writable openSUSE Slowroll base with Snapper Btrfs snapshots, <code>zypper</code>, and instant RPM installs.</p>
 							<ul class="actions stacked">
-								<li><a id="btn-dvd-primary" href="https://github.com/rinkydinkyproject/ImagineOS/releases" class="button primary fit" target="_blank" rel="noopener">Download DVD-USB Offline Installer</a></li>
-								<li><a id="btn-live-primary" href="https://github.com/rinkydinkyproject/ImagineOS/releases" class="button fit" target="_blank" rel="noopener">Download Live + Calamares ISO</a></li>
+								<li><a id="btn-dvd-primary" href="https://github.com/rinkydinkyproject/ImagineOS/releases" class="button primary fit" target="_blank" rel="noopener">Download Rolling DVD-USB</a></li>
+								<li><a id="btn-live-primary" href="https://github.com/rinkydinkyproject/ImagineOS/releases" class="button fit" target="_blank" rel="noopener">Download Rolling Live + Calamares</a></li>
 							</ul>
 							<div class="mirror-links" id="mirror-links-box"></div>
 							<p class="meta-note" id="archive-meta"></p>
+						</div>
+
+						<!-- Immutable Atomic Edition -->
+						<div class="dl-card">
+							<span class="dl-badge immutable" id="imm-dl-badge">Immutable Atomic · Fast Global Mirror</span>
+							<h3>ImagineOS Immutable (Atomic Btrfs)</h3>
+							<p id="imm-dl-desc">Read-only atomic root (<code>transactional-update</code> + instant rollback) with the exact same synced version, desktop, and <code>imos</code> CLI.</p>
+							<ul class="actions stacked">
+								<li><a id="btn-imm-dvd-primary" href="https://github.com/rinkydinkyproject/ImagineOS/releases" class="button primary fit" target="_blank" rel="noopener">Download Immutable DVD-USB</a></li>
+								<li><a id="btn-imm-live-primary" href="https://github.com/rinkydinkyproject/ImagineOS/releases" class="button fit" target="_blank" rel="noopener">Download Immutable Live + Calamares</a></li>
+							</ul>
+							<div class="mirror-links" id="imm-mirror-links-box"></div>
+							<p class="meta-note" id="imm-meta">Synced build version with Slowroll Rolling · includes Distrobox, Podman &amp; atomic RPM overlays.</p>
 						</div>
 
 						<!-- Mirror: GitHub Releases + 1-Line Downloaders -->
 						<div class="dl-card">
 							<span class="dl-badge mirror">Mirror · GitHub Releases (Auto-Join)</span>
 							<h3>1-Command Automatic Downloader</h3>
-							<p>Automatically fetches the latest GitHub Release, verifies GPG + SHA-256, joins the ISO, and cleans up chunks.</p>
+							<p>Automatically fetches the latest GitHub Release (Rolling &amp; Immutable), verifies GPG + SHA-256, joins split parts, and cleans up chunks.</p>
 
 							<label><strong>Linux / macOS</strong></label>
 							<div class="cmd-box">
@@ -205,6 +292,58 @@
 						<code id="gpg-fpr">FEFA 9A90 4235 5E9A B9BB 905D 8DAF B2A4 F8CA E008</code> ·
 						<a href="https://raw.githubusercontent.com/rinkydinkyproject/ImagineOS/main/assets/IMAGINEOS-RELEASE-KEY.asc" target="_blank" rel="noopener">Download Public Key (.asc)</a>
 					</p>
+				</div>
+			</section>
+
+			<!-- Three-B: imos Unified CLI & Benchmarks -->
+			<section id="imos-cli" class="wrapper style3 fade-up">
+				<div class="inner">
+					<h2>The <code>imos</code> Unified CLI &amp; Performance Toolkit</h2>
+					<p>
+						Included on both <strong>Rolling</strong> and <strong>Immutable</strong> (and pinned offline in your app menu as
+						<strong>ImagineOS Guide &amp; imos Reference</strong>), <code>imos</code> gives you one clean command for RPM overlays,
+						Flatpaks, GitHub-tracked AppImages, Btrfs snapshots, live <code>sched_ext</code> CPU schedulers, and benchmarks.
+					</p>
+
+					<div class="cli-grid">
+						<div class="cli-card">
+							<h3>RPMs, Atomic Overlays &amp; Full Updates</h3>
+							<p>Automatically uses <code>zypper</code> on Rolling or <code>transactional-update</code> atomic overlays on Immutable—plus updates Flatpaks &amp; tracked AppImages together.</p>
+							<pre><code>imos install &lt;pkg&gt;       # Install RPM (overlay on Immutable)
+imos remove  &lt;pkg&gt;       # Remove RPM cleanly
+imos update              # Update RPMs + Flatpaks + AppImages
+imos search  &lt;query&gt;     # Search RPM &amp; Flatpak repos</code></pre>
+						</div>
+
+						<div class="cli-card">
+							<h3>Flatpaks &amp; GitHub AppImage Tracker</h3>
+							<p>Download AppImages straight from GitHub, auto-create desktop shortcuts, or <code>adopt</code> existing AppImages (auto-reading embedded <code>.upd_info</code> metadata). Also runs inside System Updater!</p>
+							<pre><code>imos flatpak install org.blender.Blender
+imos appimage install owner/repo
+imos appimage adopt ~/Applications/MyApp.AppImage
+imos appimage set-source myapp owner/repo
+imos appimage scan ~/Applications
+imos appimage update</code></pre>
+						</div>
+
+						<div class="cli-card">
+							<h3>Immutable Snapshots &amp; System Helpers</h3>
+							<p>Inspect atomic snapshots, roll back cleanly in one command, or trigger optional codecs, kernel-matched NVIDIA drivers, and Secure Boot MOK enrollment.</p>
+							<pre><code>imos status              # Active &amp; pending Btrfs snapshot
+imos snapshots           # List Snapper snapshots
+imos rollback            # Roll back to previous snapshot
+imos codecs | nvidia | mok | welcome | guide</code></pre>
+						</div>
+
+						<div class="cli-card">
+							<h3>Live <code>sched_ext</code> Schedulers &amp; Benchmarks</h3>
+							<p>Switch CachyOS/SteamOS-class eBPF CPU schedulers live (100% Secure Boot safe) and A/B benchmark latency, CPU, RAM, and NVMe I/O.</p>
+							<pre><code>imos sched status        # Active scheduler, ananicy-cpp, THP
+imos sched lavd          # lavd | bpfland | cosmos | default
+imos bench --quick       # schbench, sysbench, zstd &amp; fio
+imos bench --compare     # Side-by-side % delta report</code></pre>
+						</div>
+					</div>
 				</div>
 			</section>
 
@@ -403,55 +542,81 @@
 				const banner = document.getElementById("release-banner");
 				const btnDvd = document.getElementById("btn-dvd-primary");
 				const btnLive = document.getElementById("btn-live-primary");
+				const btnImmDvd = document.getElementById("btn-imm-dvd-primary");
+				const btnImmLive = document.getElementById("btn-imm-live-primary");
 				const btnGh = document.getElementById("btn-gh-release");
 				const meta = document.getElementById("archive-meta");
+				const immMeta = document.getElementById("imm-meta");
+
+				function renderMirrorBox(boxEl, edA, labelA, edB, labelB, archiveItemUrl) {
+					if (!boxEl) return;
+					const rows = [];
+					const tLinks = [];
+					if (edA && edA.torrent_url) {
+						tLinks.push(`<a href="${edA.torrent_url}" rel="noopener">${labelA} .torrent</a>` + (edA.magnet_url ? ` (<a href="${edA.magnet_url}">Magnet</a>)` : ""));
+					}
+					if (edB && edB.torrent_url) {
+						tLinks.push(`<a href="${edB.torrent_url}" rel="noopener">${labelB} .torrent</a>` + (edB.magnet_url ? ` (<a href="${edB.magnet_url}">Magnet</a>)` : ""));
+					}
+					if (tLinks.length) rows.push(`<div><strong>BitTorrent (WebSeed):</strong> ${tLinks.join(" &middot; ")}</div>`);
+					const fbLinks = [];
+					if (edA && edA.archive_url) fbLinks.push(`<a href="${edA.archive_url}" target="_blank" rel="noopener">${labelA}</a>`);
+					if (edB && edB.archive_url) fbLinks.push(`<a href="${edB.archive_url}" target="_blank" rel="noopener">${labelB}</a>`);
+					if (archiveItemUrl && fbLinks.length) fbLinks.push(`<a href="${archiveItemUrl}" target="_blank" rel="noopener">Item Page</a>`);
+					if (fbLinks.length) rows.push(`<div><strong>Archive.org Fallback:</strong> ${fbLinks.join(" &middot; ")}</div>`);
+					boxEl.innerHTML = rows.join("");
+				}
 
 				try {
-					const res = await fetch("latest.json", { cache: "no-store" });
+					const res = await fetch("latest.json?t=" + Date.now(), { cache: "no-store" });
 					if (res.ok) {
 						const data = await res.json();
 						if (data && data.version && data.version !== "pending") {
 							const badgeEl = document.getElementById("primary-dl-badge");
+							const immBadgeEl = document.getElementById("imm-dl-badge");
 							const mirrorBox = document.getElementById("mirror-links-box");
-							const edDvd = data.editions && data.editions.dvd_usb;
-							const edLive = data.editions && data.editions.live;
+							const immMirrorBox = document.getElementById("imm-mirror-links-box");
+							const eds = data.editions || {};
+							const edDvd = eds.dvd_usb;
+							const edLive = eds.live;
+							const edImmDvd = eds.immutable_dvd_usb;
+							const edImmLive = eds.immutable_live;
 							const hasSf = Boolean((edDvd && edDvd.sourceforge_url) || (edLive && edLive.sourceforge_url));
+							const hasImmSf = Boolean((edImmDvd && edImmDvd.sourceforge_url) || (edImmLive && edImmLive.sourceforge_url));
 							const primaryHost = hasSf ? "SourceForge Global Mirror" : "Internet Archive";
 							if (badgeEl) {
 								badgeEl.textContent = hasSf
-									? "Primary · Fast Global Mirror (SourceForge)"
-									: "Primary · Single Full ISO (Archive.org)";
+									? "Rolling Slowroll · Fast Global Mirror (SourceForge)"
+									: "Rolling Slowroll · Single Full ISO (Archive.org)";
 							}
-							banner.innerHTML = `Latest verified build: <strong>ImagineOS ${data.version}</strong> · Primary downloads via <strong>${primaryHost}</strong> + <strong>BitTorrent (HTTP WebSeeds)</strong> with <strong>Archive.org</strong> &amp; <strong>GitHub Releases</strong> fallbacks.`;
+							if (immBadgeEl) {
+								immBadgeEl.textContent = hasImmSf
+									? "Immutable Atomic · Fast Global Mirror (SourceForge)"
+									: (edImmDvd || edImmLive ? "Immutable Atomic · Single Full ISO (Archive.org)" : "Immutable Atomic · Publishing Soon");
+							}
+							banner.innerHTML = `Latest verified synced release: <strong>ImagineOS ${data.version}</strong> (Rolling &amp; Immutable) · Primary downloads via <strong>${primaryHost}</strong> + <strong>BitTorrent (HTTP WebSeeds)</strong> with <strong>Archive.org</strong> &amp; <strong>GitHub Releases</strong> fallbacks.`;
 							if (data.github_release_url) btnGh.href = data.github_release_url;
 							if (edDvd) {
 								btnDvd.href = edDvd.sourceforge_url || edDvd.archive_url || data.github_release_url;
-								btnDvd.textContent = `Download DVD-USB (${edDvd.size})`;
+								btnDvd.textContent = `Download Rolling DVD-USB (${edDvd.size})`;
 							}
 							if (edLive) {
 								btnLive.href = edLive.sourceforge_url || edLive.archive_url || data.github_release_url;
-								btnLive.textContent = `Download Live + Calamares (${edLive.size})`;
+								btnLive.textContent = `Download Rolling Live + Calamares (${edLive.size})`;
 							}
-							if (mirrorBox) {
-								const rows = [];
-								const tLinks = [];
-								if (edDvd && edDvd.torrent_url) {
-									tLinks.push(`<a href="${edDvd.torrent_url}" rel="noopener">DVD-USB .torrent</a>` + (edDvd.magnet_url ? ` (<a href="${edDvd.magnet_url}">Magnet</a>)` : ""));
-								}
-								if (edLive && edLive.torrent_url) {
-									tLinks.push(`<a href="${edLive.torrent_url}" rel="noopener">Live .torrent</a>` + (edLive.magnet_url ? ` (<a href="${edLive.magnet_url}">Magnet</a>)` : ""));
-								}
-								if (tLinks.length) {
-									rows.push(`<div><strong>BitTorrent (WebSeed):</strong> ${tLinks.join(" &middot; ")}</div>`);
-								}
-								const fbLinks = [];
-								if (edDvd && edDvd.archive_url) fbLinks.push(`<a href="${edDvd.archive_url}" target="_blank" rel="noopener">DVD-USB</a>`);
-								if (edLive && edLive.archive_url) fbLinks.push(`<a href="${edLive.archive_url}" target="_blank" rel="noopener">Live</a>`);
-								if (data.archive_item_url) fbLinks.push(`<a href="${data.archive_item_url}" target="_blank" rel="noopener">Item Page</a>`);
-								if (fbLinks.length) {
-									rows.push(`<div><strong>Archive.org Fallback:</strong> ${fbLinks.join(" &middot; ")}</div>`);
-								}
-								mirrorBox.innerHTML = rows.join("");
+							renderMirrorBox(mirrorBox, edDvd, "DVD-USB", edLive, "Live", data.archive_item_url);
+
+							if (edImmDvd && btnImmDvd) {
+								btnImmDvd.href = edImmDvd.sourceforge_url || edImmDvd.archive_url || data.github_release_url;
+								btnImmDvd.textContent = `Download Immutable DVD-USB (${edImmDvd.size})`;
+							}
+							if (edImmLive && btnImmLive) {
+								btnImmLive.href = edImmLive.sourceforge_url || edImmLive.archive_url || data.github_release_url;
+								btnImmLive.textContent = `Download Immutable Live + Calamares (${edImmLive.size})`;
+							}
+							renderMirrorBox(immMirrorBox, edImmDvd, "Immutable DVD-USB", edImmLive, "Immutable Live", data.archive_item_url);
+							if (immMeta && (edImmDvd || edImmLive)) {
+								immMeta.innerHTML = `Synced version <strong>ImagineOS Immutable ${data.version}</strong> · atomic Btrfs root + <code>imos</code> CLI + Distrobox.`;
 							}
 							if (data.sourceforge_project_url) {
 								meta.innerHTML = `SourceForge release folder: <a href="${data.sourceforge_project_url}" target="_blank" rel="noopener">${data.sourceforge_project_url}</a>`;

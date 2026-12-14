@@ -3,7 +3,7 @@
 # ImagineOS Automated Build, Verification, GPG Signing & GitHub Release Script
 # ==============================================================================
 # Usage:
-#   ./publish-release.sh [--target both|dvd-usb|live] [--from-existing]
+#   ./publish-release.sh [--target all|both|immutable|dvd-usb|live|immutable-dvd-usb|immutable-live] [--from-existing]
 #                        [--scheduled] [--refresh-extras] [--dry-run]
 #
 # Safety Guarantees:
@@ -88,9 +88,9 @@ while [[ $# -gt 0 ]]; do
 done
 
 case "$TARGET" in
-    both|dvd-usb|live) ;;
+    all|both|immutable|dvd-usb|live|immutable-dvd-usb|immutable-live) ;;
     *)
-        echo "[!] Invalid --target '$TARGET' (expected: both, dvd-usb, or live)" >&2
+        echo "[!] Invalid --target '$TARGET' (expected: all, both, immutable, dvd-usb, live, immutable-dvd-usb, or immutable-live)" >&2
         exit 1
         ;;
 esac
@@ -138,63 +138,92 @@ if [[ "$REFRESH_EXTRAS" -eq 1 && "$FROM_EXISTING" -eq 0 ]]; then
     "${PROJECT_DIR}/fetch-extras.sh" --refresh
 fi
 
+WANT_DVD=0
+WANT_LIVE=0
+WANT_IMM_DVD=0
+WANT_IMM_LIVE=0
+case "$TARGET" in
+    all)               WANT_DVD=1; WANT_LIVE=1; WANT_IMM_DVD=1; WANT_IMM_LIVE=1 ;;
+    both)              WANT_DVD=1; WANT_LIVE=1 ;;
+    immutable)         WANT_IMM_DVD=1; WANT_IMM_LIVE=1 ;;
+    dvd-usb)           WANT_DVD=1 ;;
+    live)              WANT_LIVE=1 ;;
+    immutable-dvd-usb) WANT_IMM_DVD=1 ;;
+    immutable-live)    WANT_IMM_LIVE=1 ;;
+esac
+
 DVD_ISO=""
 LIVE_ISO=""
+IMM_DVD_ISO=""
+IMM_LIVE_ISO=""
 
 if [[ "$FROM_EXISTING" -eq 0 ]]; then
-    if [[ "$TARGET" == "both" || "$TARGET" == "dvd-usb" ]]; then
-        echo "[*] Building DVD-USB Installer ISO (${DISTRO_VERSION})..."
-        "${PROJECT_DIR}/build-dvd-remaster.sh"
+    if [[ "$WANT_DVD" -eq 1 ]]; then
+        echo "[*] Building Rolling DVD-USB Installer ISO (${DISTRO_VERSION})..."
+        IMAGINEOS_IMMUTABLE=0 "${PROJECT_DIR}/build-dvd-remaster.sh"
         DVD_ISO="${PROJECT_DIR}/out-dvd-remaster/${DISTRO_NAME}-${DISTRO_VERSION}-DVD-USB-x86_64.iso"
     fi
-    if [[ "$TARGET" == "both" || "$TARGET" == "live" ]]; then
-        echo "[*] Building Live + Calamares ISO (${DISTRO_VERSION})..."
-        "${PROJECT_DIR}/build-kiwi-live.sh"
+    if [[ "$WANT_LIVE" -eq 1 ]]; then
+        echo "[*] Building Rolling Live + Calamares ISO (${DISTRO_VERSION})..."
+        IMAGINEOS_IMMUTABLE=0 "${PROJECT_DIR}/build-kiwi-live.sh"
         LIVE_ISO="${PROJECT_DIR}/out-kiwi-live/${DISTRO_NAME}-${DISTRO_VERSION}-Live-x86_64.iso"
     fi
-else
-    if [[ "$TARGET" == "both" || "$TARGET" == "dvd-usb" ]]; then
-        DVD_ISO="$(ls -1t "${PROJECT_DIR}/out-dvd-remaster/${DISTRO_NAME}-"*-DVD*.iso 2>/dev/null | head -n 1 || true)"
+    if [[ "$WANT_IMM_DVD" -eq 1 ]]; then
+        echo "[*] Building Immutable DVD-USB Installer ISO (${DISTRO_VERSION})..."
+        "${PROJECT_DIR}/build-dvd-immutable.sh"
+        IMM_DVD_ISO="${PROJECT_DIR}/out-dvd-remaster/${DISTRO_NAME}-Immutable-${DISTRO_VERSION}-DVD-USB-x86_64.iso"
     fi
-    if [[ "$TARGET" == "both" || "$TARGET" == "live" ]]; then
-        LIVE_ISO="$(ls -1t "${PROJECT_DIR}/out-kiwi-live/${DISTRO_NAME}-"*-Live*.iso 2>/dev/null | head -n 1 || true)"
+    if [[ "$WANT_IMM_LIVE" -eq 1 ]]; then
+        echo "[*] Building Immutable Live + Calamares ISO (${DISTRO_VERSION})..."
+        "${PROJECT_DIR}/build-kiwi-immutable.sh"
+        IMM_LIVE_ISO="${PROJECT_DIR}/out-kiwi-immutable/${DISTRO_NAME}-Immutable-${DISTRO_VERSION}-Live-x86_64.iso"
+    fi
+else
+    if [[ "$WANT_DVD" -eq 1 ]]; then
+        DVD_ISO="$(ls -1t "${PROJECT_DIR}/out-dvd-remaster/${DISTRO_NAME}-"[0-9]*-DVD*.iso 2>/dev/null | head -n 1 || true)"
+    fi
+    if [[ "$WANT_LIVE" -eq 1 ]]; then
+        LIVE_ISO="$(ls -1t "${PROJECT_DIR}/out-kiwi-live/${DISTRO_NAME}-"[0-9]*-Live*.iso 2>/dev/null | head -n 1 || true)"
+    fi
+    if [[ "$WANT_IMM_DVD" -eq 1 ]]; then
+        IMM_DVD_ISO="$(ls -1t "${PROJECT_DIR}/out-dvd-remaster/${DISTRO_NAME}-Immutable-"*-DVD*.iso 2>/dev/null | head -n 1 || true)"
+    fi
+    if [[ "$WANT_IMM_LIVE" -eq 1 ]]; then
+        IMM_LIVE_ISO="$(ls -1t "${PROJECT_DIR}/out-kiwi-immutable/${DISTRO_NAME}-Immutable-"*-Live*.iso 2>/dev/null | head -n 1 || true)"
     fi
 fi
 
 # Collect and strictly verify built ISOs (abort immediately if any requested build is missing or corrupt!)
-ISOS=()
-if [[ "$TARGET" == "both" || "$TARGET" == "dvd-usb" ]]; then
-    if [[ -z "$DVD_ISO" || ! -f "$DVD_ISO" ]]; then
-        echo "[!] DVD-USB ISO missing or build failed. Aborting release!" >&2
+verify_iso() {
+    local iso_path="$1" label="$2" do_checkmedia="$3"
+    if [[ -z "$iso_path" || ! -f "$iso_path" ]]; then
+        echo "[!] ${label} ISO missing or build failed. Aborting release!" >&2
         exit 1
     fi
-    DVD_SIZE="$(stat -c%s "$DVD_ISO")"
-    if [[ "$DVD_SIZE" -lt 1073741824 ]]; then
-        echo "[!] DVD-USB ISO is unexpectedly small (${DVD_SIZE} bytes). Aborting release!" >&2
+    local sz
+    sz="$(stat -c%s "$iso_path")"
+    if [[ "$sz" -lt 1073741824 ]]; then
+        echo "[!] ${label} ISO is unexpectedly small (${sz} bytes). Aborting release!" >&2
         exit 1
     fi
-    echo "[*] Verifying DVD-USB ISO integrity via checkmedia..."
-    CM_OUT="$(checkmedia "$DVD_ISO" 2>&1)"
-    echo "$CM_OUT"
-    if ! grep -q "iso sha256 ok" <<< "$CM_OUT"; then
-        echo "[!] checkmedia verification FAILED for ${DVD_ISO}. Aborting release!" >&2
-        exit 1
+    if [[ "$do_checkmedia" -eq 1 ]]; then
+        echo "[*] Verifying ${label} ISO integrity via checkmedia..."
+        local cm_out
+        cm_out="$(checkmedia "$iso_path" 2>&1)"
+        echo "$cm_out"
+        if ! grep -q "iso sha256 ok" <<< "$cm_out"; then
+            echo "[!] checkmedia verification FAILED for ${iso_path}. Aborting release!" >&2
+            exit 1
+        fi
     fi
-    ISOS+=("$DVD_ISO")
-fi
+    ISOS+=("$iso_path")
+}
 
-if [[ "$TARGET" == "both" || "$TARGET" == "live" ]]; then
-    if [[ -z "$LIVE_ISO" || ! -f "$LIVE_ISO" ]]; then
-        echo "[!] Live ISO missing or build failed. Aborting release!" >&2
-        exit 1
-    fi
-    LIVE_SIZE="$(stat -c%s "$LIVE_ISO")"
-    if [[ "$LIVE_SIZE" -lt 1073741824 ]]; then
-        echo "[!] Live ISO is unexpectedly small (${LIVE_SIZE} bytes). Aborting release!" >&2
-        exit 1
-    fi
-    ISOS+=("$LIVE_ISO")
-fi
+ISOS=()
+[[ "$WANT_DVD" -eq 1 ]] && verify_iso "$DVD_ISO" "Rolling DVD-USB" 1
+[[ "$WANT_LIVE" -eq 1 ]] && verify_iso "$LIVE_ISO" "Rolling Live" 0
+[[ "$WANT_IMM_DVD" -eq 1 ]] && verify_iso "$IMM_DVD_ISO" "Immutable DVD-USB" 1
+[[ "$WANT_IMM_LIVE" -eq 1 ]] && verify_iso "$IMM_LIVE_ISO" "Immutable Live" 0
 
 if [[ ${#ISOS[@]} -eq 0 ]]; then
     echo "[!] No verified ISOs found to publish. Exiting without creating a release." >&2
@@ -262,8 +291,15 @@ for iso in "${ISOS[@]}"; do
         echo "${psha}  ${pbase}" >> "$SUMS_FILE"
     done
 
-    edition="DVD-USB Offline Installer"
-    [[ "$base" == *"-Live-"* ]] && edition="Live Desktop + Calamares Installer"
+    if [[ "$base" == *"-Immutable-"*"-Live-"* ]]; then
+        edition="Immutable Live Desktop + Calamares"
+    elif [[ "$base" == *"-Immutable-"* ]]; then
+        edition="Immutable DVD-USB Offline Installer"
+    elif [[ "$base" == *"-Live-"* ]]; then
+        edition="Rolling Live Desktop + Calamares"
+    else
+        edition="Rolling DVD-USB Offline Installer"
+    fi
     ISO_TABLE+="| **${edition}** | \`${base}\` | ${size_h} (${part_count} parts) | \`${full_sha}\` |"$'\n'
     ASSEMBLE_CMDS_LINUX+="cat ${base}.part.* > ${base}"$'\n'
     ASSEMBLE_CMDS_WIN+="copy /b ${base}.part.* ${base}"$'\n'
@@ -466,11 +502,18 @@ for iso in "${ISOS[@]}"; do
     [[ "$base" == *-DVD-x86_64.iso ]] && base="${base/-DVD-x86_64.iso/-DVD-USB-x86_64.iso}"
     size_h="$(du -h "$iso" | awk '{print $1}')"
     full_sha="$(sha256sum "$iso" | awk '{print $1}')"
-    edition_label="DVD-USB Offline Installer"
-    edition_key="dvd_usb"
-    if [[ "$base" == *"-Live-"* ]]; then
-        edition_label="Live Desktop + Calamares Installer"
+    if [[ "$base" == *"-Immutable-"*"-Live-"* ]]; then
+        edition_label="Immutable Live Desktop + Calamares"
+        edition_key="immutable_live"
+    elif [[ "$base" == *"-Immutable-"* ]]; then
+        edition_label="Immutable DVD-USB Offline Installer"
+        edition_key="immutable_dvd_usb"
+    elif [[ "$base" == *"-Live-"* ]]; then
+        edition_label="Rolling Live Desktop + Calamares"
         edition_key="live"
+    else
+        edition_label="Rolling DVD-USB Offline Installer"
+        edition_key="dvd_usb"
     fi
     sf_dl_url=""
     if [[ "$SF_UPLOADED" -eq 1 && -n "$SF_PROJECT" ]]; then
@@ -520,7 +563,10 @@ ${PRIMARY_DL_SECTION}## Included ISO Builds
 ${ISO_TABLE}
 ## What's Contained in This Build
 - **Desktop & Visual Identity**: KDE Plasma 6 Dark Mode, centered floating Fit-Content panel, custom ImagineOS Start icon, cosmic nebula wallpaper, animated 3-frame Plymouth boot splash & KDE Plasma 6 splash, themed GRUB2-EFI/BIOS bootloader & Btrfs snapshot entries.
-- **Choosing an Edition (DVD-USB vs. Live)**:
+- **Synced Editions (Rolling Slowroll + Immutable Atomic Btrfs, both in DVD-USB & Live)**:
+  - **ImagineOS Slowroll (Rolling)**: Traditional mutable openSUSE Slowroll with Snapper Btrfs snapshots, `zypper`, and `imos`.
+  - **ImagineOS Immutable (Atomic Btrfs)**: Read-only root filesystem (`transactional-update` + nested writable `/etc` + instant Btrfs rollback) with the exact same desktop, performance tuning, and `imos` overlay CLI.
+- **Installer Modes (DVD-USB vs. Live)**:
   - **DVD-USB**: Boots directly into the **100% offline YaST installer only** (no live desktop environment).
   - **Live**: Boots into a full **Live KDE Plasma 6 desktop** with the **Calamares GUI installer** *(Live CD Login: \`imagineos\` / \`imagineos\`)*.
 - **Browsers (Pre-installed Extensions, Zero Setup)**:
