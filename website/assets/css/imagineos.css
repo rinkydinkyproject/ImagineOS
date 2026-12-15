@@ -581,3 +581,86 @@ body {
   margin: 0;
   color: inherit;
 }
+
+/* Public Visitor Counter Pill (upper-right of hero, opposite left sidebar) */
+#intro {
+  position: relative;
+}
+
+.visitor-pill {
+  position: absolute;
+  top: 1.4rem;
+  right: 1.8rem;
+  z-index: 10;
+  display: none;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.35rem 0.85rem;
+  border-radius: 999px;
+  background: rgba(17, 17, 27, 0.72);
+  border: 1px solid rgba(192, 132, 252, 0.32);
+  backdrop-filter: blur(8px);
+  font-size: 0.78em;
+  font-weight: 600;
+  letter-spacing: 0.03em;
+  color: #e9d5ff;
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.25);
+}
+
+.visitor-pill.visible {
+  display: inline-flex;
+}
+
+.visitor-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #34d399;
+  box-shadow: 0 0 8px rgba(52, 211, 153, 0.85);
+}
+
+.visitor-pill .visitor-label {
+  color: #a6adc8;
+  font-weight: 500;
+}
+
+@media screen and (max-width: 736px) {
+  .visitor-pill {
+    position: static;
+    margin-bottom: 1rem;
+  }
+}
+
+/* Fix download card button text overflow inside 3-column grid */
+.dl-card .button {
+  white-space: normal !important;
+  height: auto !important;
+  min-height: 3.1rem;
+  line-height: 1.35 !important;
+  padding: 0.7rem 1.1rem !important;
+  letter-spacing: 0.08em !important;
+  font-size: 0.72rem !important;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  box-sizing: border-box;
+  max-width: 100%;
+  word-break: break-word;
+}
+
+.dl-card .button.fit {
+  display: flex;
+  width: 100%;
+}
+
+.dl-card .button.small {
+  min-height: 2.35rem;
+  padding: 0.45rem 0.9rem !important;
+  font-size: 0.68rem !important;
+}
+
+.dl-badge {
+  border-radius: 8px;
+  line-height: 1.4;
+}

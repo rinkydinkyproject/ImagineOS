@@ -42,6 +42,11 @@
 
 			<!-- Intro -->
 			<section id="intro" class="wrapper style1 fullscreen fade-up">
+				<div id="visitor-counter" class="visitor-pill" title="Privacy-friendly public visit counter (no cookies or tracking)">
+					<span class="visitor-dot" aria-hidden="true"></span>
+					<span id="visitor-count">—</span>
+					<span class="visitor-label">visits</span>
+				</div>
 				<div class="inner">
 					<div class="hero-brand">
 						<img src="images/logo.png" alt="ImagineOS Logo" />
@@ -661,6 +666,26 @@ imos bench --compare     # Side-by-side % delta report</code></pre>
 					listEl.innerHTML = (latest.highlights || []).slice(0, 5).map(h =>
 						`<li><span class="cl-tag cl-tag-${esc(h.tag)}">${esc(labels[h.tag] || h.tag)}</span><span>${esc(h.text)}</span></li>`
 					).join("");
+				} catch (_) {}
+			})();
+		</script>
+		<script>
+			(async () => {
+				const pill = document.getElementById("visitor-counter");
+				const countEl = document.getElementById("visitor-count");
+				if (!pill || !countEl) return;
+				try {
+					const seenKey = "imagineos_visit_counted";
+					const alreadyCounted = sessionStorage.getItem(seenKey) === "1";
+					const action = alreadyCounted ? "get" : "hit";
+					const res = await fetch(`https://abacus.jasoncameron.dev/${action}/imagineos.net/visits`, { cache: "no-store" });
+					if (!res.ok) return;
+					const data = await res.json();
+					if (typeof data.value === "number") {
+						if (!alreadyCounted) sessionStorage.setItem(seenKey, "1");
+						countEl.textContent = data.value.toLocaleString();
+						pill.classList.add("visible");
+					}
 				} catch (_) {}
 			})();
 		</script>
