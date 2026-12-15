@@ -654,6 +654,30 @@ cat <<'APPLY_UPD_EOF' > "${OVERLAY_DIR}/usr/local/sbin/imagineos-apply-updates.s
 #!/usr/bin/env bash
 set -uo pipefail
 
+# Safe whitelisted service reload/restart mode invoked from PostUpdateActionDialog
+if [[ "${1:-}" == "--restart-services" ]]; then
+    shift
+    for raw_svc in "$@"; do
+        svc="${raw_svc%.service}"
+        if [[ ! "$svc" =~ ^[A-Za-z0-9@._-]+$ ]]; then
+            echo "SVC_FAIL:${svc}:invalid-name"
+            continue
+        fi
+        case "$svc" in
+            sddm|display-manager|dbus|dbus-broker|systemd-logind|systemd-journald|polkit|user@*)
+                echo "SVC_SKIP:${svc}:session-critical"
+                continue
+                ;;
+        esac
+        if systemctl try-reload-or-restart "${svc}.service" >/dev/null 2>&1 || systemctl restart "${svc}.service" >/dev/null 2>&1; then
+            echo "SVC_OK:${svc}"
+        else
+            echo "SVC_FAIL:${svc}:restart-error"
+        fi
+    done
+    exit 0
+fi
+
 # Auto-remove stale offline installation-media repos (DVD/USB/Ventoy hd:/, cd:/, dvd:/, iso:/)
 for _rf in /etc/zypp/repos.d/*.repo; do
     [[ -f "$_rf" ]] || continue
@@ -867,8 +891,80 @@ if [[ -x /usr/local/sbin/imagineos-reapply-branding.sh ]]; then
 fi
 
 if [[ "$ZYP_RC" -eq 0 || "$ZYP_RC" -eq 102 || "$ZYP_RC" -eq 103 ]]; then
-    if [[ "$ZYP_RC" -eq 102 || "$IS_IMMUTABLE" -eq 1 ]]; then
+    echo "PROGRESS:97:Checking for reboot requirements and affected services/apps..."
+    NEED_REBOOT=0
+    REBOOT_REASON=""
+    if [[ "$IS_IMMUTABLE" -eq 1 ]]; then
+        NEED_REBOOT=1
+        REBOOT_REASON="A new atomic Btrfs snapshot was created — reboot to boot into your updated system."
+    elif [[ "$ZYP_RC" -eq 102 || -f /run/reboot-required ]]; then
+        NEED_REBOOT=1
+        REBOOT_REASON="Core kernel or system packages were updated."
+    else
+        zypper --non-interactive needs-rebooting >/dev/null 2>&1
+        NR_RC=$?
+        if [[ "$NR_RC" -eq 102 ]]; then
+            NEED_REBOOT=1
+            REBOOT_REASON="Core kernel, glibc, systemd, or graphics driver packages were updated (zypper needs-rebooting)."
+        fi
+    fi
+
+    # Detect running services & user desktop apps holding deleted shared libraries (Mutable)
+    if [[ "$IS_IMMUTABLE" -eq 0 ]] && command -v zypper >/dev/null 2>&1; then
+        declare -A SEEN_SVCS=()
+        while IFS= read -r svc; do
+            svc="$(echo "$svc" | tr -d '[:space:]')"
+            [[ -z "$svc" || "$svc" == \#* ]] && continue
+            [[ ! "$svc" =~ ^[A-Za-z0-9@._-]+$ ]] && continue
+            svc="${svc%.service}"
+            [[ -n "${SEEN_SVCS[$svc]:-}" ]] && continue
+            SEEN_SVCS["$svc"]=1
+            case "$svc" in
+                sddm|display-manager|dbus|dbus-broker|systemd-logind|systemd-journald|polkit|user@*)
+                    NEED_REBOOT=1
+                    [[ -z "$REBOOT_REASON" ]] && REBOOT_REASON="Core session/system daemon (${svc}) was updated."
+                    ;;
+                *)
+                    echo "RESTART_SERVICE:${svc}"
+                    ;;
+            esac
+        done < <(zypper --non-interactive ps -sss 2>/dev/null || true)
+
+        python3 - <<'PYPS' 2>/dev/null || true
+import subprocess, re
+proc = subprocess.run(["zypper", "--non-interactive", "ps", "-s"], capture_output=True, text=True)
+skip = {
+    "imagineos-updater", "imagineos-update-notifier", "zypper", "systemd", "dbus-daemon",
+    "dbus-broker", "sddm", "sddm-helper", "polkitd", "udevd", "systemd-udevd",
+    "systemd-journald", "systemd-logind", "agetty", "login", "sshd", "bash", "sh", "zsh",
+    "kwin_wayland", "plasmashell", "Xwayland", "pipewire", "wireplumber", "pipewire-pulse"
+}
+seen = {}
+for line in proc.stdout.splitlines():
+    if "|" not in line or line.strip().startswith("PID") or line.strip().startswith("-"):
+        continue
+    cols = [c.strip() for c in line.split("|")]
+    if len(cols) < 4:
+        continue
+    pid_s, ppid_s, uid_s, user_s = cols[0], cols[1], cols[2], cols[3]
+    cmd_s = cols[4] if len(cols) > 4 else ""
+    if not pid_s.isdigit() or not uid_s.isdigit():
+        continue
+    uid = int(uid_s)
+    if uid < 1000 or uid >= 65534 or not cmd_s or cmd_s in skip:
+        continue
+    if cmd_s in seen:
+        seen[cmd_s]["pids"].append(pid_s)
+    else:
+        seen[cmd_s] = {"user": user_s, "pids": [pid_s]}
+for name, info in sorted(seen.items()):
+    print(f"RESTART_APP:{name}|{','.join(info['pids'])}|{info['user']}")
+PYPS
+    fi
+
+    if [[ "$NEED_REBOOT" -eq 1 ]]; then
         echo "REBOOT_RECOMMENDED=1"
+        [[ -n "$REBOOT_REASON" ]] && echo "REBOOT_REASON:${REBOOT_REASON}"
     fi
     if [[ "$IS_IMMUTABLE" -eq 1 ]]; then
         echo "PROGRESS:100:New atomic snapshot ready — reboot to activate updates!"
@@ -1401,6 +1497,7 @@ import textwrap
 from PyQt6.QtWidgets import (
     QApplication,
     QButtonGroup,
+    QCheckBox,
     QDialog,
     QFrame,
     QHBoxLayout,
@@ -1730,10 +1827,265 @@ class ConflictResolutionDialog(QDialog):
         return out
 
 
+class ServiceRestartWorker(QThread):
+    result_line = pyqtSignal(str, bool, str)
+    done = pyqtSignal(int, int)
+
+    def __init__(self, services: list[str]):
+        super().__init__()
+        self.services = services
+
+    def run(self):
+        ok_cnt = 0
+        fail_cnt = 0
+        pkexec_bin = shutil.which("pkexec") or "/usr/bin/pkexec"
+        cmd = [pkexec_bin, "/usr/local/sbin/imagineos-apply-updates.sh", "--restart-services"] + self.services
+        try:
+            proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, bufsize=1)
+            assert proc.stdout is not None
+            for raw in proc.stdout:
+                line = raw.strip()
+                if line.startswith("SVC_OK:"):
+                    svc = line.split(":", 1)[1]
+                    ok_cnt += 1
+                    self.result_line.emit(svc, True, "Restarted")
+                elif line.startswith("SVC_FAIL:"):
+                    parts = line.split(":", 2)
+                    svc = parts[1] if len(parts) > 1 else "?"
+                    fail_cnt += 1
+                    self.result_line.emit(svc, False, parts[2] if len(parts) > 2 else "Failed")
+                elif line.startswith("SVC_SKIP:"):
+                    parts = line.split(":", 2)
+                    svc = parts[1] if len(parts) > 1 else "?"
+                    self.result_line.emit(svc, False, "Requires reboot")
+            proc.wait()
+        except Exception as exc:
+            fail_cnt += len(self.services) - ok_cnt
+            self.result_line.emit("pkexec", False, str(exc))
+        self.done.emit(ok_cnt, fail_cnt)
+
+
+class PostUpdateActionDialog(QDialog):
+    def __init__(self, post_info: dict, parent=None):
+        super().__init__(parent)
+        self.post_info = post_info
+        self._svc_worker = None
+        self.svc_checks: dict[str, tuple[QCheckBox, QLabel]] = {}
+        self.app_checks: list[tuple[QCheckBox, dict, QLabel]] = []
+
+        reboot_needed = bool(post_info.get("reboot_needed"))
+        reboot_reason = post_info.get("reboot_reason", "")
+        services = list(post_info.get("services") or [])
+        apps = list(post_info.get("apps") or [])
+
+        self.setWindowTitle("ImagineOS Updates Installed — Action Recommended")
+        self.setMinimumWidth(560)
+        self.setStyleSheet(
+            "QDialog { background: #141122; color: #ece6ff; }"
+            "QFrame#box { background: #1e1933; border: 1px solid #3c2f68; border-radius: 8px; }"
+            "QLabel { color: #ece6ff; background: transparent; }"
+            "QCheckBox { color: #e2d8ff; spacing: 8px; background: transparent; }"
+            "QPushButton { background: #2c234d; color: #f3ecff; border: 1px solid #5b4399; border-radius: 6px; padding: 7px 14px; font-weight: 600; }"
+            "QPushButton:hover { background: #3b2f68; }"
+            "QPushButton#primary { background: #7c3aed; border-color: #a855f7; color: #ffffff; }"
+            "QPushButton#primary:hover { background: #9333ea; }"
+            "QPushButton#danger { background: #9333ea; border-color: #c084fc; color: #ffffff; }"
+        )
+
+        root = QVBoxLayout(self)
+        root.setContentsMargins(18, 16, 18, 16)
+        root.setSpacing(12)
+
+        if reboot_needed:
+            rb_box = QFrame()
+            rb_box.setObjectName("box")
+            rb_lay = QVBoxLayout(rb_box)
+            rb_lay.setContentsMargins(14, 12, 14, 12)
+            rb_lay.setSpacing(6)
+            rb_t = QLabel("System Reboot Recommended")
+            rb_t.setStyleSheet("font-size: 12pt; font-weight: bold; color: #d8b4fe;")
+            rb_lay.addWidget(rb_t)
+            rb_d = QLabel(reboot_reason or "Core system or kernel packages were updated. Reboot to activate all changes cleanly.")
+            rb_d.setWordWrap(True)
+            rb_d.setStyleSheet("color: #c4b5e0;")
+            rb_lay.addWidget(rb_d)
+            root.addWidget(rb_box)
+
+        if services:
+            sv_box = QFrame()
+            sv_box.setObjectName("box")
+            sv_lay = QVBoxLayout(sv_box)
+            sv_lay.setContentsMargins(14, 12, 14, 12)
+            sv_lay.setSpacing(6)
+            sv_t = QLabel(f"Background Services Using Updated Libraries ({len(services)})")
+            sv_t.setStyleSheet("font-size: 10.5pt; font-weight: bold; color: #e9d5ff;")
+            sv_lay.addWidget(sv_t)
+            sv_sub = QLabel("Optional: restart selected services now so they pick up newly installed libraries without waiting for a reboot.")
+            sv_sub.setWordWrap(True)
+            sv_sub.setStyleSheet("color: #a99bc9; font-size: 9pt;")
+            sv_lay.addWidget(sv_sub)
+
+            scroll = QScrollArea()
+            scroll.setWidgetResizable(True)
+            scroll.setMaximumHeight(160)
+            scroll.setStyleSheet("QScrollArea { border: none; background: transparent; }")
+            inner = QWidget()
+            inner.setStyleSheet("background: transparent;")
+            ilay = QVBoxLayout(inner)
+            ilay.setContentsMargins(2, 2, 2, 2)
+            ilay.setSpacing(4)
+            for svc in services:
+                row = QHBoxLayout()
+                cb = QCheckBox(f"{svc}.service")
+                cb.setChecked(True)
+                st = QLabel("pending")
+                st.setStyleSheet("color: #a99bc9; font-size: 8.8pt;")
+                row.addWidget(cb)
+                row.addStretch(1)
+                row.addWidget(st)
+                ilay.addLayout(row)
+                self.svc_checks[svc] = (cb, st)
+            ilay.addStretch(1)
+            scroll.setWidget(inner)
+            sv_lay.addWidget(scroll)
+
+            sv_btn_row = QHBoxLayout()
+            self.restart_svcs_btn = QPushButton("Restart Selected Services")
+            self.restart_svcs_btn.clicked.connect(self.on_restart_services)
+            sv_btn_row.addWidget(self.restart_svcs_btn)
+            self.svc_summary_lbl = QLabel("")
+            self.svc_summary_lbl.setStyleSheet("color: #c4b5fd; font-size: 9pt;")
+            sv_btn_row.addWidget(self.svc_summary_lbl)
+            sv_btn_row.addStretch(1)
+            sv_lay.addLayout(sv_btn_row)
+            root.addWidget(sv_box)
+
+        if apps:
+            ap_box = QFrame()
+            ap_box.setObjectName("box")
+            ap_lay = QVBoxLayout(ap_box)
+            ap_lay.setContentsMargins(14, 12, 14, 12)
+            ap_lay.setSpacing(6)
+            ap_t = QLabel(f"Running Applications Using Updated Libraries ({len(apps)})")
+            ap_t.setStyleSheet("font-size: 10.5pt; font-weight: bold; color: #e9d5ff;")
+            ap_lay.addWidget(ap_t)
+            ap_sub = QLabel("Optional: close selected apps (save your work first!) so they reload updated libraries next time you open them.")
+            ap_sub.setWordWrap(True)
+            ap_sub.setStyleSheet("color: #a99bc9; font-size: 9pt;")
+            ap_lay.addWidget(ap_sub)
+
+            ascroll = QScrollArea()
+            ascroll.setWidgetResizable(True)
+            ascroll.setMaximumHeight(130)
+            ascroll.setStyleSheet("QScrollArea { border: none; background: transparent; }")
+            ainner = QWidget()
+            ainner.setStyleSheet("background: transparent;")
+            alay = QVBoxLayout(ainner)
+            alay.setContentsMargins(2, 2, 2, 2)
+            alay.setSpacing(4)
+            for app_item in apps:
+                row = QHBoxLayout()
+                cb = QCheckBox(f"{app_item['name']} (PID {', '.join(app_item['pids'])})")
+                cb.setChecked(False)
+                st = QLabel("running")
+                st.setStyleSheet("color: #a99bc9; font-size: 8.8pt;")
+                row.addWidget(cb)
+                row.addStretch(1)
+                row.addWidget(st)
+                alay.addLayout(row)
+                self.app_checks.append((cb, app_item, st))
+            alay.addStretch(1)
+            ascroll.setWidget(ainner)
+            ap_lay.addWidget(ascroll)
+
+            ap_btn_row = QHBoxLayout()
+            self.close_apps_btn = QPushButton("Close Selected Apps")
+            self.close_apps_btn.clicked.connect(self.on_close_apps)
+            ap_btn_row.addWidget(self.close_apps_btn)
+            ap_btn_row.addStretch(1)
+            ap_lay.addLayout(ap_btn_row)
+            root.addWidget(ap_box)
+
+        # Bottom action buttons
+        btns = QHBoxLayout()
+        btns.addStretch(1)
+        if reboot_needed:
+            later_btn = QPushButton("Reboot Later")
+            later_btn.clicked.connect(self.accept)
+            btns.addWidget(later_btn)
+            rb_btn = QPushButton("Reboot Now")
+            rb_btn.setObjectName("primary")
+            rb_btn.clicked.connect(self.on_reboot_now)
+            btns.addWidget(rb_btn)
+        else:
+            close_btn = QPushButton("Done")
+            close_btn.setObjectName("primary")
+            close_btn.clicked.connect(self.accept)
+            btns.addWidget(close_btn)
+        root.addLayout(btns)
+
+    def on_restart_services(self):
+        selected = [svc for svc, (cb, _st) in self.svc_checks.items() if cb.isChecked()]
+        if not selected:
+            self.svc_summary_lbl.setText("No services selected.")
+            return
+        self.restart_svcs_btn.setEnabled(False)
+        self.svc_summary_lbl.setText("Restarting selected services...")
+        w = ServiceRestartWorker(selected)
+        w.result_line.connect(self._on_svc_line)
+        w.done.connect(self._on_svc_done)
+        self._svc_worker = w
+        w.start()
+
+    def _on_svc_line(self, svc: str, ok: bool, txt: str):
+        if svc in self.svc_checks:
+            _cb, st = self.svc_checks[svc]
+            st.setText(f"✓ {txt}" if ok else f"✗ {txt}")
+            st.setStyleSheet(f"color: {'#4ade80' if ok else '#f87171'}; font-size: 8.8pt; font-weight: 600;")
+
+    def _on_svc_done(self, ok_cnt: int, fail_cnt: int):
+        self.restart_svcs_btn.setEnabled(True)
+        self.svc_summary_lbl.setText(f"Done: {ok_cnt} restarted" + (f", {fail_cnt} skipped/failed" if fail_cnt else "."))
+
+    def on_close_apps(self):
+        import signal
+        for cb, item, st in self.app_checks:
+            if not cb.isChecked():
+                continue
+            closed = 0
+            for pid_s in item["pids"]:
+                try:
+                    os.kill(int(pid_s), signal.SIGTERM)
+                    closed += 1
+                except Exception:
+                    pass
+            if closed:
+                st.setText("✓ Close signal sent")
+                st.setStyleSheet("color: #4ade80; font-size: 8.8pt; font-weight: 600;")
+                cb.setChecked(False)
+            else:
+                st.setText("Already closed")
+
+    def on_reboot_now(self):
+        # Prefer clean KDE Plasma 6 session shutdown/reboot; fallback to systemctl reboot
+        qdbus = shutil.which("qdbus6") or shutil.which("qdbus")
+        if qdbus:
+            r = subprocess.run(
+                [qdbus, "org.kde.Shutdown", "/Shutdown", "logoutAndReboot"],
+                capture_output=True,
+                text=True,
+            )
+            if r.returncode == 0:
+                self.accept()
+                return
+        subprocess.Popen(["systemctl", "reboot"], start_new_session=True)
+        self.accept()
+
+
 class ApplyUpdatesWorker(QThread):
     progress = pyqtSignal(int, str)
     log_line = pyqtSignal(str)
-    finished_apply = pyqtSignal(bool, bool, str)
+    finished_apply = pyqtSignal(bool, dict, str)
 
     def __init__(self, solutions=None):
         super().__init__()
@@ -1749,11 +2101,16 @@ class ApplyUpdatesWorker(QThread):
                 pass
 
     def run(self):
-        reboot_needed = False
+        post_info = {
+            "reboot_needed": False,
+            "reboot_reason": "",
+            "services": [],
+            "apps": [],
+        }
         try:
             pkexec_bin = shutil.which("pkexec") or ("/usr/bin/pkexec" if os.path.exists("/usr/bin/pkexec") else None)
             if not pkexec_bin:
-                self.finished_apply.emit(False, False, "pkexec is missing — please run 'sudo zypper in pkexec'.")
+                self.finished_apply.emit(False, post_info, "pkexec is missing — please run 'sudo zypper in pkexec'.")
                 return
             cmd = [pkexec_bin, "/usr/local/sbin/imagineos-apply-updates.sh"]
             if self.solutions:
@@ -1777,12 +2134,26 @@ class ApplyUpdatesWorker(QThread):
                         except ValueError:
                             pass
                 elif line == "REBOOT_RECOMMENDED=1":
-                    reboot_needed = True
+                    post_info["reboot_needed"] = True
+                elif line.startswith("REBOOT_REASON:"):
+                    post_info["reboot_reason"] = line.split(":", 1)[1].strip()
+                elif line.startswith("RESTART_SERVICE:"):
+                    svc = line.split(":", 1)[1].strip()
+                    if svc and svc not in post_info["services"]:
+                        post_info["services"].append(svc)
+                elif line.startswith("RESTART_APP:"):
+                    parts = line.split(":", 1)[1].split("|")
+                    if len(parts) >= 3:
+                        post_info["apps"].append({
+                            "name": parts[0].strip(),
+                            "pids": [x for x in parts[1].split(",") if x.strip()],
+                            "user": parts[2].strip(),
+                        })
                 else:
                     self.log_line.emit(line)
             rc = proc.wait()
             if rc != 0:
-                self.finished_apply.emit(False, reboot_needed, f"Update cancelled or returned code {rc}.")
+                self.finished_apply.emit(False, post_info, f"Update cancelled or returned code {rc}.")
                 return
 
             if shutil.which("flatpak"):
@@ -1795,10 +2166,10 @@ class ApplyUpdatesWorker(QThread):
                 if fp.stdout.strip():
                     self.log_line.emit(fp.stdout.strip())
             self.progress.emit(100, "All updates installed successfully!")
-            self.finished_apply.emit(True, reboot_needed, "Your ImagineOS system is up to date.")
+            self.finished_apply.emit(True, post_info, "Your ImagineOS system is up to date.")
         except Exception as exc:
             self.log_line.emit(traceback.format_exc())
-            self.finished_apply.emit(False, reboot_needed, str(exc))
+            self.finished_apply.emit(False, post_info, str(exc))
 
 
 class ImagineOSUpdaterWindow(QMainWindow):
@@ -2104,13 +2475,21 @@ class ImagineOSUpdaterWindow(QMainWindow):
                 w.wait(1000)
         super().closeEvent(event)
 
-    def on_apply_done(self, ok, reboot_needed, msg):
+    def on_apply_done(self, ok, post_info, msg):
         self.set_busy(False, msg)
         self.progress.setValue(100 if ok else 0)
         if ok:
+            reboot_needed = bool(post_info.get("reboot_needed")) if isinstance(post_info, dict) else bool(post_info)
+            services = list(post_info.get("services") or []) if isinstance(post_info, dict) else []
+            apps = list(post_info.get("apps") or []) if isinstance(post_info, dict) else []
             if reboot_needed:
                 self.status_lbl.setText("Updates installed! A reboot is recommended to activate kernel/system updates.")
+            elif services or apps:
+                self.status_lbl.setText("Updates installed! Some services or apps can optionally be restarted.")
             QTimer.singleShot(300, lambda: self.start_check(refresh_repos=False))
+            if reboot_needed or services or apps:
+                dlg = PostUpdateActionDialog(post_info, parent=self)
+                dlg.exec()
         else:
             self.details_btn.setChecked(True)
 

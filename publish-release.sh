@@ -564,8 +564,8 @@ ${ISO_TABLE}
 ## What's Contained in This Build
 - **Desktop & Visual Identity**: KDE Plasma 6 Dark Mode, centered floating Fit-Content panel, custom ImagineOS Start icon, cosmic nebula wallpaper, animated 3-frame Plymouth boot splash & KDE Plasma 6 splash, themed GRUB2-EFI/BIOS bootloader & Btrfs snapshot entries.
 - **Synced Editions (Rolling Slowroll + Immutable Atomic Btrfs, both in DVD-USB & Live)**:
-  - **ImagineOS Slowroll (Rolling)**: Traditional mutable openSUSE Slowroll with Snapper Btrfs snapshots, `zypper`, and `imos`.
-  - **ImagineOS Immutable (Atomic Btrfs)**: Read-only root filesystem (`transactional-update` + nested writable `/etc` + instant Btrfs rollback) with the exact same desktop, performance tuning, and `imos` overlay CLI.
+  - **ImagineOS Slowroll (Rolling)**: Traditional mutable openSUSE Slowroll with Snapper Btrfs snapshots, \`zypper\`, and \`imos\`.
+  - **ImagineOS Immutable (Atomic Btrfs)**: Read-only root filesystem (\`transactional-update\` + nested writable \`/etc\` + instant Btrfs rollback) with the exact same desktop, performance tuning, and \`imos\` overlay CLI.
 - **Installer Modes (DVD-USB vs. Live)**:
   - **DVD-USB**: Boots directly into the **100% offline YaST installer only** (no live desktop environment).
   - **Live**: Boots into a full **Live KDE Plasma 6 desktop** with the **Calamares GUI installer** *(Live CD Login: \`imagineos\` / \`imagineos\`)*.
