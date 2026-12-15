@@ -4396,7 +4396,34 @@ if [[ "$IN_INSTALLER" -eq 0 ]] && command -v transactional-update >/dev/null 2>&
 fi
 
 if [[ "$IN_INSTALLER" -eq 1 ]]; then
-    if ! curl -fsSI --max-time 6 https://ftp.gwdg.de/pub/linux/misc/packman/suse/openSUSE_Slowroll/Essentials/repodata/repomd.xml >/dev/null 2>&1; then
+    _ORIG_RESOLV_LINK=""
+    _ORIG_RESOLV_BAK=""
+    _cleanup_chroot_dns() {
+        if [[ -n "${_ORIG_RESOLV_LINK:-}" ]]; then
+            ln -sfn "$_ORIG_RESOLV_LINK" /etc/resolv.conf 2>/dev/null || true
+        elif [[ -n "${_ORIG_RESOLV_BAK:-}" && -f "$_ORIG_RESOLV_BAK" ]]; then
+            mv -f "$_ORIG_RESOLV_BAK" /etc/resolv.conf 2>/dev/null || true
+        fi
+    }
+    if ! curl -fsSI --max-time 6 https://download.opensuse.org/slowroll/repo/oss/repodata/repomd.xml >/dev/null 2>&1; then
+        # Inside YaST/Calamares chroot, /etc/resolv.conf may point to systemd-resolved stub (127.0.0.53) which isn't running yet
+        if [[ -L /etc/resolv.conf ]]; then
+            _ORIG_RESOLV_LINK="$(readlink /etc/resolv.conf || true)"
+            rm -f /etc/resolv.conf
+        elif [[ -f /etc/resolv.conf ]]; then
+            _ORIG_RESOLV_BAK="/tmp/imagineos-resolv.bak.$$"
+            cp -a /etc/resolv.conf "$_ORIG_RESOLV_BAK"
+        fi
+        trap _cleanup_chroot_dns EXIT
+        if [[ -s /var/tmp/imagineos-stage/instsys-resolv.conf ]]; then
+            cp -f /var/tmp/imagineos-stage/instsys-resolv.conf /etc/resolv.conf
+        elif [[ -s /run/NetworkManager/resolv.conf ]]; then
+            cp -f /run/NetworkManager/resolv.conf /etc/resolv.conf
+        else
+            printf 'nameserver 1.1.1.1\nnameserver 9.9.9.9\n' > /etc/resolv.conf
+        fi
+    fi
+    if ! curl -fsSI --max-time 8 https://ftp.gwdg.de/pub/linux/misc/packman/suse/openSUSE_Slowroll/Essentials/repodata/repomd.xml >/dev/null 2>&1; then
         echo "[*] Internet unreachable (offline install) — skipping optional codecs during install." >> "$LOG_FILE"
         exit 0
     fi
@@ -9763,7 +9790,7 @@ if [[ -n "${DISPLAY:-}" ]]; then
     export QT_QPA_PLATFORM=xcb
 fi
 export QT_AUTO_SCREEN_SCALE_FACTOR=1
-if [[ -x /usr/bin/imagineos-install-options-gui && -n "${DISPLAY:-}" ]]; then
+if [[ -x /usr/bin/imagineos-install-options-gui && -n "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ]]; then
     /usr/bin/imagineos-install-options-gui || true
 fi
 exec /usr/bin/calamares "$@"
