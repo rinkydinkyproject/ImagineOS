@@ -295,7 +295,7 @@ if [ -f "\${STAGE_DIR}/branding-overlay.tar.gz" ]; then
     chmod 644 /usr/lib/os-release 2>/dev/null || true
     chmod 0440 /etc/sudoers.d/10-imagineos-wheel 2>/dev/null || true
     # Ensure Live-CD-only installer shortcut is NEVER present on installed systems
-    rm -f /usr/local/bin/imagineos-installer /usr/share/applications/imagineos-installer.desktop 2>/dev/null || true
+    rm -f /usr/bin/imagineos-installer /usr/share/applications/imagineos-installer.desktop 2>/dev/null || true
 fi
 
 # 1b. Create the user account requested during installation (with /etc/skel including Desktop & KDE Plasma dark theme)
@@ -342,8 +342,8 @@ for uh in /home/*; do
 done
 
 # 2. Configure ALL 44 pre-trusted Core + Tier 1-3 repositories with conflict-free priorities & import GPG keys
-if [ -x /usr/local/sbin/imagineos-configure-repos.sh ]; then
-    /usr/local/sbin/imagineos-configure-repos.sh / || true
+if [ -x /usr/sbin/imagineos-configure-repos.sh ]; then
+    /usr/sbin/imagineos-configure-repos.sh / || true
 fi
 # Strip stale offline DVD/USB/Ventoy installation media .repo entries so zypper never prompts for install media
 for _rf in /etc/zypp/repos.d/*.repo; do
@@ -361,7 +361,7 @@ EURO_RPM="\${STAGE_DIR}/extras/euro-office.rpm"
 if [ -s "\$EURO_RPM" ]; then
     rpm -Uvh --nodeps --nosignature "\$EURO_RPM" || true
 fi
-[ -x /usr/local/sbin/imagineos-theme-euro-office.sh ] && /usr/local/sbin/imagineos-theme-euro-office.sh || true
+[ -x /usr/sbin/imagineos-theme-euro-office.sh ] && /usr/sbin/imagineos-theme-euro-office.sh || true
 
 # 5. Install Helium Browser into /opt/helium 100% offline from staged ISO payload
 HELIUM_TAR="\${STAGE_DIR}/extras/helium-linux.tar.xz"
@@ -415,16 +415,16 @@ AMGUI_APP="\${STAGE_DIR}/extras/am-gui.AppImage"
 if [ -s "\$AMGUI_APP" ]; then
     mkdir -p /opt/appimages
     install -Dm755 "\$AMGUI_APP" /opt/appimages/AM-GUI.AppImage
-    [ -x /usr/local/sbin/imagineos-setup-amgui.sh ] && /usr/local/sbin/imagineos-setup-amgui.sh /opt/appimages/AM-GUI.AppImage || true
+    [ -x /usr/sbin/imagineos-setup-amgui.sh ] && /usr/sbin/imagineos-setup-amgui.sh /opt/appimages/AM-GUI.AppImage || true
 fi
 AM_TAR="\${STAGE_DIR}/extras/am-cli.tar.gz"
 if [ -s "\$AM_TAR" ]; then
     # Install AppMan ONLY (rootless) as a real file so AM-GUI detects appman cleanly with zero AM+AppMan conflict
-    rm -rf /opt/am /usr/local/bin/am /usr/local/bin/appman
+    rm -rf /opt/am /usr/bin/am /usr/bin/appman
     AM_TMP="\$(mktemp -d)"
     tar -xzf "\$AM_TAR" --strip-components=1 -C "\$AM_TMP" || true
     if [ -s "\$AM_TMP/APP-MANAGER" ]; then
-        install -Dm755 "\$AM_TMP/APP-MANAGER" /usr/local/bin/appman
+        install -Dm755 "\$AM_TMP/APP-MANAGER" /usr/bin/appman
         mkdir -p /etc/skel/Applications/appman/modules
         cp -a "\$AM_TMP/modules/." /etc/skel/Applications/appman/modules/ 2>/dev/null || true
         chmod +x /etc/skel/Applications/appman/modules/*.am 2>/dev/null || true
@@ -517,7 +517,7 @@ fi
 plymouth-set-default-theme -R ${DISTRO_ID} || plymouth-set-default-theme ${DISTRO_ID} || true
 
 # 9. Non-blocking post-boot GRUB sync (ensures GRUB distributor, theme & quiet purple cmdline stay in sync; never blocks SDDM)
-cat <<'FB_SCRIPT_EOF' > /usr/local/sbin/imagineos-firstboot.sh
+cat <<'FB_SCRIPT_EOF' > /usr/sbin/imagineos-firstboot.sh
 #!/bin/bash
 set -ux
 if [ -f /etc/default/grub ]; then
@@ -545,8 +545,8 @@ if [ -f /etc/default/grub ]; then
 fi
 
 # Apply hardware-aware kernel tuning (AMD/NVIDIA/Bare-Metal/Laptop/VM detection)
-if [ -x /usr/local/sbin/imagineos-hardware-tuning.sh ]; then
-    /usr/local/sbin/imagineos-hardware-tuning.sh || true
+if [ -x /usr/sbin/imagineos-hardware-tuning.sh ]; then
+    /usr/sbin/imagineos-hardware-tuning.sh || true
 fi
 
 # Ensure GRUB Btrfs snapshot menu entries show ${DISTRO_NAME} instead of openSUSE
@@ -556,9 +556,9 @@ for scfg in /.snapshots/grub-snapshot.cfg /.snapshots/*/grub-snapshot.cfg; do
 done
 
 systemctl disable imagineos-firstboot.service 2>/dev/null || true
-rm -f /etc/systemd/system/imagineos-firstboot.service /usr/local/sbin/imagineos-firstboot.sh
+rm -f /etc/systemd/system/imagineos-firstboot.service /usr/sbin/imagineos-firstboot.sh
 FB_SCRIPT_EOF
-chmod +x /usr/local/sbin/imagineos-firstboot.sh
+chmod +x /usr/sbin/imagineos-firstboot.sh
 
 cat <<'FB_UNIT_EOF' > /etc/systemd/system/imagineos-firstboot.service
 [Unit]
@@ -567,7 +567,7 @@ After=multi-user.target
 
 [Service]
 Type=oneshot
-ExecStart=/usr/local/sbin/imagineos-firstboot.sh
+ExecStart=/usr/sbin/imagineos-firstboot.sh
 RemainAfterExit=no
 
 [Install]
@@ -586,7 +586,7 @@ StartLimitBurst=5
 
 [Service]
 Type=simple
-ExecStart=/usr/local/sbin/imagineos-setup-flatpaks.sh
+ExecStart=/usr/sbin/imagineos-setup-flatpaks.sh
 Restart=on-failure
 RestartSec=120s
 
@@ -606,7 +606,7 @@ ConditionPathExists=!/run/rootfsbase
 
 [Service]
 Type=oneshot
-ExecStart=/usr/local/sbin/imagineos-bg-repo-refresh.sh
+ExecStart=/usr/sbin/imagineos-bg-repo-refresh.sh
 Nice=10
 IOSchedulingClass=idle
 RR_SVC_EOF
@@ -627,14 +627,14 @@ systemctl enable imagineos-repo-refresh.timer || true
 systemctl disable sshd.service 2>/dev/null || true
 
 # 10b. Lock in ImagineOS branding from vault & activate systemd-resolved stub symlink
-[ -x /usr/local/sbin/imagineos-reapply-branding.sh ] && /usr/local/sbin/imagineos-reapply-branding.sh || true
+[ -x /usr/sbin/imagineos-reapply-branding.sh ] && /usr/sbin/imagineos-reapply-branding.sh || true
 
 # 10c. Optional NVIDIA auto-detect & Extra Media Codecs requested during DVD install (gracefully skips if offline)
 if [ -f "\${STAGE_DIR}/imagineos_opt_nvidia" ] && grep -qiE '^(true|yes|1)$' "\${STAGE_DIR}/imagineos_opt_nvidia"; then
-    [ -x /usr/local/sbin/imagineos-install-nvidia.sh ] && /usr/local/sbin/imagineos-install-nvidia.sh --in-installer || true
+    [ -x /usr/sbin/imagineos-install-nvidia.sh ] && /usr/sbin/imagineos-install-nvidia.sh --in-installer || true
 fi
 if [ -f "\${STAGE_DIR}/imagineos_opt_codecs" ] && grep -qiE '^(true|yes|1)$' "\${STAGE_DIR}/imagineos_opt_codecs"; then
-    [ -x /usr/local/sbin/imagineos-install-codecs.sh ] && /usr/local/sbin/imagineos-install-codecs.sh --in-installer || true
+    [ -x /usr/sbin/imagineos-install-codecs.sh ] && /usr/sbin/imagineos-install-codecs.sh --in-installer || true
 fi
 
 # 10d. If building ImagineOS Immutable, set edition identity & seal read-only Btrfs Snapper root
@@ -642,11 +642,11 @@ if [ "${IMAGINEOS_IMMUTABLE:-0}" = "1" ]; then
     printf 'IMAGINEOS_EDITION="immutable"\n' > /etc/imagineos-immutable
     sed -i 's/PRETTY_NAME="ImagineOS /PRETTY_NAME="ImagineOS Immutable /' /usr/lib/os-release 2>/dev/null || true
     sed -i 's/GRUB_DISTRIBUTOR="ImagineOS /GRUB_DISTRIBUTOR="ImagineOS Immutable /' /etc/default/grub 2>/dev/null || true
-    [ -x /usr/local/sbin/imagineos-seal-immutable.sh ] && /usr/local/sbin/imagineos-seal-immutable.sh --force || true
+    [ -x /usr/sbin/imagineos-seal-immutable.sh ] && /usr/sbin/imagineos-seal-immutable.sh --force || true
 fi
 
 # 10e. Configure UEFI Secure Boot (shim-install + MOK enrollment with one-time password imagineos if SB active)
-[ -x /usr/local/sbin/imagineos-setup-secureboot.sh ] && /usr/local/sbin/imagineos-setup-secureboot.sh || true
+[ -x /usr/sbin/imagineos-setup-secureboot.sh ] && /usr/sbin/imagineos-setup-secureboot.sh || true
 ln -sfn /run/systemd/resolve/stub-resolv.conf /etc/resolv.conf
 
 # 11. Ensure /var/lib/wtmpdb exists and apply SELinux contexts cleanly offline

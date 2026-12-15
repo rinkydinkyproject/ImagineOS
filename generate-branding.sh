@@ -478,8 +478,8 @@ mkdir -p "${OVERLAY_DIR}/usr/share/pixmaps" \
          "${OVERLAY_DIR}/usr/share/plasma/look-and-feel/org.${DISTRO_ID}.desktop/contents/splash/images" \
          "${OVERLAY_DIR}/usr/share/plasma/look-and-feel/org.${DISTRO_ID}.desktop/contents/layouts" \
          "${OVERLAY_DIR}/usr/share/plasma/layout-templates/org.${DISTRO_ID}.desktop.defaultPanel/contents" \
-         "${OVERLAY_DIR}/usr/local/bin" \
-         "${OVERLAY_DIR}/usr/local/sbin" \
+         "${OVERLAY_DIR}/usr/bin" \
+         "${OVERLAY_DIR}/usr/sbin" \
          "${OVERLAY_DIR}/usr/share/applications" \
          "${OVERLAY_DIR}/usr/share/polkit-1/actions" \
          "${OVERLAY_DIR}/usr/share/polkit-1/rules.d" \
@@ -578,7 +578,7 @@ if [[ -f "${PROJECT_DIR}/assets/bazaar.png" ]]; then
     cp "${PROJECT_DIR}/assets/bazaar.png" "${OVERLAY_DIR}/usr/share/icons/hicolor/128x128/apps/io.github.kolunmi.Bazaar.png"
     cp "${PROJECT_DIR}/assets/bazaar.png" "${OVERLAY_DIR}/usr/share/pixmaps/io.github.kolunmi.Bazaar.png"
 fi
-cat <<'BAZAAR_BIN_EOF' > "${OVERLAY_DIR}/usr/local/bin/imagineos-bazaar"
+cat <<'BAZAAR_BIN_EOF' > "${OVERLAY_DIR}/usr/bin/imagineos-bazaar"
 #!/usr/bin/env bash
 if flatpak info io.github.kolunmi.Bazaar >/dev/null 2>&1; then
     exec flatpak run io.github.kolunmi.Bazaar "$@"
@@ -595,7 +595,7 @@ exec konsole -e bash -c '
     fi
 '
 BAZAAR_BIN_EOF
-chmod +x "${OVERLAY_DIR}/usr/local/bin/imagineos-bazaar"
+chmod +x "${OVERLAY_DIR}/usr/bin/imagineos-bazaar"
 
 cat <<'BAZAAR_DESK_EOF' > "${OVERLAY_DIR}/usr/share/applications/io.github.kolunmi.Bazaar.desktop"
 [Desktop Entry]
@@ -603,7 +603,7 @@ Type=Application
 Name=Bazaar
 GenericName=App Store
 Comment=Discover and install Flatpak apps
-Exec=/usr/local/bin/imagineos-bazaar
+Exec=/usr/bin/imagineos-bazaar
 Icon=io.github.kolunmi.Bazaar
 Terminal=false
 Categories=System;PackageManager;
@@ -615,7 +615,7 @@ if [[ -f "${PROJECT_DIR}/assets/protonup-qt.png" ]]; then
     cp "${PROJECT_DIR}/assets/protonup-qt.png" "${OVERLAY_DIR}/usr/share/icons/hicolor/128x128/apps/net.davidotek.pupgui2.png"
     cp "${PROJECT_DIR}/assets/protonup-qt.png" "${OVERLAY_DIR}/usr/share/pixmaps/net.davidotek.pupgui2.png"
 fi
-cat <<'PUPGUI_BIN_EOF' > "${OVERLAY_DIR}/usr/local/bin/imagineos-protonup-qt"
+cat <<'PUPGUI_BIN_EOF' > "${OVERLAY_DIR}/usr/bin/imagineos-protonup-qt"
 #!/usr/bin/env bash
 if flatpak info net.davidotek.pupgui2 >/dev/null 2>&1; then
     exec flatpak run net.davidotek.pupgui2 "$@"
@@ -634,7 +634,7 @@ exec konsole --title "Installing ProtonUp-Qt" -e bash -c '
     fi
 '
 PUPGUI_BIN_EOF
-chmod +x "${OVERLAY_DIR}/usr/local/bin/imagineos-protonup-qt"
+chmod +x "${OVERLAY_DIR}/usr/bin/imagineos-protonup-qt"
 
 cat <<'PUPGUI_DESK_EOF' > "${OVERLAY_DIR}/usr/share/applications/net.davidotek.pupgui2.desktop"
 [Desktop Entry]
@@ -642,7 +642,7 @@ Type=Application
 Name=ProtonUp-Qt
 GenericName=Compatibility Tool Manager
 Comment=Install and manage Proton-GE and Wine-GE for Steam and Lutris
-Exec=/usr/local/bin/imagineos-protonup-qt
+Exec=/usr/bin/imagineos-protonup-qt
 Icon=net.davidotek.pupgui2
 Terminal=false
 Categories=Game;Utility;
@@ -650,7 +650,7 @@ StartupNotify=true
 PUPGUI_DESK_EOF
 
 # ImagineOS Pure Qt6 GUI System Updater (NO Konsole / NO terminal!) + Polkit helper + notifier
-cat <<'APPLY_UPD_EOF' > "${OVERLAY_DIR}/usr/local/sbin/imagineos-apply-updates.sh"
+cat <<'APPLY_UPD_EOF' > "${OVERLAY_DIR}/usr/sbin/imagineos-apply-updates.sh"
 #!/usr/bin/env bash
 set -uo pipefail
 
@@ -886,8 +886,8 @@ if command -v flatpak >/dev/null 2>&1; then
 fi
 
 echo "PROGRESS:95:Updating ImagineOS branding & GRUB boot menu version..."
-if [[ -x /usr/local/sbin/imagineos-reapply-branding.sh ]]; then
-    /usr/local/sbin/imagineos-reapply-branding.sh 2>&1 || true
+if [[ -x /usr/sbin/imagineos-reapply-branding.sh ]]; then
+    /usr/sbin/imagineos-reapply-branding.sh 2>&1 || true
 fi
 
 if [[ "$ZYP_RC" -eq 0 || "$ZYP_RC" -eq 102 || "$ZYP_RC" -eq 103 ]]; then
@@ -977,9 +977,9 @@ fi
 echo "PROGRESS:100:Finished with warnings (exit code ${ZYP_RC})."
 exit "$ZYP_RC"
 APPLY_UPD_EOF
-chmod +x "${OVERLAY_DIR}/usr/local/sbin/imagineos-apply-updates.sh"
+chmod +x "${OVERLAY_DIR}/usr/sbin/imagineos-apply-updates.sh"
 
-cat <<'REFRESH_UPD_EOF' > "${OVERLAY_DIR}/usr/local/sbin/imagineos-refresh-repos.sh"
+cat <<'REFRESH_UPD_EOF' > "${OVERLAY_DIR}/usr/sbin/imagineos-refresh-repos.sh"
 #!/usr/bin/env bash
 set -uo pipefail
 
@@ -1432,7 +1432,7 @@ except Exception as exc:
 PYREFRESH
 exit 0
 REFRESH_UPD_EOF
-chmod +x "${OVERLAY_DIR}/usr/local/sbin/imagineos-refresh-repos.sh"
+chmod +x "${OVERLAY_DIR}/usr/sbin/imagineos-refresh-repos.sh"
 
 cat <<'POLKIT_UPD_EOF' > "${OVERLAY_DIR}/usr/share/polkit-1/actions/org.imagineos.updater.policy"
 <?xml version="1.0" encoding="UTF-8"?>
@@ -1450,7 +1450,7 @@ cat <<'POLKIT_UPD_EOF' > "${OVERLAY_DIR}/usr/share/polkit-1/actions/org.imagineo
       <allow_inactive>yes</allow_inactive>
       <allow_active>yes</allow_active>
     </defaults>
-    <annotate key="org.freedesktop.policykit.exec.path">/usr/local/sbin/imagineos-refresh-repos.sh</annotate>
+    <annotate key="org.freedesktop.policykit.exec.path">/usr/sbin/imagineos-refresh-repos.sh</annotate>
   </action>
   <action id="org.imagineos.updater.apply">
     <description>Update ImagineOS System Packages</description>
@@ -1461,7 +1461,7 @@ cat <<'POLKIT_UPD_EOF' > "${OVERLAY_DIR}/usr/share/polkit-1/actions/org.imagineo
       <allow_inactive>auth_admin_keep</allow_inactive>
       <allow_active>auth_admin_keep</allow_active>
     </defaults>
-    <annotate key="org.freedesktop.policykit.exec.path">/usr/local/sbin/imagineos-apply-updates.sh</annotate>
+    <annotate key="org.freedesktop.policykit.exec.path">/usr/sbin/imagineos-apply-updates.sh</annotate>
   </action>
 </policyconfig>
 POLKIT_UPD_EOF
@@ -1482,7 +1482,7 @@ polkit.addRule(function(action, subject) {
 });
 POLKIT_UPD_RULES_EOF
 
-cat <<'UPDATER_GUI_EOF' > "${OVERLAY_DIR}/usr/local/bin/imagineos-updater"
+cat <<'UPDATER_GUI_EOF' > "${OVERLAY_DIR}/usr/bin/imagineos-updater"
 #!/usr/bin/env python3
 import os
 import shutil
@@ -1547,7 +1547,7 @@ class CheckUpdatesWorker(QThread):
             if self.refresh_repos and pkexec_bin:
                 self.status_update.emit("Refreshing zypper & Flatpak repositories...")
                 proc = subprocess.Popen(
-                    [pkexec_bin, "/usr/local/sbin/imagineos-refresh-repos.sh"],
+                    [pkexec_bin, "/usr/sbin/imagineos-refresh-repos.sh"],
                     stdout=subprocess.PIPE,
                     stderr=subprocess.STDOUT,
                     text=True,
@@ -1688,7 +1688,7 @@ class ConflictProbeWorker(QThread):
             pkexec_bin = shutil.which("pkexec") or ("/usr/bin/pkexec" if os.path.exists("/usr/bin/pkexec") else None)
             if pkexec_bin:
                 res = subprocess.run(
-                    [pkexec_bin, "/usr/local/sbin/imagineos-refresh-repos.sh", "--check-conflicts"],
+                    [pkexec_bin, "/usr/sbin/imagineos-refresh-repos.sh", "--check-conflicts"],
                     capture_output=True,
                     text=True,
                     timeout=90,
@@ -1839,7 +1839,7 @@ class ServiceRestartWorker(QThread):
         ok_cnt = 0
         fail_cnt = 0
         pkexec_bin = shutil.which("pkexec") or "/usr/bin/pkexec"
-        cmd = [pkexec_bin, "/usr/local/sbin/imagineos-apply-updates.sh", "--restart-services"] + self.services
+        cmd = [pkexec_bin, "/usr/sbin/imagineos-apply-updates.sh", "--restart-services"] + self.services
         try:
             proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, bufsize=1)
             assert proc.stdout is not None
@@ -2112,7 +2112,7 @@ class ApplyUpdatesWorker(QThread):
             if not pkexec_bin:
                 self.finished_apply.emit(False, post_info, "pkexec is missing — please run 'sudo zypper in pkexec'.")
                 return
-            cmd = [pkexec_bin, "/usr/local/sbin/imagineos-apply-updates.sh"]
+            cmd = [pkexec_bin, "/usr/sbin/imagineos-apply-updates.sh"]
             if self.solutions:
                 cmd.append("--solutions=" + ",".join(self.solutions))
             proc = subprocess.Popen(
@@ -2314,7 +2314,7 @@ class ImagineOSUpdaterWindow(QMainWindow):
         btn_row.addWidget(self.myrlyn_btn)
 
         self.bazaar_btn = QPushButton("Bazaar")
-        self.bazaar_btn.clicked.connect(lambda _checked=False: self._launch_detached(["/usr/local/bin/imagineos-bazaar"]))
+        self.bazaar_btn.clicked.connect(lambda _checked=False: self._launch_detached(["/usr/bin/imagineos-bazaar"]))
         btn_row.addWidget(self.bazaar_btn)
 
         btn_row.addStretch(1)
@@ -2505,7 +2505,7 @@ if __name__ == "__main__":
     win.show()
     sys.exit(app.exec())
 UPDATER_GUI_EOF
-chmod +x "${OVERLAY_DIR}/usr/local/bin/imagineos-updater"
+chmod +x "${OVERLAY_DIR}/usr/bin/imagineos-updater"
 
 # BentoPDF Offline Local Desktop App Launcher & Icon
 if [[ -s "${PROJECT_DIR}/assets/bentopdf.png" ]]; then
@@ -2518,7 +2518,7 @@ if [[ -s "${PROJECT_DIR}/assets/bentopdf.png" ]]; then
     cp "${OVERLAY_DIR}/usr/share/icons/hicolor/256x256/apps/bentopdf.png" "${OVERLAY_DIR}/usr/share/pixmaps/bentopdf.png"
 fi
 
-cat <<'BENTO_BIN_EOF' > "${OVERLAY_DIR}/usr/local/bin/imagineos-bentopdf"
+cat <<'BENTO_BIN_EOF' > "${OVERLAY_DIR}/usr/bin/imagineos-bentopdf"
 #!/usr/bin/env python3
 import functools
 import mimetypes
@@ -2658,7 +2658,7 @@ try:
 finally:
     server.shutdown()
 BENTO_BIN_EOF
-chmod +x "${OVERLAY_DIR}/usr/local/bin/imagineos-bentopdf"
+chmod +x "${OVERLAY_DIR}/usr/bin/imagineos-bentopdf"
 
 cat <<'BENTO_DESK_EOF' > "${OVERLAY_DIR}/usr/share/applications/bentopdf.desktop"
 [Desktop Entry]
@@ -2666,7 +2666,7 @@ Type=Application
 Name=BentoPDF
 GenericName=Offline PDF Toolkit
 Comment=Privacy-first offline PDF editor, merger, splitter, converter and OCR toolkit
-Exec=/usr/local/bin/imagineos-bentopdf
+Exec=/usr/bin/imagineos-bentopdf
 Icon=bentopdf
 Terminal=false
 StartupWMClass=bentopdf
@@ -2685,7 +2685,7 @@ if [[ -s "${PROJECT_DIR}/assets/artcraft-launcher.png" ]]; then
     cp "${OVERLAY_DIR}/usr/share/icons/hicolor/256x256/apps/artcraft-launcher.png" "${OVERLAY_DIR}/usr/share/pixmaps/artcraft-launcher.png"
 fi
 
-cat <<'ARTCRAFT_BIN_EOF' > "${OVERLAY_DIR}/usr/local/bin/imagineos-artcraft"
+cat <<'ARTCRAFT_BIN_EOF' > "${OVERLAY_DIR}/usr/bin/imagineos-artcraft"
 #!/usr/bin/env bash
 # Prevent duplicate user-level desktop entry (already integrated system-wide)
 export ARTCRAFT_LAUNCHER_NO_DESKTOP_INTEGRATION=1
@@ -2699,7 +2699,7 @@ fi
 
 exec /opt/appimages/ArtCraft-Launcher.AppImage "$@"
 ARTCRAFT_BIN_EOF
-chmod +x "${OVERLAY_DIR}/usr/local/bin/imagineos-artcraft"
+chmod +x "${OVERLAY_DIR}/usr/bin/imagineos-artcraft"
 
 cat <<'ARTCRAFT_DESK_EOF' > "${OVERLAY_DIR}/usr/share/applications/artcraft-launcher.desktop"
 [Desktop Entry]
@@ -2707,7 +2707,7 @@ Type=Application
 Name=ArtCraft Launcher
 GenericName=Craft App Suite Manager
 Comment=Launch and manage the ArtCraft creative application suite (AppImage)
-Exec=/usr/local/bin/imagineos-artcraft %U
+Exec=/usr/bin/imagineos-artcraft %U
 Icon=artcraft-launcher
 Terminal=false
 StartupWMClass=ai.storyteller.artcraft-launcher
@@ -2720,7 +2720,7 @@ if [[ -s "${PROJECT_DIR}/assets/appimagepool.png" ]]; then
     cp "${PROJECT_DIR}/assets/appimagepool.png" "${OVERLAY_DIR}/usr/share/icons/hicolor/128x128/apps/io.github.prateekmedia.appimagepool.png"
     cp "${PROJECT_DIR}/assets/appimagepool.png" "${OVERLAY_DIR}/usr/share/pixmaps/io.github.prateekmedia.appimagepool.png"
 fi
-cat <<'AIP_BIN_EOF' > "${OVERLAY_DIR}/usr/local/bin/imagineos-appimagepool"
+cat <<'AIP_BIN_EOF' > "${OVERLAY_DIR}/usr/bin/imagineos-appimagepool"
 #!/usr/bin/env bash
 if flatpak info io.github.prateekmedia.appimagepool >/dev/null 2>&1; then
     exec flatpak run io.github.prateekmedia.appimagepool "$@"
@@ -2737,7 +2737,7 @@ exec konsole --title "Installing AppImagePool" -e bash -c '
     fi
 '
 AIP_BIN_EOF
-chmod +x "${OVERLAY_DIR}/usr/local/bin/imagineos-appimagepool"
+chmod +x "${OVERLAY_DIR}/usr/bin/imagineos-appimagepool"
 
 cat <<'AIP_DESK_EOF' > "${OVERLAY_DIR}/usr/share/applications/io.github.prateekmedia.appimagepool.desktop"
 [Desktop Entry]
@@ -2745,7 +2745,7 @@ Type=Application
 Name=AppImagePool
 GenericName=AppImage Store
 Comment=Browse, download, and manage AppImage applications
-Exec=/usr/local/bin/imagineos-appimagepool
+Exec=/usr/bin/imagineos-appimagepool
 Icon=io.github.prateekmedia.appimagepool
 Terminal=false
 Categories=System;PackageManager;
@@ -2910,7 +2910,7 @@ cp -f "${OVERLAY_DIR}/etc/skel/.config/gtk-4.0/gtk.css" "${OVERLAY_DIR}/etc/xdg/
 # 1) Extracts AM-GUI.AppImage into /opt/am-gui (fast launch, no FUSE mount)
 # 2) Patches Node.js exec() maxBuffer to 50 MiB in src/main/appList.js (fixes 1.37 MB appman -l > 1 MiB bug!)
 # 3) Applies ImagineOS Dark-Purple theme to AM-GUI style.css
-cat <<'AMGUI_SETUP_EOF' > "${OVERLAY_DIR}/usr/local/sbin/imagineos-setup-amgui.sh"
+cat <<'AMGUI_SETUP_EOF' > "${OVERLAY_DIR}/usr/sbin/imagineos-setup-amgui.sh"
 #!/usr/bin/env bash
 set -euo pipefail
 
@@ -3042,9 +3042,9 @@ PYASAR
 fi
 chmod -R a+rX "$TARGET" 2>/dev/null || true
 AMGUI_SETUP_EOF
-chmod +x "${OVERLAY_DIR}/usr/local/sbin/imagineos-setup-amgui.sh"
+chmod +x "${OVERLAY_DIR}/usr/sbin/imagineos-setup-amgui.sh"
 
-cat <<'AMGUI_BIN_EOF' > "${OVERLAY_DIR}/usr/local/bin/imagineos-am-gui"
+cat <<'AMGUI_BIN_EOF' > "${OVERLAY_DIR}/usr/bin/imagineos-am-gui"
 #!/usr/bin/env bash
 set -euo pipefail
 # Ensure AppMan rootless config, modules, and zero-prompt flag exist for current user
@@ -3068,7 +3068,7 @@ else
     exec /opt/appimages/AM-GUI.AppImage --no-sandbox --disable-gpu "$@"
 fi
 AMGUI_BIN_EOF
-chmod +x "${OVERLAY_DIR}/usr/local/bin/imagineos-am-gui"
+chmod +x "${OVERLAY_DIR}/usr/bin/imagineos-am-gui"
 
 cat <<'AMGUI_DESK_EOF' > "${OVERLAY_DIR}/usr/share/applications/am-gui.desktop"
 [Desktop Entry]
@@ -3076,7 +3076,7 @@ Type=Application
 Name=AM-GUI
 GenericName=AppMan Package Manager
 Comment=Graphical frontend for AppMan portable AppImage database
-Exec=/usr/local/bin/imagineos-am-gui %U
+Exec=/usr/bin/imagineos-am-gui %U
 Icon=am-gui
 Terminal=false
 StartupWMClass=am-gui
@@ -3088,7 +3088,7 @@ Type=Application
 Name=AM-GUI
 GenericName=AM / AppMan Package Manager
 Comment=Graphical frontend for AM & AppMan portable AppImage database
-Exec=/usr/local/bin/imagineos-am-gui %U
+Exec=/usr/bin/imagineos-am-gui %U
 Icon=am-gui
 Terminal=false
 StartupWMClass=am-gui
@@ -3351,7 +3351,7 @@ html,
 }
 COCKPIT_OVR_EOF
 
-cat <<'COCKPIT_BIN_EOF' > "${OVERLAY_DIR}/usr/local/bin/imagineos-cockpit"
+cat <<'COCKPIT_BIN_EOF' > "${OVERLAY_DIR}/usr/bin/imagineos-cockpit"
 #!/usr/bin/env bash
 set -euo pipefail
 
@@ -3386,7 +3386,7 @@ else
     exec xdg-open "${URL}"
 fi
 COCKPIT_BIN_EOF
-chmod +x "${OVERLAY_DIR}/usr/local/bin/imagineos-cockpit"
+chmod +x "${OVERLAY_DIR}/usr/bin/imagineos-cockpit"
 
 cat <<'COCKPIT_DESK_EOF' > "${OVERLAY_DIR}/usr/share/applications/imagineos-cockpit.desktop"
 [Desktop Entry]
@@ -3394,7 +3394,7 @@ Type=Application
 Name=System Settings (Cockpit)
 GenericName=System Administration Console
 Comment=Manage services, storage, Btrfs snapshots, networking, and repos in a standalone Helium web app
-Exec=/usr/local/bin/imagineos-cockpit
+Exec=/usr/bin/imagineos-cockpit
 Icon=utilities-system-monitor
 Terminal=false
 StartupWMClass=imagineos-cockpit
@@ -3411,7 +3411,7 @@ Name=System Settings (Cockpit)
 GenericName=System Administration Console
 Comment=Manage services, storage, Btrfs snapshots, networking, and repos
 Icon=utilities-system-monitor
-Exec=/usr/local/bin/imagineos-cockpit
+Exec=/usr/bin/imagineos-cockpit
 X-KDE-System-Settings-Parent-Category=system-administration
 X-KDE-ServiceTypes=SystemSettingsExternalApp
 X-KDE-Weight=85
@@ -3613,11 +3613,18 @@ cat <<'RTTX_PREF_EOF' > "${OVERLAY_DIR}/etc/skel/.config/rttx/preferences.json"
 RTTX_PREF_EOF
 
 cat <<'PROMPT_EOF' > "${OVERLAY_DIR}/etc/profile.d/imagineos-prompt.sh"
-# Ensure ~/.local/bin is in PATH (for AppMan & user tools)
+# Ensure ~/.local/bin, /usr/sbin, and /sbin are in PATH (for AppMan, restorecon, sysctl, etc.)
 case ":${PATH}:" in
     *":${HOME}/.local/bin:"*) ;;
     *) export PATH="${HOME}/.local/bin:${PATH}" ;;
 esac
+for _sbin_dir in /usr/sbin /sbin; do
+    case ":${PATH}:" in
+        *":${_sbin_dir}:"*) ;;
+        *) export PATH="${PATH}:${_sbin_dir}" ;;
+    esac
+done
+unset _sbin_dir
 
 # Purple-accented prompt for interactive bash shells (Konsole, rttx, TTY)
 if [ -n "${BASH_VERSION:-}" ] && [[ $- == *i* ]]; then
@@ -3740,7 +3747,7 @@ SuccessExitStatus=0 1
 VBOX_USER_EOF
 
 # Lock-safe background zypper metadata refresh (runs after first-boot optimizer and skips cleanly if zypper is busy)
-cat <<'BG_REFRESH_EOF' > "${OVERLAY_DIR}/usr/local/sbin/imagineos-bg-repo-refresh.sh"
+cat <<'BG_REFRESH_EOF' > "${OVERLAY_DIR}/usr/sbin/imagineos-bg-repo-refresh.sh"
 #!/usr/bin/env bash
 set -uo pipefail
 
@@ -3771,7 +3778,7 @@ rc=$?
 [[ "$rc" -eq 7 ]] && exit 0
 exit "$rc"
 BG_REFRESH_EOF
-chmod +x "${OVERLAY_DIR}/usr/local/sbin/imagineos-bg-repo-refresh.sh"
+chmod +x "${OVERLAY_DIR}/usr/sbin/imagineos-bg-repo-refresh.sh"
 
 cat <<'RR_SVC_EOF' > "${OVERLAY_DIR}/etc/systemd/system/imagineos-repo-refresh.service"
 [Unit]
@@ -3783,7 +3790,7 @@ ConditionPathExists=!/run/rootfsbase
 
 [Service]
 Type=oneshot
-ExecStart=/usr/local/sbin/imagineos-bg-repo-refresh.sh
+ExecStart=/usr/sbin/imagineos-bg-repo-refresh.sh
 Nice=10
 IOSchedulingClass=idle
 RR_SVC_EOF
@@ -3838,9 +3845,21 @@ ACTION=="add|change", KERNEL=="sd[a-z]", ATTR{queue/rotational}=="1", ATTR{queue
 IOSCHED_EOF
 
 # Hardware-Aware Kernel Parameter Optimizer (applies AMD/NVIDIA/Desktop-specific fixes ONLY on matching hardware!)
-cat <<'HWTUNE_EOF' > "${OVERLAY_DIR}/usr/local/sbin/imagineos-hardware-tuning.sh"
+cat <<'HWTUNE_EOF' > "${OVERLAY_DIR}/usr/sbin/imagineos-hardware-tuning.sh"
 #!/usr/bin/env bash
 set -uo pipefail
+
+# Remove any stale pre-migration ImagineOS copies in /usr/local/{bin,sbin} that would shadow /usr/{bin,sbin} on Immutable
+for _legacy_dir in /usr/local/bin /usr/local/sbin; do
+    _new_dir="${_legacy_dir/\/local/}"
+    for _f in "${_legacy_dir}"/imagineos-* "${_legacy_dir}"/imos "${_legacy_dir}"/imos-* "${_legacy_dir}"/appman; do
+        [[ -e "$_f" || -L "$_f" ]] || continue
+        _bn="$(basename "$_f")"
+        if [[ -e "${_new_dir}/${_bn}" ]]; then
+            rm -f "$_f" 2>/dev/null || true
+        fi
+    done
+done
 
 # Inside Oracle VirtualBox VMs, grant regular desktop users access to auto-mounted Shared Folders (/media/sf_*)
 if (systemd-detect-virt --vm 2>/dev/null | grep -qi oracle) && getent group vboxsf >/dev/null 2>&1; then
@@ -3991,7 +4010,7 @@ if [ -d /run/systemd/system ] && [ -x /usr/bin/ananicy-cpp ] && [ -f /usr/lib/sy
     fi
 fi
 HWTUNE_EOF
-chmod +x "${OVERLAY_DIR}/usr/local/sbin/imagineos-hardware-tuning.sh"
+chmod +x "${OVERLAY_DIR}/usr/sbin/imagineos-hardware-tuning.sh"
 
 # Fast-boot journald size/compression cap (keeps systemd-journal-flush snappy long-term)
 mkdir -p "${OVERLAY_DIR}/etc/systemd/journald.conf.d" "${OVERLAY_DIR}/etc/systemd/system"
@@ -4008,7 +4027,7 @@ JOURNALD_FAST_EOF
 # - First boot OR new hardware detected: notifies user with disclaimer, re-runs hardware tuning,
 #   tunes optional hardware daemons (ModemManager/Bluetooth), and builds a lean zstd host-only
 #   initramfs (~30 MB vs ~120 MB) with a portable fallback storage/FS driver guard!
-cat <<'BOOT_OPT_EOF' > "${OVERLAY_DIR}/usr/local/sbin/imagineos-boot-optimizer.sh"
+cat <<'BOOT_OPT_EOF' > "${OVERLAY_DIR}/usr/sbin/imagineos-boot-optimizer.sh"
 #!/usr/bin/env bash
 set -uo pipefail
 
@@ -4077,8 +4096,8 @@ else
 fi
 
 # 1. Re-apply CPU/GPU/storage hardware tuning for current machine
-if [[ -x /usr/local/sbin/imagineos-hardware-tuning.sh ]]; then
-    /usr/local/sbin/imagineos-hardware-tuning.sh >> "$LOG_FILE" 2>&1 || true
+if [[ -x /usr/sbin/imagineos-hardware-tuning.sh ]]; then
+    /usr/sbin/imagineos-hardware-tuning.sh >> "$LOG_FILE" 2>&1 || true
 fi
 
 # 2. Safe universal boot speedups
@@ -4147,7 +4166,7 @@ notify_active_sessions \
     "Your initramfs and services are now tailored to this hardware — subsequent boots will be faster!"
 exit 0
 BOOT_OPT_EOF
-chmod +x "${OVERLAY_DIR}/usr/local/sbin/imagineos-boot-optimizer.sh"
+chmod +x "${OVERLAY_DIR}/usr/sbin/imagineos-boot-optimizer.sh"
 
 cat <<'BOOT_OPT_SVC_EOF' > "${OVERLAY_DIR}/etc/systemd/system/imagineos-boot-optimizer.service"
 [Unit]
@@ -4158,7 +4177,7 @@ ConditionPathExists=!/run/rootfsbase
 
 [Service]
 Type=oneshot
-ExecStart=/usr/local/sbin/imagineos-boot-optimizer.sh
+ExecStart=/usr/sbin/imagineos-boot-optimizer.sh
 Nice=10
 IOSchedulingClass=idle
 
@@ -4167,7 +4186,7 @@ WantedBy=multi-user.target
 BOOT_OPT_SVC_EOF
 
 # Desktop login notifier: if the optimizer is still running when KDE Plasma finishes starting, show disclaimer!
-cat <<'BOOT_OPT_NOTIFY_EOF' > "${OVERLAY_DIR}/usr/local/bin/imagineos-boot-opt-notify"
+cat <<'BOOT_OPT_NOTIFY_EOF' > "${OVERLAY_DIR}/usr/bin/imagineos-boot-opt-notify"
 #!/usr/bin/env bash
 sleep 4
 [[ -f /run/imagineos-boot-optimizing ]] || exit 0
@@ -4183,10 +4202,10 @@ else
         "ImagineOS detected hardware changes and is re-tuning your initramfs and services in the background for optimal boot speed."
 fi
 BOOT_OPT_NOTIFY_EOF
-chmod +x "${OVERLAY_DIR}/usr/local/bin/imagineos-boot-opt-notify"
+chmod +x "${OVERLAY_DIR}/usr/bin/imagineos-boot-opt-notify"
 
 # ImagineOS First-Boot & On-Demand Extra Media Codecs Installer (keeps ISOs patent-clean!)
-cat <<'CODECS_APPLY_EOF' > "${OVERLAY_DIR}/usr/local/sbin/imagineos-install-codecs.sh"
+cat <<'CODECS_APPLY_EOF' > "${OVERLAY_DIR}/usr/sbin/imagineos-install-codecs.sh"
 #!/usr/bin/env bash
 set -uo pipefail
 
@@ -4459,7 +4478,7 @@ fi
 echo "PROGRESS:100:Finished with warnings (exit code ${RC1})."
 exit "$RC1"
 CODECS_APPLY_EOF
-chmod +x "${OVERLAY_DIR}/usr/local/sbin/imagineos-install-codecs.sh"
+chmod +x "${OVERLAY_DIR}/usr/sbin/imagineos-install-codecs.sh"
 
 cat <<'CODECS_POL_EOF' > "${OVERLAY_DIR}/usr/share/polkit-1/actions/org.imagineos.codecs.policy"
 <?xml version="1.0" encoding="UTF-8"?>
@@ -4477,12 +4496,12 @@ cat <<'CODECS_POL_EOF' > "${OVERLAY_DIR}/usr/share/polkit-1/actions/org.imagineo
       <allow_inactive>auth_admin_keep</allow_inactive>
       <allow_active>auth_admin_keep</allow_active>
     </defaults>
-    <annotate key="org.freedesktop.policykit.exec.path">/usr/local/sbin/imagineos-install-codecs.sh</annotate>
+    <annotate key="org.freedesktop.policykit.exec.path">/usr/sbin/imagineos-install-codecs.sh</annotate>
   </action>
 </policyconfig>
 CODECS_POL_EOF
 
-cat <<'SETUP_HELPER_EOF' > "${OVERLAY_DIR}/usr/local/sbin/imagineos-setup-helper.sh"
+cat <<'SETUP_HELPER_EOF' > "${OVERLAY_DIR}/usr/sbin/imagineos-setup-helper.sh"
 #!/usr/bin/env bash
 set -uo pipefail
 
@@ -4682,8 +4701,8 @@ case "$CMD" in
         ;;
 
     mok-enroll)
-        if [[ -x /usr/local/sbin/imagineos-setup-secureboot.sh ]]; then
-            /usr/local/sbin/imagineos-setup-secureboot.sh --mok-only
+        if [[ -x /usr/sbin/imagineos-setup-secureboot.sh ]]; then
+            /usr/sbin/imagineos-setup-secureboot.sh --mok-only
             exit $?
         else
             echo "[!] imagineos-setup-secureboot.sh not found."
@@ -4740,7 +4759,7 @@ SCX_CONF_EOF
         ;;
 esac
 SETUP_HELPER_EOF
-chmod +x "${OVERLAY_DIR}/usr/local/sbin/imagineos-setup-helper.sh"
+chmod +x "${OVERLAY_DIR}/usr/sbin/imagineos-setup-helper.sh"
 
 cat <<'SETUP_POL_EOF' > "${OVERLAY_DIR}/usr/share/polkit-1/actions/org.imagineos.setup.policy"
 <?xml version="1.0" encoding="UTF-8"?>
@@ -4758,7 +4777,7 @@ cat <<'SETUP_POL_EOF' > "${OVERLAY_DIR}/usr/share/polkit-1/actions/org.imagineos
       <allow_inactive>auth_admin_keep</allow_inactive>
       <allow_active>auth_admin_keep</allow_active>
     </defaults>
-    <annotate key="org.freedesktop.policykit.exec.path">/usr/local/sbin/imagineos-setup-helper.sh</annotate>
+    <annotate key="org.freedesktop.policykit.exec.path">/usr/sbin/imagineos-setup-helper.sh</annotate>
   </action>
 </policyconfig>
 SETUP_POL_EOF
@@ -4768,7 +4787,7 @@ if [[ -f "${PROJECT_DIR}/website/changelog.json" ]]; then
     cp -f "${PROJECT_DIR}/website/changelog.json" "${OVERLAY_DIR}/usr/share/imagineos/changelog.json"
 fi
 
-cat <<'WELCOME_GUI_EOF' > "${OVERLAY_DIR}/usr/local/bin/imagineos-welcome"
+cat <<'WELCOME_GUI_EOF' > "${OVERLAY_DIR}/usr/bin/imagineos-welcome"
 #!/usr/bin/env python3
 """ImagineOS Welcome, What's New Highlights, First-Boot Media Codecs & Optional Quick Setup."""
 import getpass
@@ -4814,7 +4833,7 @@ CHANGELOG_PATHS = [
     Path("/opt/imagineos/changelog.json"),
 ]
 WEB_CHANGELOG_URL = "https://imagineos.net/changelog.html"
-SETUP_HELPER = "/usr/local/sbin/imagineos-setup-helper.sh"
+SETUP_HELPER = "/usr/sbin/imagineos-setup-helper.sh"
 
 BROWSERS = [
     ("LibreWolf", "librewolf.desktop", "librewolf", ["librewolf"]),
@@ -5068,7 +5087,7 @@ class CodecInstallWorker(QThread):
 
     def run(self):
         pkexec = shutil.which("pkexec") or "/usr/bin/pkexec"
-        script = "/usr/local/sbin/imagineos-install-codecs.sh"
+        script = "/usr/sbin/imagineos-install-codecs.sh"
         if not os.path.exists(script):
             self.finished_install.emit(False, "Codec installer helper not found on this system.")
             return
@@ -5878,7 +5897,7 @@ class WelcomeSetupWindow(QMainWindow):
         foot.addWidget(self.show_updates_cb)
         foot.addStretch(1)
 
-        if shutil.which("imagineos-updater") or os.path.exists("/usr/local/bin/imagineos-updater"):
+        if shutil.which("imagineos-updater") or os.path.exists("/usr/bin/imagineos-updater"):
             upd_btn = QPushButton("System Updater")
             upd_btn.clicked.connect(self._open_updater)
             foot.addWidget(upd_btn)
@@ -6117,7 +6136,7 @@ class WelcomeSetupWindow(QMainWindow):
         save_state(self.state)
 
     def _open_updater(self):
-        cmd = shutil.which("imagineos-updater") or "/usr/local/bin/imagineos-updater"
+        cmd = shutil.which("imagineos-updater") or "/usr/bin/imagineos-updater"
         try:
             subprocess.Popen([cmd], start_new_session=True)
         except Exception:
@@ -6208,13 +6227,13 @@ if __name__ == "__main__":
     sys.exit(app.exec())
 
 WELCOME_GUI_EOF
-chmod +x "${OVERLAY_DIR}/usr/local/bin/imagineos-welcome"
+chmod +x "${OVERLAY_DIR}/usr/bin/imagineos-welcome"
 
-cat <<'CODECS_WRAPPER_EOF' > "${OVERLAY_DIR}/usr/local/bin/imagineos-install-codecs"
+cat <<'CODECS_WRAPPER_EOF' > "${OVERLAY_DIR}/usr/bin/imagineos-install-codecs"
 #!/usr/bin/env bash
-exec /usr/local/bin/imagineos-welcome --focus-codecs "$@"
+exec /usr/bin/imagineos-welcome --focus-codecs "$@"
 CODECS_WRAPPER_EOF
-chmod +x "${OVERLAY_DIR}/usr/local/bin/imagineos-install-codecs"
+chmod +x "${OVERLAY_DIR}/usr/bin/imagineos-install-codecs"
 
 cat <<'WELCOME_DESK_EOF' > "${OVERLAY_DIR}/usr/share/applications/imagineos-welcome.desktop"
 [Desktop Entry]
@@ -6222,7 +6241,7 @@ Type=Application
 Name=ImagineOS Welcome & What's New
 GenericName=Welcome & Release Highlights
 Comment=View what's new in ImagineOS and install optional extra media codecs
-Exec=/usr/local/bin/imagineos-welcome
+Exec=/usr/bin/imagineos-welcome
 Icon=imagineos-start
 Terminal=false
 Categories=System;Utility;
@@ -6235,7 +6254,7 @@ Type=Application
 Name=Install Media Codecs
 GenericName=Multimedia Codecs Installer
 Comment=Install optional patented H.264, HEVC, AAC, and VLC multimedia codecs on demand
-Exec=/usr/local/bin/imagineos-install-codecs
+Exec=/usr/bin/imagineos-install-codecs
 Icon=applications-multimedia
 Terminal=false
 Categories=AudioVideo;System;Settings;
@@ -6247,7 +6266,7 @@ cat <<'CODECS_AUTO_EOF' > "${OVERLAY_DIR}/etc/xdg/autostart/imagineos-codecs-fir
 Type=Application
 Name=ImagineOS Welcome & First-Boot Setup
 Comment=Shows What's New highlights and optional extra media codecs setup on first boot or after updates
-Exec=/usr/local/bin/imagineos-welcome --first-boot
+Exec=/usr/bin/imagineos-welcome --first-boot
 Icon=imagineos-start
 Terminal=false
 X-KDE-autostart-phase=2
@@ -6258,7 +6277,7 @@ cat <<'BOOT_OPT_AUTOSTART_EOF' > "${OVERLAY_DIR}/etc/xdg/autostart/imagineos-boo
 Type=Application
 Name=ImagineOS Boot Optimizer Notifier
 Comment=Displays a notice while first-boot or new-hardware boot optimization runs
-Exec=/usr/local/bin/imagineos-boot-opt-notify
+Exec=/usr/bin/imagineos-boot-opt-notify
 Icon=preferences-system-performance
 Terminal=false
 X-KDE-autostart-phase=2
@@ -6398,7 +6417,7 @@ cp "${OVERLAY_DIR}/etc/skel/.config/euro-office/DesktopEditors.conf" "${OVERLAY_
 cp "${OVERLAY_DIR}/etc/skel/.config/euro-office/DesktopEditors.conf" "${OVERLAY_DIR}/etc/skel/.config/onlyoffice/DesktopEditors.conf"
 cp "${OVERLAY_DIR}/etc/skel/.config/euro-office/DesktopEditors.conf" "${OVERLAY_DIR}/etc/skel/.local/share/euro-office/desktopeditors/app.conf"
 
-cat <<'EO_THEME_SCRIPT_EOF' > "${OVERLAY_DIR}/usr/local/sbin/imagineos-theme-euro-office.sh"
+cat <<'EO_THEME_SCRIPT_EOF' > "${OVERLAY_DIR}/usr/sbin/imagineos-theme-euro-office.sh"
 #!/usr/bin/env bash
 set -euo pipefail
 
@@ -6528,7 +6547,7 @@ for css in \
     fi
 done
 EO_THEME_SCRIPT_EOF
-chmod +x "${OVERLAY_DIR}/usr/local/sbin/imagineos-theme-euro-office.sh"
+chmod +x "${OVERLAY_DIR}/usr/sbin/imagineos-theme-euro-office.sh"
 
 cat <<'UPDATER_DESK_EOF' > "${OVERLAY_DIR}/usr/share/applications/imagineos-updater.desktop"
 [Desktop Entry]
@@ -6536,20 +6555,20 @@ Type=Application
 Name=System Updater
 GenericName=Software Updates
 Comment=Check for and install ImagineOS system and Flatpak updates
-Exec=/usr/local/bin/imagineos-updater
+Exec=/usr/bin/imagineos-updater
 Icon=system-software-update
 Terminal=false
 Categories=System;Settings;PackageManager;
 StartupNotify=true
 UPDATER_DESK_EOF
 
-cat <<'UPD_NOTIFY_BIN_EOF' > "${OVERLAY_DIR}/usr/local/bin/imagineos-update-notifier"
+cat <<'UPD_NOTIFY_BIN_EOF' > "${OVERLAY_DIR}/usr/bin/imagineos-update-notifier"
 #!/usr/bin/env bash
 sleep 90
 if ! command -v notify-send >/dev/null 2>&1; then
     exit 0
 fi
-REFRESH_OUT="$(pkexec /usr/local/sbin/imagineos-refresh-repos.sh 2>/dev/null || true)"
+REFRESH_OUT="$(pkexec /usr/sbin/imagineos-refresh-repos.sh 2>/dev/null || true)"
 RPM_COUNT="$(printf '%s\n' "$REFRESH_OUT" | grep -c '^RPM_UPDATE|' || true)"
 FP_SYS="$(printf '%s\n' "$REFRESH_OUT" | grep -c '^FP_SYS_UPDATE|' || true)"
 FP_USR=0
@@ -6565,14 +6584,14 @@ if [ "$TOTAL" -gt 0 ]; then
         "RPM packages: ${RPM_COUNT} | Flatpak apps: ${FP_COUNT}. Click System Updater in the panel to update."
 fi
 UPD_NOTIFY_BIN_EOF
-chmod +x "${OVERLAY_DIR}/usr/local/bin/imagineos-update-notifier"
+chmod +x "${OVERLAY_DIR}/usr/bin/imagineos-update-notifier"
 
 cat <<'UPD_NOTIFY_DESK_EOF' > "${OVERLAY_DIR}/etc/xdg/autostart/imagineos-update-notifier.desktop"
 [Desktop Entry]
 Type=Application
 Name=ImagineOS Update Notifier
 Comment=Checks for available system and Flatpak updates after login
-Exec=/usr/local/bin/imagineos-update-notifier
+Exec=/usr/bin/imagineos-update-notifier
 Icon=system-software-update
 Terminal=false
 X-KDE-autostart-phase=2
@@ -6580,7 +6599,7 @@ UPD_NOTIFY_DESK_EOF
 
 # System-wide Flatpak remotes (boredsquirrel/Flatpak-remotes — strictly above outdated-signatures warning)
 # plus Bazaar, ProtonUp-Qt, and DaVinci Resolve Flatpak meta-installer bundle
-cat <<'FP_SETUP_EOF' > "${OVERLAY_DIR}/usr/local/sbin/imagineos-setup-flatpaks.sh"
+cat <<'FP_SETUP_EOF' > "${OVERLAY_DIR}/usr/sbin/imagineos-setup-flatpaks.sh"
 #!/usr/bin/env bash
 exec >> /var/log/imagineos-flatpaks.log 2>&1
 set -ux
@@ -6641,10 +6660,10 @@ fi
 echo "[!] One or more Flatpak apps did not finish installing; leaving service enabled for retry."
 exit 1
 FP_SETUP_EOF
-chmod +x "${OVERLAY_DIR}/usr/local/sbin/imagineos-setup-flatpaks.sh"
+chmod +x "${OVERLAY_DIR}/usr/sbin/imagineos-setup-flatpaks.sh"
 
 # Unified repository & GPG pre-trust configurator (Core Slowroll + Tier 1, 2 & 3 — Tier 4 excluded)
-cat <<'REPO_CFG_EOF' > "${OVERLAY_DIR}/usr/local/sbin/imagineos-configure-repos.sh"
+cat <<'REPO_CFG_EOF' > "${OVERLAY_DIR}/usr/sbin/imagineos-configure-repos.sh"
 #!/usr/bin/env bash
 set -euo pipefail
 
@@ -6755,8 +6774,8 @@ if [ -d "$GPG_DIR" ]; then
     done
 fi
 REPO_CFG_EOF
-chmod +x "${OVERLAY_DIR}/usr/local/sbin/imagineos-configure-repos.sh"
-"${OVERLAY_DIR}/usr/local/sbin/imagineos-configure-repos.sh" "${OVERLAY_DIR}" --files-only
+chmod +x "${OVERLAY_DIR}/usr/sbin/imagineos-configure-repos.sh"
+"${OVERLAY_DIR}/usr/sbin/imagineos-configure-repos.sh" "${OVERLAY_DIR}" --files-only
 
 # Official libzypp refresh & download speed tuning (drop-in; generous 180s transfer timeout prevents mid-download aborts!)
 mkdir -p "${OVERLAY_DIR}/etc/zypp/zypp.conf.d"
@@ -7320,7 +7339,7 @@ echo "[*] Generating Calamares Live Installer config & ${DISTRO_NAME} branding..
 CAL_DIR="${OVERLAY_DIR}/etc/calamares"
 CAL_BRAND="${CAL_DIR}/branding/${DISTRO_ID}"
 CAL_MOD="${CAL_DIR}/modules"
-mkdir -p "$CAL_BRAND" "$CAL_MOD" "${OVERLAY_DIR}/usr/local/bin"
+mkdir -p "$CAL_BRAND" "$CAL_MOD" "${OVERLAY_DIR}/usr/bin"
 
 cp "${GRUB_BOOT_DIR}/logo.png" "${CAL_BRAND}/logo.png"
 if [[ -n "$IM_CMD" && -f "${SRC_LOGO_ICON:-}" ]]; then
@@ -7684,12 +7703,12 @@ script:
     - "sed -i 's/^SUSE_BTRFS_SNAPSHOT_BOOTING=.*/SUSE_BTRFS_SNAPSHOT_BOOTING=false/' /etc/default/grub 2>/dev/null || true"
     - "rm -f /etc/sddm.conf.d/autologin.conf /etc/sudoers.d/live-user"
     - "userdel -r ${LIVE_USER} 2>/dev/null || true"
-    - "rm -f /usr/local/bin/imagineos-installer /usr/local/sbin/imagineos-calamares-launch /usr/share/applications/imagineos-installer.desktop /usr/share/polkit-1/actions/org.imagineos.calamares.policy /usr/share/polkit-1/rules.d/48-imagineos-calamares-live.rules"
+    - "rm -f /usr/bin/imagineos-installer /usr/sbin/imagineos-calamares-launch /usr/share/applications/imagineos-installer.desktop /usr/share/polkit-1/actions/org.imagineos.calamares.policy /usr/share/polkit-1/rules.d/48-imagineos-calamares-live.rules"
     - "rm -rf /etc/calamares"
     - "rpm -e --nodeps dracut-kiwi-live calamares calamares-branding-upstream calamares-lang 2>/dev/null || true"
 INNER_EOF
 
-cat <<'SB_HELPER_EOF' > "${OVERLAY_DIR}/usr/local/sbin/imagineos-setup-secureboot.sh"
+cat <<'SB_HELPER_EOF' > "${OVERLAY_DIR}/usr/sbin/imagineos-setup-secureboot.sh"
 #!/usr/bin/env bash
 set -uo pipefail
 
@@ -7759,9 +7778,9 @@ if command -v mokutil >/dev/null 2>&1; then
     fi
 fi
 SB_HELPER_EOF
-chmod +x "${OVERLAY_DIR}/usr/local/sbin/imagineos-setup-secureboot.sh"
+chmod +x "${OVERLAY_DIR}/usr/sbin/imagineos-setup-secureboot.sh"
 
-cat <<'NV_HELPER_EOF' > "${OVERLAY_DIR}/usr/local/sbin/imagineos-install-nvidia.sh"
+cat <<'NV_HELPER_EOF' > "${OVERLAY_DIR}/usr/sbin/imagineos-install-nvidia.sh"
 #!/usr/bin/env bash
 set -uo pipefail
 
@@ -7853,8 +7872,8 @@ fi
 if [[ "$RC" -eq 0 || "$RC" -eq 102 || "$RC" -eq 103 ]]; then
     log "[+] NVIDIA driver installation completed (rc=${RC})."
     # Queue Secure Boot MOK certs if UEFI Secure Boot is active
-    if [[ -x /usr/local/sbin/imagineos-setup-secureboot.sh ]]; then
-        /usr/local/sbin/imagineos-setup-secureboot.sh --mok-only >> "$LOG_FILE" 2>&1 || true
+    if [[ -x /usr/sbin/imagineos-setup-secureboot.sh ]]; then
+        /usr/sbin/imagineos-setup-secureboot.sh --mok-only >> "$LOG_FILE" 2>&1 || true
     fi
     exit 0
 fi
@@ -7862,9 +7881,9 @@ fi
 log "[!] NVIDIA driver installation returned exit code ${RC} — see ${LOG_FILE}."
 exit 0
 NV_HELPER_EOF
-chmod +x "${OVERLAY_DIR}/usr/local/sbin/imagineos-install-nvidia.sh"
+chmod +x "${OVERLAY_DIR}/usr/sbin/imagineos-install-nvidia.sh"
 
-cat <<'SEAL_IMM_EOF' > "${OVERLAY_DIR}/usr/local/sbin/imagineos-seal-immutable.sh"
+cat <<'SEAL_IMM_EOF' > "${OVERLAY_DIR}/usr/sbin/imagineos-seal-immutable.sh"
 #!/usr/bin/env bash
 set -uo pipefail
 
@@ -7965,10 +7984,30 @@ if [[ ! -d "${MNT_TOP}/@" ]]; then
     exit 0
 fi
 
-# Create writable sibling subvolumes if Calamares didn't create them
+# Create writable sibling subvolumes if Calamares/YaST didn't create them AND migrate existing contents
+# so pre-installed apps (/opt/helium, /opt/bentopdf, /opt/artcraft, /opt/am-gui, /var/*, etc.) are never masked!
+declare -A SUBVOL_MAP=(
+    ["@var"]="var"
+    ["@home"]="home"
+    ["@opt"]="opt"
+    ["@usr_local"]="usr/local"
+    ["@root"]="root"
+    ["@srv"]="srv"
+)
 for sub in @var @home @opt @usr_local @root @srv; do
+    rel="${SUBVOL_MAP[$sub]}"
+    created=0
     if [[ ! -d "${MNT_TOP}/${sub}" ]]; then
         btrfs subvolume create "${MNT_TOP}/${sub}"
+        created=1
+    fi
+    src_dir="${MNT_TOP}/@/${rel}"
+    dst_dir="${MNT_TOP}/${sub}"
+    if [[ -d "$src_dir" ]] && [[ -n "$(ls -A "$src_dir" 2>/dev/null)" ]]; then
+        if [[ "$created" -eq 1 ]] || [[ -z "$(ls -A "$dst_dir" 2>/dev/null)" ]]; then
+            echo "[*] Migrating /${rel} into writable Btrfs subvolume ${sub}..."
+            rsync --quiet --archive --xattrs --acls "${src_dir}/" "${dst_dir}/" || cp -a "${src_dir}/." "${dst_dir}/" || true
+        fi
     fi
 done
 
@@ -8079,8 +8118,8 @@ fi
 echo "[*] Rebuilding initrd (with 50writable-etc & btrfs) and GRUB inside Snapshot #1..."
 chroot "$SNAP1" /usr/bin/dracut --force --regenerate-all 2>&1 || true
 chroot "$SNAP1" /usr/sbin/grub2-mkconfig -o /boot/grub2/grub.cfg 2>&1 || true
-if [[ -x "${SNAP1}/usr/local/sbin/imagineos-setup-secureboot.sh" ]]; then
-    chroot "$SNAP1" /usr/local/sbin/imagineos-setup-secureboot.sh 2>&1 || true
+if [[ -x "${SNAP1}/usr/sbin/imagineos-setup-secureboot.sh" ]]; then
+    chroot "$SNAP1" /usr/sbin/imagineos-setup-secureboot.sh 2>&1 || true
 fi
 
 # Unmount chroot binds before sealing Snapshot #1 read-only
@@ -8100,9 +8139,9 @@ else
     exit 1
 fi
 SEAL_IMM_EOF
-chmod +x "${OVERLAY_DIR}/usr/local/sbin/imagineos-seal-immutable.sh"
+chmod +x "${OVERLAY_DIR}/usr/sbin/imagineos-seal-immutable.sh"
 
-cat <<'INSTALL_OPTS_EOF' > "${OVERLAY_DIR}/usr/local/bin/imagineos-install-options-gui"
+cat <<'INSTALL_OPTS_EOF' > "${OVERLAY_DIR}/usr/bin/imagineos-install-options-gui"
 #!/usr/bin/env python3
 """Pre-install options dialog for ImagineOS Live Installer (Optional Codecs & NVIDIA Auto-Detection)."""
 import os
@@ -8282,9 +8321,9 @@ if __name__ == "__main__":
     dlg.exec()
     sys.exit(0)
 INSTALL_OPTS_EOF
-chmod +x "${OVERLAY_DIR}/usr/local/bin/imagineos-install-options-gui"
+chmod +x "${OVERLAY_DIR}/usr/bin/imagineos-install-options-gui"
 
-cat <<'IMOS_AI_EOF' > "${OVERLAY_DIR}/usr/local/bin/imos-appimage"
+cat <<'IMOS_AI_EOF' > "${OVERLAY_DIR}/usr/bin/imos-appimage"
 #!/usr/bin/env python3
 """ImagineOS GitHub AppImage Manager — download, register, desktop-integrate, and auto-update AppImages."""
 import hashlib
@@ -8764,9 +8803,9 @@ def main() -> int:
 if __name__ == "__main__":
     sys.exit(main())
 IMOS_AI_EOF
-chmod +x "${OVERLAY_DIR}/usr/local/bin/imos-appimage"
+chmod +x "${OVERLAY_DIR}/usr/bin/imos-appimage"
 
-cat <<'IMOS_CLI_EOF' > "${OVERLAY_DIR}/usr/local/bin/imos"
+cat <<'IMOS_CLI_EOF' > "${OVERLAY_DIR}/usr/bin/imos"
 #!/usr/bin/env bash
 set -uo pipefail
 
@@ -8886,7 +8925,7 @@ case "$CMD" in
         ;;
 
     appimage|ai)
-        exec /usr/local/bin/imos-appimage "$@"
+        exec /usr/bin/imos-appimage "$@"
         ;;
 
     install|in|add)
@@ -8897,7 +8936,7 @@ case "$CMD" in
         # Smart auto-routing for single GitHub/AppImage URL or reverse-DNS Flatpak ID
         if [[ $# -eq 1 ]]; then
             if [[ "$1" =~ ^https?://github\.com/[^/]+/[^/]+ ]] || [[ "$1" =~ \.[Aa]pp[Ii]mage(\?.*)?$ ]]; then
-                exec /usr/local/bin/imos-appimage install "$1"
+                exec /usr/bin/imos-appimage install "$1"
             fi
             if [[ "$1" =~ ^[a-zA-Z0-9_-]+\.[a-zA-Z0-9_-]+\.[a-zA-Z0-9_.-]+$ ]] && [[ ! "$1" =~ \.rpm$ ]]; then
                 echo -e "${PURPLE}[imos]${RESET} Detected Flatpak app ID — installing via Flathub: $1"
@@ -8949,7 +8988,7 @@ case "$CMD" in
         if [[ "$(id -u)" -ne 0 ]]; then
             if command -v imos-appimage >/dev/null 2>&1; then
                 echo -e "${PURPLE}[imos]${RESET} Checking tracked GitHub AppImages for updates..."
-                /usr/local/bin/imos-appimage update || true
+                /usr/bin/imos-appimage update || true
             fi
             if command -v flatpak >/dev/null 2>&1; then
                 echo -e "${PURPLE}[imos]${RESET} Updating user Flatpaks..."
@@ -9057,25 +9096,25 @@ case "$CMD" in
 
     codecs)
         need_root "$CMD" "$@"
-        exec /usr/local/sbin/imagineos-install-codecs.sh "$@"
+        exec /usr/sbin/imagineos-install-codecs.sh "$@"
         ;;
 
     nvidia)
         need_root "$CMD" "$@"
-        exec /usr/local/sbin/imagineos-install-nvidia.sh --force "$@"
+        exec /usr/sbin/imagineos-install-nvidia.sh --force "$@"
         ;;
 
     mok)
         need_root "$CMD" "$@"
-        exec /usr/local/sbin/imagineos-setup-secureboot.sh --mok-only "$@"
+        exec /usr/sbin/imagineos-setup-secureboot.sh --mok-only "$@"
         ;;
 
     welcome)
-        exec /usr/local/bin/imagineos-welcome "$@"
+        exec /usr/bin/imagineos-welcome "$@"
         ;;
 
     updater)
-        exec /usr/local/bin/imagineos-updater "$@"
+        exec /usr/bin/imagineos-updater "$@"
         ;;
 
     sched|scheduler|scx)
@@ -9108,11 +9147,11 @@ case "$CMD" in
             exit 0
         fi
         need_root "$CMD" "$SUB" "$@"
-        exec /usr/local/sbin/imagineos-setup-helper.sh set-scheduler "$SUB"
+        exec /usr/sbin/imagineos-setup-helper.sh set-scheduler "$SUB"
         ;;
 
     bench|benchmark)
-        exec /usr/local/bin/imos-bench "$@"
+        exec /usr/bin/imos-bench "$@"
         ;;
 
     guide)
@@ -9126,9 +9165,9 @@ case "$CMD" in
         ;;
 esac
 IMOS_CLI_EOF
-chmod +x "${OVERLAY_DIR}/usr/local/bin/imos"
+chmod +x "${OVERLAY_DIR}/usr/bin/imos"
 
-cat <<'IMOS_BENCH_EOF' > "${OVERLAY_DIR}/usr/local/bin/imos-bench"
+cat <<'IMOS_BENCH_EOF' > "${OVERLAY_DIR}/usr/bin/imos-bench"
 #!/usr/bin/env python3
 """imos-bench — Reproducible ImagineOS Kernel, Scheduler, CPU, RAM & NVMe Benchmark Suite."""
 import argparse
@@ -9458,7 +9497,7 @@ def main() -> int:
 if __name__ == "__main__":
     sys.exit(main())
 IMOS_BENCH_EOF
-chmod +x "${OVERLAY_DIR}/usr/local/bin/imos-bench"
+chmod +x "${OVERLAY_DIR}/usr/bin/imos-bench"
 
 
 mkdir -p "${OVERLAY_DIR}/usr/share/imagineos/docs" "${OVERLAY_DIR}/etc/skel/Documents"
@@ -9671,13 +9710,13 @@ cat <<INNER_EOF > "${CAL_MOD}/shellprocess_post_install.conf"
 dontChroot: false
 timeout: 600
 script:
-    - "if [ -f /run/imagineos-install-opts.env ]; then . /run/imagineos-install-opts.env; [ \"\${INSTALL_NVIDIA:-0}\" = 1 ] && /usr/local/sbin/imagineos-install-nvidia.sh --in-installer || true; [ \"\${INSTALL_CODECS:-0}\" = 1 ] && /usr/local/sbin/imagineos-install-codecs.sh --in-installer || true; fi"
-    - "/usr/local/sbin/imagineos-hardware-tuning.sh || true"
-    - "if [ -f /etc/imagineos-immutable-live ]; then /usr/local/sbin/imagineos-seal-immutable.sh || true; else sed -i 's/^SUSE_BTRFS_SNAPSHOT_BOOTING=.*/SUSE_BTRFS_SNAPSHOT_BOOTING=false/' /etc/default/grub 2>/dev/null || true; grub2-mkconfig -o /boot/grub2/grub.cfg || true; /usr/local/sbin/imagineos-setup-secureboot.sh || true; fi"
+    - "if [ -f /run/imagineos-install-opts.env ]; then . /run/imagineos-install-opts.env; [ \"\${INSTALL_NVIDIA:-0}\" = 1 ] && /usr/sbin/imagineos-install-nvidia.sh --in-installer || true; [ \"\${INSTALL_CODECS:-0}\" = 1 ] && /usr/sbin/imagineos-install-codecs.sh --in-installer || true; fi"
+    - "/usr/sbin/imagineos-hardware-tuning.sh || true"
+    - "if [ -f /etc/imagineos-immutable-live ]; then /usr/sbin/imagineos-seal-immutable.sh || true; else sed -i 's/^SUSE_BTRFS_SNAPSHOT_BOOTING=.*/SUSE_BTRFS_SNAPSHOT_BOOTING=false/' /etc/default/grub 2>/dev/null || true; grub2-mkconfig -o /boot/grub2/grub.cfg || true; /usr/sbin/imagineos-setup-secureboot.sh || true; fi"
     - "touch /.autorelabel"
 INNER_EOF
 
-cat <<'CAL_ROOT_EOF' > "${OVERLAY_DIR}/usr/local/sbin/imagineos-calamares-launch"
+cat <<'CAL_ROOT_EOF' > "${OVERLAY_DIR}/usr/sbin/imagineos-calamares-launch"
 #!/usr/bin/env bash
 set -euo pipefail
 
@@ -9724,12 +9763,12 @@ if [[ -n "${DISPLAY:-}" ]]; then
     export QT_QPA_PLATFORM=xcb
 fi
 export QT_AUTO_SCREEN_SCALE_FACTOR=1
-if [[ -x /usr/local/bin/imagineos-install-options-gui && -n "${DISPLAY:-}" ]]; then
-    /usr/local/bin/imagineos-install-options-gui || true
+if [[ -x /usr/bin/imagineos-install-options-gui && -n "${DISPLAY:-}" ]]; then
+    /usr/bin/imagineos-install-options-gui || true
 fi
 exec /usr/bin/calamares "$@"
 CAL_ROOT_EOF
-chmod +x "${OVERLAY_DIR}/usr/local/sbin/imagineos-calamares-launch"
+chmod +x "${OVERLAY_DIR}/usr/sbin/imagineos-calamares-launch"
 
 cat <<'CAL_POL_EOF' > "${OVERLAY_DIR}/usr/share/polkit-1/actions/org.imagineos.calamares.policy"
 <?xml version="1.0" encoding="UTF-8"?>
@@ -9747,7 +9786,7 @@ cat <<'CAL_POL_EOF' > "${OVERLAY_DIR}/usr/share/polkit-1/actions/org.imagineos.c
       <allow_inactive>yes</allow_inactive>
       <allow_active>yes</allow_active>
     </defaults>
-    <annotate key="org.freedesktop.policykit.exec.path">/usr/local/sbin/imagineos-calamares-launch</annotate>
+    <annotate key="org.freedesktop.policykit.exec.path">/usr/sbin/imagineos-calamares-launch</annotate>
     <annotate key="org.freedesktop.policykit.exec.allow_gui">true</annotate>
   </action>
 </policyconfig>
@@ -9763,7 +9802,7 @@ polkit.addRule(function(action, subject) {
 });
 CAL_RULES_EOF
 
-cat <<'LAUNCHER_EOF' > "${OVERLAY_DIR}/usr/local/bin/imagineos-installer"
+cat <<'LAUNCHER_EOF' > "${OVERLAY_DIR}/usr/bin/imagineos-installer"
 #!/usr/bin/env bash
 set -euo pipefail
 
@@ -9772,9 +9811,9 @@ if command -v xhost >/dev/null 2>&1; then
     xhost +si:localuser:root >/dev/null 2>&1 || true
 fi
 
-exec pkexec /usr/local/sbin/imagineos-calamares-launch "$@"
+exec pkexec /usr/sbin/imagineos-calamares-launch "$@"
 LAUNCHER_EOF
-chmod +x "${OVERLAY_DIR}/usr/local/bin/imagineos-installer"
+chmod +x "${OVERLAY_DIR}/usr/bin/imagineos-installer"
 
 mkdir -p "${OVERLAY_DIR}/usr/share/applications"
 cat <<INNER_EOF > "${OVERLAY_DIR}/usr/share/applications/imagineos-installer.desktop"
@@ -9784,7 +9823,7 @@ Version=1.0
 Name=Install ${DISTRO_NAME}
 GenericName=System Installer
 Comment=Install ${DISTRO_NAME} ${DISTRO_VERSION} to your disk
-Exec=/usr/local/bin/imagineos-installer
+Exec=/usr/bin/imagineos-installer
 Icon=distributor-logo
 Terminal=false
 Categories=System;
@@ -10018,7 +10057,7 @@ IMAGINEOS_GRUB_DISTRIBUTOR="${DISTRO_NAME} ${DISTRO_VERSION}"
 IMAGINEOS_GRUB_THEME="/boot/grub2/themes/${DISTRO_ID}/theme.txt"
 GRUB_VAULT_EOF
 
-cat <<'REAPPLY_BRAND_EOF' > "${OVERLAY_DIR}/usr/local/sbin/imagineos-reapply-branding.sh"
+cat <<'REAPPLY_BRAND_EOF' > "${OVERLAY_DIR}/usr/sbin/imagineos-reapply-branding.sh"
 #!/usr/bin/env bash
 # Idempotent, sub-second ImagineOS branding guard.
 # Restores ImagineOS identity, logos, wallpapers, SDDM, Plymouth, GRUB, YaST2, Cockpit, and Euro-Office
@@ -10234,8 +10273,8 @@ for _rf in /etc/zypp/repos.d/*.repo; do
 done
 
 # 9. Euro-Office Purple Dark Theme
-if [[ -x /usr/local/sbin/imagineos-theme-euro-office.sh ]]; then
-    /usr/local/sbin/imagineos-theme-euro-office.sh >/dev/null 2>&1 || true
+if [[ -x /usr/sbin/imagineos-theme-euro-office.sh ]]; then
+    /usr/sbin/imagineos-theme-euro-office.sh >/dev/null 2>&1 || true
 fi
 
 # Restore SELinux labels if enabled (fast, targeted)
@@ -10262,7 +10301,7 @@ if command -v restorecon >/dev/null 2>&1 && selinuxenabled 2>/dev/null; then
 fi
 exit 0
 REAPPLY_BRAND_EOF
-chmod +x "${OVERLAY_DIR}/usr/local/sbin/imagineos-reapply-branding.sh"
+chmod +x "${OVERLAY_DIR}/usr/sbin/imagineos-reapply-branding.sh"
 
 # Native libzypp commit plugin: fires automatically at the end of EVERY zypper / Myrlyn / System Updater transaction!
 mkdir -p "${OVERLAY_DIR}/usr/lib/zypp/plugins/commit"
@@ -10293,7 +10332,7 @@ def main() -> int:
         buf.clear()
         cmd = frame.splitlines()[0].strip().split()[0] if frame.strip() else ""
         if cmd == "COMMITEND":
-            guard = "/usr/local/sbin/imagineos-reapply-branding.sh"
+            guard = "/usr/sbin/imagineos-reapply-branding.sh"
             if os.path.isfile(guard) and os.access(guard, os.X_OK):
                 try:
                     subprocess.run([guard], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=30)
@@ -10316,8 +10355,8 @@ chmod +x "${OVERLAY_DIR}/usr/lib/zypp/plugins/commit/imagineos-branding-guard"
 # Repack branding-overlay.tar.gz so installed systems get the custom ImagineOS Plymouth boot logo
 tar --owner=0 --group=0 \
     --exclude='./etc/calamares' \
-    --exclude='./usr/local/bin/imagineos-installer' \
-    --exclude='./usr/local/sbin/imagineos-calamares-launch' \
+    --exclude='./usr/bin/imagineos-installer' \
+    --exclude='./usr/sbin/imagineos-calamares-launch' \
     --exclude='./usr/share/applications/imagineos-installer.desktop' \
     --exclude='./usr/share/polkit-1/actions/org.imagineos.calamares.policy' \
     --exclude='./usr/share/polkit-1/rules.d/48-imagineos-calamares-live.rules' \

@@ -87,10 +87,10 @@ build_pkg "imagineos-updater" \
     "ImagineOS Qt6 System Updater with Myrlyn-style repo refresh and conflict resolver" \
     "Requires: python313-PyQt6, pkexec, polkit, zypper" \
     "" "" \
-    "usr/local/bin/imagineos-updater" \
-    "usr/local/bin/imagineos-update-notifier" \
-    "usr/local/sbin/imagineos-refresh-repos.sh" \
-    "usr/local/sbin/imagineos-apply-updates.sh" \
+    "usr/bin/imagineos-updater" \
+    "usr/bin/imagineos-update-notifier" \
+    "usr/sbin/imagineos-refresh-repos.sh" \
+    "usr/sbin/imagineos-apply-updates.sh" \
     "usr/share/applications/imagineos-updater.desktop" \
     "etc/xdg/autostart/imagineos-update-notifier.desktop" \
     "usr/share/polkit-1/actions/org.imagineos.updater.policy" \
@@ -110,15 +110,15 @@ if [ -d /run/systemd/system ]; then
     udevadm control --reload >/dev/null 2>&1 || true
     modprobe ntsync >/dev/null 2>&1 || true
     (systemd-detect-virt 2>/dev/null | grep -qi oracle) || systemctl reset-failed vboxadd-service.service >/dev/null 2>&1 || true
-    [ -x /usr/local/sbin/imagineos-hardware-tuning.sh ] && /usr/local/sbin/imagineos-hardware-tuning.sh >/dev/null 2>&1 || true
+    [ -x /usr/sbin/imagineos-hardware-tuning.sh ] && /usr/sbin/imagineos-hardware-tuning.sh >/dev/null 2>&1 || true
 fi
 " "" \
     "etc/systemd/system/vboxadd-service.service.d/10-virtualbox-only.conf" \
     "etc/systemd/user/app-vboxclient@autostart.service.d/10-virtualbox-only.conf" \
-    "usr/local/sbin/imagineos-boot-optimizer.sh" \
-    "usr/local/sbin/imagineos-hardware-tuning.sh" \
-    "usr/local/sbin/imagineos-setup-secureboot.sh" \
-    "usr/local/bin/imagineos-boot-opt-notify" \
+    "usr/sbin/imagineos-boot-optimizer.sh" \
+    "usr/sbin/imagineos-hardware-tuning.sh" \
+    "usr/sbin/imagineos-setup-secureboot.sh" \
+    "usr/bin/imagineos-boot-opt-notify" \
     "etc/systemd/system/imagineos-boot-optimizer.service" \
     "etc/systemd/journald.conf.d/10-imagineos-fastboot.conf" \
     "etc/xdg/autostart/imagineos-boot-opt-notify.desktop" \
@@ -144,8 +144,8 @@ fi
     "etc/zypp/repos.d" \
     "etc/zypp/zypp.conf.d/10-imagineos-speed.conf" \
     "etc/pki/imagineos-gpg" \
-    "usr/local/sbin/imagineos-configure-repos.sh" \
-    "usr/local/sbin/imagineos-bg-repo-refresh.sh" \
+    "usr/sbin/imagineos-configure-repos.sh" \
+    "usr/sbin/imagineos-bg-repo-refresh.sh" \
     "etc/systemd/system/imagineos-repo-refresh.service" \
     "etc/systemd/system/imagineos-repo-refresh.timer"
 
@@ -153,36 +153,36 @@ build_pkg "imagineos-tools" \
     "ImagineOS Desktop Launchers and App Helpers (Cockpit PWA, BentoPDF, AM-GUI, Bazaar)" \
     "Requires: python3" \
     "" "" \
-    "usr/local/bin/imagineos-bentopdf" \
-    "usr/local/bin/imagineos-artcraft" \
-    "usr/local/bin/imagineos-cockpit" \
-    "usr/local/bin/imagineos-am-gui" \
-    "usr/local/bin/imagineos-bazaar" \
-    "usr/local/bin/imagineos-appimagepool" \
-    "usr/local/sbin/imagineos-setup-amgui.sh" \
-    "usr/local/sbin/imagineos-theme-euro-office.sh" \
+    "usr/bin/imagineos-bentopdf" \
+    "usr/bin/imagineos-artcraft" \
+    "usr/bin/imagineos-cockpit" \
+    "usr/bin/imagineos-am-gui" \
+    "usr/bin/imagineos-bazaar" \
+    "usr/bin/imagineos-appimagepool" \
+    "usr/sbin/imagineos-setup-amgui.sh" \
+    "usr/sbin/imagineos-theme-euro-office.sh" \
     "usr/share/applications/bentopdf.desktop" \
     "usr/share/applications/artcraft-launcher.desktop" \
     "usr/share/applications/imagineos-cockpit.desktop" \
     "usr/share/plasma/systemsettings/externalmodules/imagineos-cockpit-systemsettings.desktop" \
     "usr/share/applications/io.github.prateekmedia.appimagepool.desktop" \
     "usr/share/applications/am-gui.desktop" \
-    "usr/local/bin/imagineos-welcome" \
-    "usr/local/bin/imagineos-install-codecs" \
-    "usr/local/sbin/imagineos-install-codecs.sh" \
+    "usr/bin/imagineos-welcome" \
+    "usr/bin/imagineos-install-codecs" \
+    "usr/sbin/imagineos-install-codecs.sh" \
     "usr/share/imagineos/changelog.json" \
     "usr/share/applications/imagineos-welcome.desktop" \
     "usr/share/applications/imagineos-install-codecs.desktop" \
     "etc/xdg/autostart/imagineos-codecs-firstboot.desktop" \
     "usr/share/polkit-1/actions/org.imagineos.codecs.policy" \
-    "usr/local/sbin/imagineos-setup-helper.sh" \
+    "usr/sbin/imagineos-setup-helper.sh" \
     "usr/share/polkit-1/actions/org.imagineos.setup.policy" \
-    "usr/local/sbin/imagineos-install-nvidia.sh" \
-    "usr/local/sbin/imagineos-seal-immutable.sh" \
-    "usr/local/bin/imagineos-install-options-gui" \
-    "usr/local/bin/imos" \
-    "usr/local/bin/imos-appimage" \
-    "usr/local/bin/imos-bench" \
+    "usr/sbin/imagineos-install-nvidia.sh" \
+    "usr/sbin/imagineos-seal-immutable.sh" \
+    "usr/bin/imagineos-install-options-gui" \
+    "usr/bin/imos" \
+    "usr/bin/imos-appimage" \
+    "usr/bin/imos-bench" \
     "usr/share/imagineos/docs/imagineos-guide.html" \
     "usr/share/applications/imagineos-guide.desktop"
 
@@ -190,7 +190,7 @@ build_pkg "imagineos-branding-themes" \
     "ImagineOS Purple Dark System Themes & Permanent Branding Guard (OS Identity, SDDM, Plymouth, GRUB, YaST2, Cockpit, Browsers, Euro-Office)" \
     "Requires: imagineos-tools, firewalld, systemd-resolved" \
     "%post
-[ -x /usr/local/sbin/imagineos-reapply-branding.sh ] && /usr/local/sbin/imagineos-reapply-branding.sh >/dev/null 2>&1 || true
+[ -x /usr/sbin/imagineos-reapply-branding.sh ] && /usr/sbin/imagineos-reapply-branding.sh >/dev/null 2>&1 || true
 systemctl enable firewalld.service systemd-resolved.service >/dev/null 2>&1 || true
 systemctl disable rustdesk.service >/dev/null 2>&1 || true
 if [ -d /run/systemd/system ]; then
@@ -207,10 +207,10 @@ if [ -d /run/systemd/system ]; then
 fi
 " \
     "%triggerin -- openSUSE-release, branding-openSUSE, distribution-logos-openSUSE-Tumbleweed, distribution-logos-openSUSE-Slowroll, distribution-logos-openSUSE-Aeon, grub2-branding-openSUSE, grub2-branding-upstream, plymouth-branding-openSUSE, plymouth-branding-upstream, sddm-qt6, sddm-branding-openSUSE, sddm-qt6-branding-openSUSE, plasma6-sddm-theme-openSUSE, wallpaper-branding-openSUSE, desktop-data-openSUSE, yast2-theme, yast2-qt-branding-openSUSE, yast2-network, cockpit-ws, euro-office-euro-office
-[ -x /usr/local/sbin/imagineos-reapply-branding.sh ] && /usr/local/sbin/imagineos-reapply-branding.sh >/dev/null 2>&1 || true
+[ -x /usr/sbin/imagineos-reapply-branding.sh ] && /usr/sbin/imagineos-reapply-branding.sh >/dev/null 2>&1 || true
 " \
     "usr/share/imagineos/branding" \
-    "usr/local/sbin/imagineos-reapply-branding.sh" \
+    "usr/sbin/imagineos-reapply-branding.sh" \
     "usr/lib/zypp/plugins/commit/imagineos-branding-guard" \
     "etc/sddm.conf.d/zz-99-imagineos.conf" \
     "etc/xdg/kscreenlockerrc" \

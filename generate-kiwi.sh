@@ -272,8 +272,8 @@ test -f /etc/remix-branding.env && . /etc/remix-branding.env
 echo "Configure Live image: [\${DISTRO_NAME:-ImagineOS} \${DISTRO_VERSION:-}]..."
 
 # 1. Configure ALL 43 pre-trusted Core + Tier 1-3 repositories & import GPG keys so Myrlyn & zypper never prompt
-if [ -x /usr/local/sbin/imagineos-configure-repos.sh ]; then
-    /usr/local/sbin/imagineos-configure-repos.sh / || true
+if [ -x /usr/sbin/imagineos-configure-repos.sh ]; then
+    /usr/sbin/imagineos-configure-repos.sh / || true
 fi
 
 # 1b. Explicitly remove & lock Firefox, LibreOffice, OnlyOffice, and Discover
@@ -288,7 +288,7 @@ if [ ! -s "\$EURO_RPM" ]; then
 fi
 # OpenSUSE runtime libraries are installed by config.xml; --nodeps bypasses Fedora package names
 rpm -Uvh --nodeps --nosignature "\$EURO_RPM"
-[ -x /usr/local/sbin/imagineos-theme-euro-office.sh ] && /usr/local/sbin/imagineos-theme-euro-office.sh || true
+[ -x /usr/sbin/imagineos-theme-euro-office.sh ] && /usr/sbin/imagineos-theme-euro-office.sh || true
 
 # 3. Install Helium Browser into /opt/helium (from staged cache or GitHub fallback)
 HELIUM_TAR="/tmp/imagineos-extras/helium-linux.tar.xz"
@@ -328,14 +328,14 @@ if [ -s /tmp/imagineos-extras/artcraft-launcher.AppImage ]; then
 fi
 if [ -s /tmp/imagineos-extras/am-gui.AppImage ]; then
     install -Dm755 /tmp/imagineos-extras/am-gui.AppImage /opt/appimages/AM-GUI.AppImage
-    [ -x /usr/local/sbin/imagineos-setup-amgui.sh ] && /usr/local/sbin/imagineos-setup-amgui.sh /opt/appimages/AM-GUI.AppImage || true
+    [ -x /usr/sbin/imagineos-setup-amgui.sh ] && /usr/sbin/imagineos-setup-amgui.sh /opt/appimages/AM-GUI.AppImage || true
 fi
 if [ -s /tmp/imagineos-extras/am-cli.tar.gz ]; then
-    rm -rf /opt/am /usr/local/bin/am /usr/local/bin/appman
+    rm -rf /opt/am /usr/bin/am /usr/bin/appman
     AM_TMP="\$(mktemp -d)"
     tar -xzf /tmp/imagineos-extras/am-cli.tar.gz --strip-components=1 -C "\$AM_TMP" || true
     if [ -s "\$AM_TMP/APP-MANAGER" ]; then
-        install -Dm755 "\$AM_TMP/APP-MANAGER" /usr/local/bin/appman
+        install -Dm755 "\$AM_TMP/APP-MANAGER" /usr/bin/appman
         mkdir -p /etc/skel/Applications/appman/modules
         cp -a "\$AM_TMP/modules/." /etc/skel/Applications/appman/modules/ 2>/dev/null || true
         chmod +x /etc/skel/Applications/appman/modules/*.am 2>/dev/null || true
@@ -377,8 +377,8 @@ fi
 rm -rf /tmp/imagineos-extras
 
 # 4. Configure verified Flatpak remotes & install Bazaar, ProtonUp-Qt, and DaVinci Resolve Flatpak
-if [ -x /usr/local/sbin/imagineos-setup-flatpaks.sh ]; then
-    /usr/local/sbin/imagineos-setup-flatpaks.sh || true
+if [ -x /usr/sbin/imagineos-setup-flatpaks.sh ]; then
+    /usr/sbin/imagineos-setup-flatpaks.sh || true
 fi
 
 # 5. Default browser & desktop caches
@@ -532,7 +532,7 @@ fi
 zypper --non-interactive mr -e packman-slowroll >/dev/null 2>&1 || true
 
 # 10. Lock in ImagineOS branding from vault & enable systemd-resolved stub symlink (after all build network calls!)
-[ -x /usr/local/sbin/imagineos-reapply-branding.sh ] && /usr/local/sbin/imagineos-reapply-branding.sh || true
+[ -x /usr/sbin/imagineos-reapply-branding.sh ] && /usr/sbin/imagineos-reapply-branding.sh || true
 ln -sfn /run/systemd/resolve/stub-resolv.conf /etc/resolv.conf
 
 exit 0
