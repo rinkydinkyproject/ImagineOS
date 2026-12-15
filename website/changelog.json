@@ -2,10 +2,10 @@
   "updated_at": "2026-12-14",
   "releases": [
     {
-      "version": "0.9-2026.12.14",
+      "version": "0.9-2026.12.14-1607",
       "date": "2026-12-14",
-      "status": "Staging Synced 4-ISO Release (Rolling + Immutable)",
-      "badge": "upcoming",
+      "status": "Latest Published Release",
+      "badge": "latest",
       "summary": "Synced Rolling Slowroll + Immutable Atomic Btrfs release introducing the CachyOS-class sched_ext/ananicy-cpp/THP/NVMe performance stack, hardware-selective AMD Zen C-state boost logic, unified imos CLI + GitHub AppImage tracker, and reproducible imos bench suite.",
       "highlights": [
         {
@@ -35,13 +35,14 @@
         "Updated Welcome -> Quick Setup with live CPU Scheduler (sched_ext) switching and 1-click benchmark launcher.",
         "System Updater GUI now takes immediate priority over background metadata refresh and streams live lock holder progress if another zypper transaction is running.",
         "Added Cockpit ('System Settings (Cockpit)') and YaST directly into KDE Plasma 6 System Settings."
-      ]
+      ],
+      "release_url": "https://github.com/rinkydinkyproject/ImagineOS/releases/tag/v0.9-2026.12.14-1607"
     },
     {
       "version": "0.9-2026.12.13-1907",
       "date": "2026-12-13",
-      "status": "Latest Published Release",
-      "badge": "latest",
+      "status": "Published Release",
+      "badge": "archive",
       "release_url": "https://github.com/rinkydinkyproject/ImagineOS/releases/tag/v0.9-2026.12.13-1907",
       "archive_url": "https://archive.org/details/imagineos-0-9-2026-12-13-1907",
       "summary": "Verified ImagineOS 0.9-2026.12.13-1907 DVD-USB and Live + Calamares release.",
