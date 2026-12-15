@@ -171,7 +171,7 @@ if [[ "$FROM_EXISTING" -eq 0 ]]; then
     if [[ "$WANT_IMM_DVD" -eq 1 ]]; then
         echo "[*] Building Immutable DVD-USB Installer ISO (${DISTRO_VERSION})..."
         "${PROJECT_DIR}/build-dvd-immutable.sh"
-        IMM_DVD_ISO="${PROJECT_DIR}/out-dvd-remaster/${DISTRO_NAME}-Immutable-${DISTRO_VERSION}-DVD-USB-x86_64.iso"
+        IMM_DVD_ISO="${PROJECT_DIR}/out-dvd-immutable/${DISTRO_NAME}-Immutable-${DISTRO_VERSION}-DVD-USB-x86_64.iso"
     fi
     if [[ "$WANT_IMM_LIVE" -eq 1 ]]; then
         echo "[*] Building Immutable Live + Calamares ISO (${DISTRO_VERSION})..."
@@ -186,7 +186,7 @@ else
         LIVE_ISO="$(ls -1t "${PROJECT_DIR}/out-kiwi-live/${DISTRO_NAME}-"[0-9]*-Live*.iso 2>/dev/null | head -n 1 || true)"
     fi
     if [[ "$WANT_IMM_DVD" -eq 1 ]]; then
-        IMM_DVD_ISO="$(ls -1t "${PROJECT_DIR}/out-dvd-remaster/${DISTRO_NAME}-Immutable-"*-DVD*.iso 2>/dev/null | head -n 1 || true)"
+        IMM_DVD_ISO="$(ls -1t "${PROJECT_DIR}/out-dvd-immutable/${DISTRO_NAME}-Immutable-"*-DVD*.iso 2>/dev/null | head -n 1 || true)"
     fi
     if [[ "$WANT_IMM_LIVE" -eq 1 ]]; then
         IMM_LIVE_ISO="$(ls -1t "${PROJECT_DIR}/out-kiwi-immutable/${DISTRO_NAME}-Immutable-"*-Live*.iso 2>/dev/null | head -n 1 || true)"
