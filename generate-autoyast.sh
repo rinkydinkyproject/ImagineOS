@@ -230,7 +230,7 @@ chmod 700 "\${STAGE_DIR}"
 
 # Stage inst-sys resolv.conf (if live DHCP DNS is up) so optional in-installer Codecs/NVIDIA work inside chroot
 if [ -s /etc/resolv.conf ] && ! grep -q "127.0.0.53" /etc/resolv.conf 2>/dev/null; then
-    cp -f /etc/resolv.conf "${STAGE_DIR}/instsys-resolv.conf" 2>/dev/null || true
+    cp -f /etc/resolv.conf "\${STAGE_DIR}/instsys-resolv.conf" 2>/dev/null || true
 fi
 
 # Stage user creation answers captured by YaST ask-list (strictly 600, wiped after chroot setup)
