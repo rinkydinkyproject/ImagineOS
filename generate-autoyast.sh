@@ -642,6 +642,9 @@ if [ -f "\${STAGE_DIR}/imagineos_opt_codecs" ] && grep -qiE '^(true|yes|1)$' "\$
     [ -x /usr/sbin/imagineos-install-codecs.sh ] && /usr/sbin/imagineos-install-codecs.sh --in-installer || true
 fi
 
+# 10c2. Sanitize any Ventoy/installer kernel args (e.g. rdinit=/vtoy/vtoy) & apply hardware tuning before sealing
+[ -x /usr/sbin/imagineos-hardware-tuning.sh ] && /usr/sbin/imagineos-hardware-tuning.sh || true
+
 # 10d. If building ImagineOS Immutable, set edition identity & seal read-only Btrfs Snapper root
 if [ "${IMAGINEOS_IMMUTABLE:-0}" = "1" ]; then
     printf 'IMAGINEOS_EDITION="immutable"\n' > /etc/imagineos-immutable

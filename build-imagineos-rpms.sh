@@ -126,7 +126,8 @@ fi
     "etc/modules-load.d/imagineos-ntsync.conf" \
     "etc/udev/rules.d/60-imagineos-ntsync.rules" \
     "etc/udev/rules.d/60-imagineos-iosched.rules" \
-    "etc/tmpfiles.d/imagineos-kernel-tuning.conf"
+    "etc/tmpfiles.d/imagineos-kernel-tuning.conf" \
+    "usr/lib/systemd/system-sleep/imagineos-broadcom-wl-resume.sh"
 
 build_pkg "imagineos-repos" \
     "ImagineOS Official & Curated 3rd-Party Slowroll Repositories and GPG Keys" \

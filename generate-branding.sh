@@ -489,6 +489,7 @@ mkdir -p "${OVERLAY_DIR}/usr/share/pixmaps" \
          "${OVERLAY_DIR}/etc/sysctl.d" \
          "${OVERLAY_DIR}/etc/systemd" \
          "${OVERLAY_DIR}/etc/udev/rules.d" \
+         "${OVERLAY_DIR}/usr/lib/systemd/system-sleep" \
          "${OVERLAY_DIR}/etc/xdg/autostart" \
          "${OVERLAY_DIR}/etc/pki/imagineos-gpg" \
          "${OVERLAY_DIR}/etc/sudoers.d"
@@ -3768,6 +3769,22 @@ cat <<'RESOLVED_ORDER_EOF' > "${OVERLAY_DIR}/etc/systemd/system/systemd-resolved
 After=local-fs.target
 RESOLVED_ORDER_EOF
 
+# Reload Broadcom proprietary wl Wi-Fi driver after suspend/resume (fixes MacBookAir/Pro BCM4360 Wi-Fi drop after lid close)
+cat <<'BCMWL_SLEEP_EOF' > "${OVERLAY_DIR}/usr/lib/systemd/system-sleep/imagineos-broadcom-wl-resume.sh"
+#!/usr/bin/env bash
+case "${1:-}" in
+    post)
+        if grep -qw "^wl" /proc/modules 2>/dev/null; then
+            modprobe -r wl 2>/dev/null || true
+            sleep 0.5
+            modprobe wl 2>/dev/null || true
+        fi
+        ;;
+esac
+exit 0
+BCMWL_SLEEP_EOF
+chmod +x "${OVERLAY_DIR}/usr/lib/systemd/system-sleep/imagineos-broadcom-wl-resume.sh"
+
 # Only run VirtualBox Guest Additions service inside Oracle VirtualBox VMs (clean 0 failures on bare metal/KVM)
 cat <<'VBOX_COND_EOF' > "${OVERLAY_DIR}/etc/systemd/system/vboxadd-service.service.d/10-virtualbox-only.conf"
 [Unit]
@@ -3982,47 +3999,114 @@ if [ "$IS_VM" -eq 0 ]; then
     fi
 fi
 
-# Safely update GRUB_CMDLINE_LINUX_DEFAULT (idempotent add + hardware-selective strip)
-CHANGED=0
-CURRENT_LINE="$(grep '^GRUB_CMDLINE_LINUX_DEFAULT=' "$GRUB_FILE" | tail -n 1 || true)"
-for rkey in "${REMOVE_KEYS[@]}"; do
-    if grep -qw "$rkey" <<< "$CURRENT_LINE"; then
-        CURRENT_LINE="$(python3 - "$CURRENT_LINE" "$rkey" <<'PYGRUB_RM'
-import re, sys
-line, key = sys.argv[1], sys.argv[2]
-m = re.match(r'^(GRUB_CMDLINE_LINUX_DEFAULT=)(["\x27]?)(.*?)(\2)$', line)
-if not m:
-    print(line)
-else:
-    prefix, q, body, _ = m.groups()
-    toks = [t for t in body.split() if t != key and not t.startswith(key + "=")]
-    print(f"{prefix}{q}{' '.join(toks)}{q}")
-PYGRUB_RM
-)"
-        CHANGED=1
-    fi
-done
-for param in "${EXTRA_PARAMS[@]}"; do
-    key="${param%%=*}"
-    if ! grep -qw "$key" <<< "$CURRENT_LINE"; then
-        CURRENT_LINE="$(python3 - "$CURRENT_LINE" "$param" <<'PYGRUB'
-import sys
-line, param = sys.argv[1], sys.argv[2]
-if line.endswith('"'):
-    print(line[:-1].rstrip() + " " + param + '"')
-elif line.endswith("'"):
-    print(line[:-1].rstrip() + " " + param + "'")
-else:
-    print(line + " " + param)
-PYGRUB
-)"
-        CHANGED=1
-    fi
-done
+# Always strip Ventoy / live-media / installer-only args that Calamares or YaST can copy from /proc/cmdline
+# (fixes fatal "check access for rdinit=/vtoy/vtoy failed: -2" kernel panic after Ventoy Live installs!)
+REMOVE_KEYS+=(
+    "rdinit"
+    "iso-scan/filename"
+    "rd.live.image"
+    "rd.live.overlay"
+    "rd.live.ram"
+    "rd.live.squashimg"
+    "rd.live.dir"
+    "vtoy"
+    "autoyast"
+    "self_update"
+    "insecure"
+)
 
-if [ "$CHANGED" -eq 1 ] && [ -n "$CURRENT_LINE" ]; then
-    sed -i '/^GRUB_CMDLINE_LINUX_DEFAULT=/d' "$GRUB_FILE"
-    printf '%s\n' "$CURRENT_LINE" >> "$GRUB_FILE"
+# Apple MacBook / Mac hardware support (mbpfan + applesmc only enabled on genuine Apple hardware)
+SYS_VENDOR="$(cat /sys/class/dmi/id/sys_vendor 2>/dev/null || true)"
+if grep -qi '^Apple' <<< "$SYS_VENDOR"; then
+    mkdir -p /etc/modules-load.d
+    printf 'applesmc\ncoretemp\n' > /etc/modules-load.d/imagineos-apple.conf
+    if [ -f /usr/lib/systemd/system/mbpfan.service ]; then
+        if [ -d /run/systemd/system ]; then
+            modprobe applesmc 2>/dev/null || true
+            modprobe coretemp 2>/dev/null || true
+            systemctl enable --now mbpfan.service >/dev/null 2>&1 || true
+        else
+            systemctl enable mbpfan.service >/dev/null 2>&1 || true
+        fi
+    fi
+else
+    rm -f /etc/modules-load.d/imagineos-apple.conf 2>/dev/null || true
+    if [ -f /usr/lib/systemd/system/mbpfan.service ]; then
+        systemctl disable mbpfan.service >/dev/null 2>&1 || true
+    fi
+fi
+
+# Low-RAM (< 6 GiB, e.g. older 4 GB laptops/MacBook Airs) Transparent Huge Pages memory guard
+MEM_KB="$(awk '/^MemTotal:/ {print $2; exit}' /proc/meminfo 2>/dev/null || echo 0)"
+if [ "${MEM_KB:-0}" -gt 0 ] && [ "${MEM_KB:-0}" -lt 6291456 ]; then
+    mkdir -p /etc/tmpfiles.d
+    printf 'w /sys/kernel/mm/transparent_hugepage/enabled - - - - madvise\n' > /etc/tmpfiles.d/99-imagineos-lowram-thp.conf
+    [ -w /sys/kernel/mm/transparent_hugepage/enabled ] && echo madvise > /sys/kernel/mm/transparent_hugepage/enabled 2>/dev/null || true
+else
+    rm -f /etc/tmpfiles.d/99-imagineos-lowram-thp.conf 2>/dev/null || true
+fi
+
+# Safely sanitize & update GRUB_CMDLINE_LINUX_DEFAULT and GRUB_CMDLINE_LINUX (idempotent add + strip)
+CHANGED="$(python3 - "$GRUB_FILE" "${REMOVE_KEYS[*]}" "${EXTRA_PARAMS[*]}" <<'PYGRUB_UPDATE'
+import re, sys
+from pathlib import Path
+
+grub_path = Path(sys.argv[1])
+remove_keys = set(sys.argv[2].split()) if sys.argv[2].strip() else set()
+extra_params = sys.argv[3].split() if sys.argv[3].strip() else []
+
+lines = grub_path.read_text(encoding="utf-8", errors="replace").splitlines()
+changed = False
+
+def should_remove(tok: str) -> bool:
+    k = tok.split("=", 1)[0]
+    if k in remove_keys:
+        return True
+    if k.startswith("rd.live.") or k.startswith("vtoy"):
+        return True
+    return False
+
+def clean_line(line: str, varname: str, add_extras: bool):
+    m = re.match(rf'^({re.escape(varname)}=)(["\x27]?)(.*?)(\2)$', line)
+    if not m:
+        return line, False
+    prefix, q, body, _ = m.groups()
+    orig_toks = body.split()
+    new_toks = [t for t in orig_toks if not should_remove(t)]
+    if add_extras:
+        present_keys = {t.split("=", 1)[0] for t in new_toks}
+        for p in extra_params:
+            pk = p.split("=", 1)[0]
+            if pk not in present_keys:
+                new_toks.append(p)
+                present_keys.add(pk)
+    if new_toks != orig_toks:
+        quote = q or '"'
+        return f"{prefix}{quote}{' '.join(new_toks)}{quote}", True
+    return line, False
+
+out_lines = []
+for line in lines:
+    if line.startswith("GRUB_CMDLINE_LINUX_DEFAULT="):
+        nl, ch = clean_line(line, "GRUB_CMDLINE_LINUX_DEFAULT", True)
+        out_lines.append(nl)
+        changed = changed or ch
+    elif line.startswith("GRUB_CMDLINE_LINUX="):
+        nl, ch = clean_line(line, "GRUB_CMDLINE_LINUX", False)
+        out_lines.append(nl)
+        changed = changed or ch
+    else:
+        out_lines.append(line)
+
+if changed:
+    grub_path.write_text("\n".join(out_lines) + "\n", encoding="utf-8")
+    print("1")
+else:
+    print("0")
+PYGRUB_UPDATE
+)"
+
+if [ "${CHANGED:-0}" = "1" ]; then
     if command -v transactional-update >/dev/null 2>&1 && { [[ -f /etc/imagineos-immutable ]] || ! [[ -w /usr ]]; }; then
         transactional-update --non-interactive --continue grub.cfg >/dev/null 2>&1 || true
     else
@@ -4164,7 +4248,7 @@ hostonly_cmdline="yes"
 compress="zstd"
 # Keep compact portable storage, filesystem, and framebuffer drivers (~3 MB)
 # so moving this drive to another machine still boots cleanly and auto-reoptimizes.
-add_drivers+=" nvme ahci virtio_blk virtio_pci virtio_scsi sd_mod usb_storage xhci_pci btrfs ext4 xfs simpledrm "
+add_drivers+=" nvme ahci ata_piix virtio_blk virtio_pci virtio_scsi sd_mod usb_storage uas xhci_pci ehci_pci ohci_pci uhci_hcd hid_apple btrfs ext4 xfs simpledrm "
 DRACUT_FAST_EOF
 
 IS_IMMUTABLE=0
@@ -7993,7 +8077,7 @@ if [[ -f /etc/default/grub ]]; then
         echo 'SUSE_BTRFS_SNAPSHOT_BOOTING=true' >> /etc/default/grub
     fi
     # Strip hardcoded rootflags=subvol=/@ so Btrfs default subvolume governs active snapshot
-    sed -i -E 's/rootflags=subvol=[^ "'\'']* ?//g' /etc/default/grub
+    sed -i -E 's/(rootflags=subvol|rdinit|iso-scan\/filename|rd\.live\.[a-zA-Z0-9_-]+)=[^ "'\'']* ?//g; s/\brd\.live\.[a-zA-Z0-9_-]+\b ?//g' /etc/default/grub
 fi
 
 # Verify target root filesystem is Btrfs
@@ -9797,6 +9881,7 @@ dontChroot: false
 timeout: 600
 script:
     - "if [ -f /run/imagineos-install-opts.env ]; then . /run/imagineos-install-opts.env; [ \"\${INSTALL_NVIDIA:-0}\" = 1 ] && /usr/sbin/imagineos-install-nvidia.sh --in-installer || true; [ \"\${INSTALL_CODECS:-0}\" = 1 ] && /usr/sbin/imagineos-install-codecs.sh --in-installer || true; fi"
+    - "sed -i -E 's|(rdinit|iso-scan/filename)=[^ \"]* ?||g' /etc/default/grub 2>/dev/null || true"
     - "/usr/sbin/imagineos-hardware-tuning.sh || true"
     - "if [ -f /etc/imagineos-immutable-live ]; then /usr/sbin/imagineos-seal-immutable.sh || true; else sed -i 's/^SUSE_BTRFS_SNAPSHOT_BOOTING=.*/SUSE_BTRFS_SNAPSHOT_BOOTING=false/' /etc/default/grub 2>/dev/null || true; grub2-mkconfig -o /boot/grub2/grub.cfg || true; /usr/sbin/imagineos-setup-secureboot.sh || true; fi"
     - "touch /.autorelabel"
