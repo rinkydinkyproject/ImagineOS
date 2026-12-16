@@ -3634,8 +3634,46 @@ if [ -n "${BASH_VERSION:-}" ] && [[ $- == *i* ]]; then
         PS1='\[\e[1;35m\]\u@\h\[\e[0m\]:\[\e[38;5;141m\]\w\[\e[0m\]\$ '
     fi
 fi
+
+# OPI (OBS Package Installer) wrapper: displays unsupported community-package disclaimer
+# and routes through transactional-update automatically on ImagineOS Immutable.
+if [ -x /usr/bin/opi ]; then
+    opi() {
+        if [ "${OPI_NO_DISCLAIMER:-0}" != "1" ]; then
+            printf '\033[1;33m[!] ImagineOS Notice — OPI (OBS Package Installer) is UNSUPPORTED:\033[0m\n' >&2
+            printf '    Think of OPI as the AUR for openSUSE. Third-party OBS/home repos are\n' >&2
+            printf '    community-maintained and NOT supported by ImagineOS due to potential\n' >&2
+            printf '    instability or dependency conflicts. Use at your own risk.\n' >&2
+            printf '    (Tip: Prefer Flatpaks, AppImages, or official repos when available.)\n\n' >&2
+        fi
+        if command -v transactional-update >/dev/null 2>&1 && { [ -f /etc/imagineos-immutable ] || findmnt -n -o OPTIONS / 2>/dev/null | grep -qw ro; }; then
+            printf '\033[1;36m[*] Immutable edition detected — running OPI inside an atomic snapshot (reversible via imos rollback)...\033[0m\n' >&2
+            sudo transactional-update --continue run /usr/bin/opi "$@"
+        else
+            command /usr/bin/opi "$@"
+        fi
+    }
+fi
 PROMPT_EOF
 chmod 644 "${OVERLAY_DIR}/etc/profile.d/imagineos-prompt.sh"
+
+# System MOTD disclaimer (displayed on TTY & SSH login via pam_motd)
+mkdir -p "${OVERLAY_DIR}/etc/motd.d"
+cat <<'MOTD_OPI_EOF' > "${OVERLAY_DIR}/etc/motd.d/10-imagineos-opi.motd"
+========================================================================
+ ImagineOS (openSUSE Slowroll + KDE Plasma 6)
+ Unified CLI: run 'imos --help' | Offline Guide: 'imos guide'
+
+ [!] DISCLAIMER — OPI (OBS Package Installer) IS UNSUPPORTED:
+     OPI is included for power users (think of it as the AUR for
+     openSUSE). Third-party OBS / home:* repositories are community-
+     maintained and NOT officially supported by ImagineOS due to
+     potential instability or dependency conflicts. Use at your own
+     risk; on Immutable, OPI changes run in a snapshot you can revert
+     with 'imos rollback'.
+========================================================================
+MOTD_OPI_EOF
+chmod 644 "${OVERLAY_DIR}/etc/motd.d/10-imagineos-opi.motd"
 
 # Universal Desktop & Gaming Performance Tuning (Safe on AMD, Intel, NVIDIA, Laptops & VMs)
 cat <<'SYSCTL_EOF' > "${OVERLAY_DIR}/etc/sysctl.d/99-imagineos-tuning.conf"
@@ -8905,6 +8943,9 @@ print_help() {
     echo "  imos sched [status|lavd|bpfland|cosmos|flash|default]  Show or switch live sched_ext CPU scheduler"
     echo "  imos bench [--quick|--compare [a.json b.json]]         Run standardized latency/CPU/RAM/NVMe benchmark"
     echo ""
+    echo -e "${CYAN}Community OBS Installer (Unsupported — AUR-style):${RESET}"
+    echo "  imos opi <query>                      Search/install community OBS packages via OPI (UNSUPPORTED; use at own risk)"
+    echo ""
     echo -e "${CYAN}ImagineOS Helpers:${RESET}"
     echo "  imos codecs | nvidia | mok | welcome | updater | guide"
     echo ""
@@ -9179,6 +9220,24 @@ case "$CMD" in
 
     bench|benchmark)
         exec /usr/bin/imos-bench "$@"
+        ;;
+
+    opi)
+        echo -e "${YELLOW}[!] ImagineOS Notice — OPI (OBS Package Installer) is UNSUPPORTED:${RESET}" >&2
+        echo "    Think of OPI as the AUR for openSUSE. Third-party OBS/home repositories are" >&2
+        echo "    community-maintained and NOT supported by ImagineOS due to potential instability" >&2
+        echo "    or dependency conflicts. Use at your own risk." >&2
+        echo "" >&2
+        if ! command -v /usr/bin/opi >/dev/null 2>&1; then
+            echo -e "${RED}[!] 'opi' is not installed yet. Install it with: imos install opi${RESET}" >&2
+            exit 1
+        fi
+        if is_immutable; then
+            echo -e "${CYAN}[*] Immutable edition — running OPI inside an atomic snapshot (reversible via 'imos rollback')...${RESET}" >&2
+            need_root "$CMD" "$@"
+            exec transactional-update --continue run /usr/bin/opi "$@"
+        fi
+        exec /usr/bin/opi "$@"
         ;;
 
     guide)

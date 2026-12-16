@@ -151,7 +151,8 @@ fi
 
 build_pkg "imagineos-tools" \
     "ImagineOS Desktop Launchers and App Helpers (Cockpit PWA, BentoPDF, AM-GUI, Bazaar)" \
-    "Requires: python3" \
+    "Requires: python3
+Recommends: opi" \
     "" "" \
     "usr/bin/imagineos-bentopdf" \
     "usr/bin/imagineos-artcraft" \
@@ -238,6 +239,7 @@ fi
     "usr/share/konsole/ImagineOS.colorscheme" \
     "usr/share/konsole/ImagineOS.profile" \
     "etc/profile.d/imagineos-prompt.sh" \
+    "etc/motd.d/10-imagineos-opi.motd" \
     "etc/skel/.config/gtk-3.0" \
     "etc/skel/.config/gtk-4.0"
 
