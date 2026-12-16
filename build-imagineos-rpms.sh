@@ -103,6 +103,9 @@ Recommends: scx, ananicy-cpp, cachyos-ananicy-rules, schbench, sysbench, fio" \
     "%post
 systemctl daemon-reload >/dev/null 2>&1 || true
 systemctl enable imagineos-boot-optimizer.service >/dev/null 2>&1 || true
+if [ -f /usr/lib/systemd/system/ananicy-cpp.service ] && ! systemctl is-enabled ananicy-cpp.service 2>/dev/null | grep -qi masked; then
+    systemctl enable ananicy-cpp.service >/dev/null 2>&1 || true
+fi
 systemctl mask NetworkManager-wait-online.service >/dev/null 2>&1 || true
 if [ -d /run/systemd/system ]; then
     sysctl --system >/dev/null 2>&1 || true

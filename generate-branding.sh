@@ -4125,10 +4125,14 @@ SCX_DEF_EOF
     systemctl enable --now scx.service >/dev/null 2>&1 || true
 fi
 
-# Ensure ananicy-cpp priority daemon is active when installed (unless user explicitly masked it)
-if [ -d /run/systemd/system ] && [ -x /usr/bin/ananicy-cpp ] && [ -f /usr/lib/systemd/system/ananicy-cpp.service ]; then
+# Ensure ananicy-cpp priority daemon is enabled (and active on booted systems) unless user explicitly masked it
+if [ -x /usr/bin/ananicy-cpp ] && [ -f /usr/lib/systemd/system/ananicy-cpp.service ]; then
     if ! systemctl is-enabled ananicy-cpp.service 2>/dev/null | grep -qi masked; then
-        systemctl enable --now ananicy-cpp.service >/dev/null 2>&1 || true
+        if [ -d /run/systemd/system ]; then
+            systemctl enable --now ananicy-cpp.service >/dev/null 2>&1 || true
+        else
+            systemctl enable ananicy-cpp.service >/dev/null 2>&1 || true
+        fi
     fi
 fi
 HWTUNE_EOF
@@ -10243,10 +10247,20 @@ if [[ ! -w /usr ]]; then
 fi
 [[ -f "${VAULT}/grub.env" ]] && source "${VAULT}/grub.env"
 DISTRO_ID="${IMAGINEOS_DISTRO_ID:-imagineos}"
+IS_IMMUTABLE_BRAND=0
+if [[ -f /etc/imagineos-immutable ]]; then
+    IS_IMMUTABLE_BRAND=1
+    if [[ -n "${IMAGINEOS_GRUB_DISTRIBUTOR:-}" && "${IMAGINEOS_GRUB_DISTRIBUTOR}" != *"Immutable"* ]]; then
+        IMAGINEOS_GRUB_DISTRIBUTOR="${IMAGINEOS_GRUB_DISTRIBUTOR/ImagineOS /ImagineOS Immutable }"
+    fi
+fi
 
 # 1. OS Identity (openSUSE-release overwrites /usr/lib/os-release on Slowroll snapshots)
 if [[ -f "${VAULT}/os-release" ]]; then
     install -Dm644 "${VAULT}/os-release" /usr/lib/os-release
+    if [[ "$IS_IMMUTABLE_BRAND" -eq 1 ]]; then
+        sed -i 's/^PRETTY_NAME="ImagineOS \([^I]\)/PRETTY_NAME="ImagineOS Immutable \1/' /usr/lib/os-release 2>/dev/null || true
+    fi
     ln -sfn ../usr/lib/os-release /etc/os-release
 fi
 [[ -f "${VAULT}/SUSE-brand" ]] && install -Dm644 "${VAULT}/SUSE-brand" /etc/SUSE-brand
@@ -10258,7 +10272,12 @@ if [[ -f "${VAULT}/${DISTRO_ID}.prod" ]]; then
     install -Dm644 "${VAULT}/${DISTRO_ID}.prod" "/etc/products.d/${DISTRO_ID}.prod"
     ln -sfn "${DISTRO_ID}.prod" /etc/products.d/baseproduct
 fi
-[[ -f "${VAULT}/kcm-about-distrorc" ]] && install -Dm644 "${VAULT}/kcm-about-distrorc" /etc/xdg/kcm-about-distrorc
+if [[ -f "${VAULT}/kcm-about-distrorc" ]]; then
+    install -Dm644 "${VAULT}/kcm-about-distrorc" /etc/xdg/kcm-about-distrorc
+    if [[ "$IS_IMMUTABLE_BRAND" -eq 1 ]]; then
+        sed -i 's/^Name=ImagineOS$/Name=ImagineOS Immutable/' /etc/xdg/kcm-about-distrorc 2>/dev/null || true
+    fi
+fi
 
 # 2. Distributor & Start Icons (distribution-logos-openSUSE-* overwrites these)
 if [[ -f "${VAULT}/logo.png" ]]; then
