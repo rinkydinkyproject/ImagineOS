@@ -309,6 +309,14 @@ if [[ -s "${GPG_CACHE}/gh-cli.key" ]] && command -v gpg >/dev/null 2>&1; then
     rm -rf "$GPG_TMP"
 fi
 
+# Ensure Vivaldi Package Composer KEY12 (7C7CB2D56F7D2A950BCCAB4EBCE0DE545220E3E9) is bundled alongside KEY11
+if [[ -s "${GPG_CACHE}/vivaldi.key" ]] && ! gpg --show-keys "${GPG_CACHE}/vivaldi.key" 2>/dev/null | grep -qi "7C7CB2D56F7D2A950BCCAB4EBCE0DE545220E3E9"; then
+    if curl -fsSL --max-time 15 "https://keyserver.ubuntu.com/pks/lookup?op=get&search=0x7c7cb2d56f7d2a950bccab4ebce0de545220e3e9" -o /tmp/vivaldi-k12.asc 2>/dev/null; then
+        { echo ""; cat /tmp/vivaldi-k12.asc; } >> "${GPG_CACHE}/vivaldi.key"
+        rm -f /tmp/vivaldi-k12.asc
+    fi
+fi
+
 # Pre-fetch Endless OS Flatpak GPG keyring (for eos-apps & eos-sdk remotes)
 EOS_KEY="${CACHE_DIR}/eos-flatpak-keyring.gpg"
 if [[ "$REFRESH" -eq 1 || ! -s "$EOS_KEY" ]]; then
