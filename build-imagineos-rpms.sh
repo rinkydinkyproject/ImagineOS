@@ -183,6 +183,7 @@ Recommends: opi" \
     "usr/sbin/imagineos-setup-helper.sh" \
     "usr/share/polkit-1/actions/org.imagineos.setup.policy" \
     "usr/sbin/imagineos-install-nvidia.sh" \
+    "usr/sbin/imagineos-install-broadcom-wifi.sh" \
     "usr/sbin/imagineos-seal-immutable.sh" \
     "usr/bin/imagineos-install-options-gui" \
     "usr/bin/imos" \

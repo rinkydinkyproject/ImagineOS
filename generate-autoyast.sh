@@ -142,6 +142,15 @@ exit 0
         <default>true</default>
         <file>/tmp/imagineos_opt_nvidia</file>
       </ask>
+      <ask>
+        <dialog config:type="integer">0</dialog>
+        <element config:type="integer">5</element>
+        <stage>initial</stage>
+        <question>Auto-detect &amp; install Broadcom Wi-Fi driver (wl) if a Broadcom card is present? (MacBooks/older laptops; requires internet)</question>
+        <type>boolean</type>
+        <default>true</default>
+        <file>/tmp/imagineos_opt_broadcom</file>
+      </ask>
     </ask-list>
   </general>
 
@@ -209,6 +218,10 @@ ${REMOVE_XML}    </remove-packages>
         <filename>detect-firmware-bootloader.sh</filename>
         <interpreter>shell</interpreter>
         <source><![CDATA[#!/bin/bash
+# Strip Ventoy rdinit=/vtoy/vtoy from inst-sys /etc/install.inf so YaST bootloader never propagates it
+if [ -f /etc/install.inf ]; then
+    sed -i -E 's|[[:space:]]*rdinit=[^[:space:]]*||g' /etc/install.inf 2>/dev/null || true
+fi
 if [ ! -d /sys/firmware/efi ] && [ -f /tmp/profile/autoinst.xml ]; then
     sed -e "s|<loader_type>grub2-efi</loader_type>|<loader_type>grub2</loader_type>|" \
         -e "/<secure_boot>true<\/secure_boot>/d" \
@@ -234,7 +247,7 @@ if [ -s /etc/resolv.conf ] && ! grep -q "127.0.0.53" /etc/resolv.conf 2>/dev/nul
 fi
 
 # Stage user creation answers captured by YaST ask-list (strictly 600, wiped after chroot setup)
-for f in imagineos_fullname imagineos_username imagineos_password imagineos_opt_codecs imagineos_opt_nvidia; do
+for f in imagineos_fullname imagineos_username imagineos_password imagineos_opt_codecs imagineos_opt_nvidia imagineos_opt_broadcom; do
     if [ -f "/tmp/\${f}" ]; then
         cp -f "/tmp/\${f}" "\${STAGE_DIR}/\${f}"
         chmod 600 "\${STAGE_DIR}/\${f}"
@@ -637,6 +650,9 @@ systemctl disable sshd.service 2>/dev/null || true
 # 10c. Optional NVIDIA auto-detect & Extra Media Codecs requested during DVD install (gracefully skips if offline)
 if [ -f "\${STAGE_DIR}/imagineos_opt_nvidia" ] && grep -qiE '^(true|yes|1)$' "\${STAGE_DIR}/imagineos_opt_nvidia"; then
     [ -x /usr/sbin/imagineos-install-nvidia.sh ] && /usr/sbin/imagineos-install-nvidia.sh --in-installer || true
+fi
+if [ -f "\${STAGE_DIR}/imagineos_opt_broadcom" ] && grep -qiE '^(true|yes|1)$' "\${STAGE_DIR}/imagineos_opt_broadcom"; then
+    [ -x /usr/sbin/imagineos-install-broadcom-wifi.sh ] && /usr/sbin/imagineos-install-broadcom-wifi.sh --in-installer || true
 fi
 if [ -f "\${STAGE_DIR}/imagineos_opt_codecs" ] && grep -qiE '^(true|yes|1)$' "\${STAGE_DIR}/imagineos_opt_codecs"; then
     [ -x /usr/sbin/imagineos-install-codecs.sh ] && /usr/sbin/imagineos-install-codecs.sh --in-installer || true

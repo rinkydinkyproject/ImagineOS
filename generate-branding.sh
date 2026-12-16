@@ -4046,20 +4046,18 @@ else
     rm -f /etc/tmpfiles.d/99-imagineos-lowram-thp.conf 2>/dev/null || true
 fi
 
-# Safely sanitize & update GRUB_CMDLINE_LINUX_DEFAULT and GRUB_CMDLINE_LINUX (idempotent add + strip)
+# Safely sanitize & update GRUB_CMDLINE_LINUX_DEFAULT and GRUB_CMDLINE_LINUX (handles single/double quotes cleanly)
 CHANGED="$(python3 - "$GRUB_FILE" "${REMOVE_KEYS[*]}" "${EXTRA_PARAMS[*]}" <<'PYGRUB_UPDATE'
-import re, sys
+import glob, re, sys
 from pathlib import Path
 
 grub_path = Path(sys.argv[1])
 remove_keys = set(sys.argv[2].split()) if sys.argv[2].strip() else set()
 extra_params = sys.argv[3].split() if sys.argv[3].strip() else []
 
-lines = grub_path.read_text(encoding="utf-8", errors="replace").splitlines()
-changed = False
-
 def should_remove(tok: str) -> bool:
-    k = tok.split("=", 1)[0]
+    t = tok.strip("\"'")
+    k = t.split("=", 1)[0]
     if k in remove_keys:
         return True
     if k.startswith("rd.live.") or k.startswith("vtoy"):
@@ -4067,10 +4065,15 @@ def should_remove(tok: str) -> bool:
     return False
 
 def clean_line(line: str, varname: str, add_extras: bool):
-    m = re.match(rf'^({re.escape(varname)}=)(["\x27]?)(.*?)(\2)$', line)
+    m = re.match(rf'^({re.escape(varname)}=)(.*)$', line)
     if not m:
         return line, False
-    prefix, q, body, _ = m.groups()
+    prefix, val = m.groups()
+    val_s = val.strip()
+    if len(val_s) >= 2 and val_s[0] in ("'", '"') and val_s[-1] == val_s[0]:
+        body = val_s[1:-1]
+    else:
+        body = val_s.strip("'\"")
     orig_toks = body.split()
     new_toks = [t for t in orig_toks if not should_remove(t)]
     if add_extras:
@@ -4080,37 +4083,54 @@ def clean_line(line: str, varname: str, add_extras: bool):
             if pk not in present_keys:
                 new_toks.append(p)
                 present_keys.add(pk)
-    if new_toks != orig_toks:
-        quote = q or '"'
-        return f"{prefix}{quote}{' '.join(new_toks)}{quote}", True
-    return line, False
+    new_line = f'{prefix}"{" ".join(new_toks)}"'
+    return new_line, (new_line != line)
 
-out_lines = []
-for line in lines:
-    if line.startswith("GRUB_CMDLINE_LINUX_DEFAULT="):
-        nl, ch = clean_line(line, "GRUB_CMDLINE_LINUX_DEFAULT", True)
-        out_lines.append(nl)
-        changed = changed or ch
-    elif line.startswith("GRUB_CMDLINE_LINUX="):
-        nl, ch = clean_line(line, "GRUB_CMDLINE_LINUX", False)
-        out_lines.append(nl)
-        changed = changed or ch
-    else:
-        out_lines.append(line)
+def sanitize_file(path: Path, is_main: bool) -> bool:
+    lines = path.read_text(encoding="utf-8", errors="replace").splitlines()
+    changed = False
+    out_lines = []
+    for line in lines:
+        if line.startswith("GRUB_CMDLINE_LINUX_DEFAULT="):
+            nl, ch = clean_line(line, "GRUB_CMDLINE_LINUX_DEFAULT", is_main)
+            out_lines.append(nl)
+            changed = changed or ch
+        elif line.startswith("GRUB_CMDLINE_LINUX="):
+            nl, ch = clean_line(line, "GRUB_CMDLINE_LINUX", False)
+            out_lines.append(nl)
+            changed = changed or ch
+        else:
+            out_lines.append(line)
+    if changed:
+        path.write_text("\n".join(out_lines) + "\n", encoding="utf-8")
+    return changed
 
-if changed:
-    grub_path.write_text("\n".join(out_lines) + "\n", encoding="utf-8")
-    print("1")
-else:
-    print("0")
+any_changed = sanitize_file(grub_path, True)
+for extra_cfg in sorted(glob.glob("/etc/default/grub.d/*.cfg")):
+    try:
+        if sanitize_file(Path(extra_cfg), False):
+            any_changed = True
+    except Exception:
+        pass
+
+print("1" if any_changed else "0")
 PYGRUB_UPDATE
 )"
 
-if [ "${CHANGED:-0}" = "1" ]; then
+# Also force GRUB rebuild if /boot/grub2/grub.cfg still contains a leaked Ventoy rdinit= parameter
+GRUB_CFG_DIRTY=0
+if [ -f /boot/grub2/grub.cfg ] && grep -qE 'rdinit=/vtoy|rdinit=vtoy' /boot/grub2/grub.cfg 2>/dev/null; then
+    GRUB_CFG_DIRTY=1
+fi
+
+if [ "${CHANGED:-0}" = "1" ] || [ "$GRUB_CFG_DIRTY" = "1" ]; then
     if command -v transactional-update >/dev/null 2>&1 && { [[ -f /etc/imagineos-immutable ]] || ! [[ -w /usr ]]; }; then
         transactional-update --non-interactive --continue grub.cfg >/dev/null 2>&1 || true
     else
         flock -w 120 /run/imagineos-grub.lock grub2-mkconfig -o /boot/grub2/grub.cfg || true
+        if [ -f /boot/grub2/grub.cfg ] && grep -qE 'rdinit=/vtoy|rdinit=vtoy' /boot/grub2/grub.cfg 2>/dev/null; then
+            sed -i -E 's|[[:space:]]+rdinit=/vtoy/[^[:space:]]*||g; s|[[:space:]]+rdinit=vtoy/[^[:space:]]*||g' /boot/grub2/grub.cfg 2>/dev/null || true
+        fi
     fi
 fi
 
@@ -8036,6 +8056,164 @@ exit 0
 NV_HELPER_EOF
 chmod +x "${OVERLAY_DIR}/usr/sbin/imagineos-install-nvidia.sh"
 
+cat <<'BCM_HELPER_EOF' > "${OVERLAY_DIR}/usr/sbin/imagineos-install-broadcom-wifi.sh"
+#!/usr/bin/env bash
+set -uo pipefail
+
+# ImagineOS Broadcom Wi-Fi (wl) Auto-Detection & Kernel-Matched Driver Installer
+# Supports MacBook Air/Pro (BCM4360 14e4:43a0) & older Broadcom wireless laptops.
+# Works in: (1) Calamares/AutoYaST installer chroot, (2) Mutable OS, (3) Immutable OS (transactional-update)
+
+IN_INSTALLER=0
+FORCE=0
+for _arg in "$@"; do
+    case "$_arg" in
+        --in-installer) IN_INSTALLER=1 ;;
+        --force) FORCE=1 ;;
+    esac
+done
+
+LOG_FILE="/var/log/imagineos-install-broadcom-wifi.log"
+mkdir -p /var/log
+touch "$LOG_FILE" 2>/dev/null && chmod 644 "$LOG_FILE" 2>/dev/null || true
+
+log() {
+    echo "$*" | tee -a "$LOG_FILE"
+}
+
+# 1. Detect Broadcom wl-required PCI IDs via lspci (e.g. MacBookAir6,1 BCM4360 14e4:43a0)
+BCM_WL_REGEX='\[14e4:(4311|4312|4313|4315|4328|4329|432b|432c|432d|4353|4357|4358|4359|4365|43a0|43a3|43b1|43b2|4727)\]'
+if [[ "$FORCE" -eq 0 ]]; then
+    if ! command -v lspci >/dev/null 2>&1; then
+        log "[*] lspci not available — skipping Broadcom Wi-Fi auto-detection."
+        exit 0
+    fi
+    BCM_LINE="$(lspci -nn 2>/dev/null | grep -iE "$BCM_WL_REGEX" | head -n 1 || true)"
+    if [[ -z "$BCM_LINE" ]]; then
+        log "[*] No proprietary Broadcom (wl) Wi-Fi adapter detected — skipping."
+        exit 0
+    fi
+    log "[*] Broadcom Wi-Fi adapter detected: ${BCM_LINE}"
+fi
+
+# 2. Chroot DNS auto-heal during --in-installer (prevents false offline skip when /etc/resolv.conf points to 127.0.0.53)
+ORIG_RESOLV_LINK=""
+ORIG_RESOLV_BACKUP=""
+restore_chroot_dns() {
+    if [[ -n "$ORIG_RESOLV_LINK" ]]; then
+        ln -sfn "$ORIG_RESOLV_LINK" /etc/resolv.conf 2>/dev/null || true
+    elif [[ -n "$ORIG_RESOLV_BACKUP" && -f "$ORIG_RESOLV_BACKUP" ]]; then
+        mv -f "$ORIG_RESOLV_BACKUP" /etc/resolv.conf 2>/dev/null || true
+    fi
+    rm -f "$ORIG_RESOLV_BACKUP" 2>/dev/null || true
+}
+
+if [[ "$IN_INSTALLER" -eq 1 ]]; then
+    if [[ ! -s /etc/resolv.conf ]] || grep -q "127\.0\.0\.53" /etc/resolv.conf 2>/dev/null; then
+        if [[ -L /etc/resolv.conf ]]; then
+            ORIG_RESOLV_LINK="$(readlink /etc/resolv.conf 2>/dev/null || true)"
+        elif [[ -f /etc/resolv.conf ]]; then
+            ORIG_RESOLV_BACKUP="/tmp/imagineos-bcm-resolv.bak"
+            cp -f /etc/resolv.conf "$ORIG_RESOLV_BACKUP" 2>/dev/null || true
+        fi
+        trap restore_chroot_dns EXIT
+        rm -f /etc/resolv.conf
+        if [[ -s /var/tmp/imagineos-stage/instsys-resolv.conf ]]; then
+            cp -f /var/tmp/imagineos-stage/instsys-resolv.conf /etc/resolv.conf 2>/dev/null || true
+        else
+            printf 'nameserver 1.1.1.1\nnameserver 9.9.9.9\n' > /etc/resolv.conf
+        fi
+        log "[*] Temporarily configured chroot DNS for Broadcom Wi-Fi driver download."
+    fi
+fi
+
+# 3. Verify online connectivity so offline installs never hang or fail
+ONLINE_OK=0
+for test_url in \
+    "https://download.opensuse.org/repositories/hardware/openSUSE_Slowroll/repodata/repomd.xml" \
+    "https://download.opensuse.org/repositories/home:/Sauerland:/hardware/openSUSE_Slowroll/repodata/repomd.xml" \
+    "http://download.opensuse.org/slowroll/repo/non-oss/repodata/repomd.xml"; do
+    if curl -fsSI --max-time 6 "$test_url" >/dev/null 2>&1; then
+        ONLINE_OK=1
+        break
+    fi
+done
+
+if [[ "$ONLINE_OK" -eq 0 ]]; then
+    log "[!] Internet unreachable (offline install) — skipping Broadcom Wi-Fi download. Connect USB Ethernet/tethering later and run: sudo /usr/sbin/imagineos-install-broadcom-wifi.sh"
+    exit 0
+fi
+
+# 4. Refresh only the needed repos cleanly (fast & conflict-free)
+BCM_REFRESH=(hardware sauerland-hardware slowroll-non-oss slowroll-update slowroll-oss)
+zypper --non-interactive --gpg-auto-import-keys refresh "${BCM_REFRESH[@]}" >> "$LOG_FILE" 2>&1 || true
+
+# 5. Match the exact installed kernel-default version to pick the right broadcom-wl-kmp-default repo
+KVER="$(rpm -q --qf '%{VERSION}\n' kernel-default 2>/dev/null | sort -V | tail -n 1 || true)"
+log "[*] Installed kernel-default version: ${KVER:-unknown}"
+
+CHOSEN_REPO=""
+for r in hardware sauerland-hardware slowroll-non-oss; do
+    if [[ -n "$KVER" ]]; then
+        if zypper --non-interactive --no-refresh --repo "$r" se -s broadcom-wl-kmp-default 2>/dev/null | grep -q "_k${KVER}"; then
+            CHOSEN_REPO="$r"
+            break
+        fi
+    else
+        if zypper --non-interactive --no-refresh --repo "$r" se -s broadcom-wl-kmp-default 2>/dev/null | grep -q "broadcom-wl-kmp-default"; then
+            CHOSEN_REPO="$r"
+            break
+        fi
+    fi
+done
+
+if [[ -z "$CHOSEN_REPO" ]]; then
+    log "[!] No kernel-matched broadcom-wl-kmp-default found for kernel ${KVER:-unknown} — trying general repo resolution."
+    BCM_REPO_ARGS=(--repo hardware --repo sauerland-hardware --repo slowroll-non-oss --repo slowroll-update --repo slowroll-oss)
+else
+    log "[*] Using repo '${CHOSEN_REPO}' for kernel-matched broadcom-wl-kmp-default (_k${KVER})."
+    BCM_REPO_ARGS=(--repo "$CHOSEN_REPO" --repo slowroll-update --repo slowroll-oss)
+fi
+
+BCM_PKGS=(broadcom-wl broadcom-wl-kmp-default)
+
+IS_IMMUTABLE=0
+if [[ "$IN_INSTALLER" -eq 0 ]] && command -v transactional-update >/dev/null 2>&1 && { [[ -f /etc/imagineos-immutable ]] || findmnt -n -o OPTIONS / 2>/dev/null | grep -qw ro; }; then
+    IS_IMMUTABLE=1
+fi
+
+log "[*] Installing Broadcom Wi-Fi driver (${BCM_PKGS[*]})..."
+if [[ "$IS_IMMUTABLE" -eq 1 ]]; then
+    transactional-update --non-interactive --continue pkg in --auto-agree-with-licenses "${BCM_PKGS[@]}" >> "$LOG_FILE" 2>&1
+    RC=$?
+else
+    zypper --non-interactive --gpg-auto-import-keys --no-refresh in --auto-agree-with-licenses "${BCM_REPO_ARGS[@]}" "${BCM_PKGS[@]}" >> "$LOG_FILE" 2>&1
+    RC=$?
+fi
+
+if [[ "$RC" -eq 0 || "$RC" -eq 102 || "$RC" -eq 103 ]]; then
+    # Blacklist conflicting open-source Broadcom drivers so proprietary wl binds cleanly
+    mkdir -p /etc/modprobe.d
+    cat <<'BCM_BL_EOF' > /etc/modprobe.d/50-imagineos-broadcom-wl.conf
+# Blacklist conflicting open-source Broadcom modules when proprietary wl driver is installed
+blacklist b43
+blacklist b43legacy
+blacklist bcma
+blacklist ssb
+blacklist brcmsmac
+BCM_BL_EOF
+    log "[+] Broadcom Wi-Fi driver (wl) installation completed (rc=${RC})."
+    if [[ -x /usr/sbin/imagineos-setup-secureboot.sh ]]; then
+        /usr/sbin/imagineos-setup-secureboot.sh --mok-only >> "$LOG_FILE" 2>&1 || true
+    fi
+    exit 0
+fi
+
+log "[!] Broadcom Wi-Fi driver installation returned exit code ${RC} — see ${LOG_FILE}."
+exit 0
+BCM_HELPER_EOF
+chmod +x "${OVERLAY_DIR}/usr/sbin/imagineos-install-broadcom-wifi.sh"
+
 cat <<'SEAL_IMM_EOF' > "${OVERLAY_DIR}/usr/sbin/imagineos-seal-immutable.sh"
 #!/usr/bin/env bash
 set -uo pipefail
@@ -8080,8 +8258,29 @@ if [[ -f /etc/default/grub ]]; then
     else
         echo 'SUSE_BTRFS_SNAPSHOT_BOOTING=true' >> /etc/default/grub
     fi
-    # Strip hardcoded rootflags=subvol=/@ so Btrfs default subvolume governs active snapshot
-    sed -i -E 's/(rootflags=subvol|rdinit|iso-scan\/filename|rd\.live\.[a-zA-Z0-9_-]+)=[^ "'\'']* ?//g; s/\brd\.live\.[a-zA-Z0-9_-]+\b ?//g' /etc/default/grub
+    # Strip hardcoded rootflags=subvol=/@ and any Ventoy/live args cleanly (quote-safe Python)
+    python3 - <<'PYSEAL_GRUB'
+import re
+from pathlib import Path
+p = Path('/etc/default/grub')
+out = []
+for line in p.read_text(encoding='utf-8', errors='replace').splitlines():
+    m = re.match(r'^(GRUB_CMDLINE_LINUX(?:_DEFAULT)?=)(.*)$', line)
+    if m:
+        prefix, val = m.groups()
+        vs = val.strip()
+        body = vs[1:-1] if (len(vs) >= 2 and vs[0] in ('"', "'") and vs[-1] == vs[0]) else vs.strip('"\'')
+        toks = []
+        for t in body.split():
+            k = t.split('=', 1)[0]
+            if k in ('rdinit', 'iso-scan/filename', 'autoyast', 'self_update', 'insecure') or k.startswith('rd.live.') or k.startswith('vtoy') or t.startswith('rootflags=subvol='):
+                continue
+            toks.append(t)
+        out.append(f'{prefix}"{" ".join(toks)}"')
+    else:
+        out.append(line)
+p.write_text('\n'.join(out) + '\n', encoding='utf-8')
+PYSEAL_GRUB
 fi
 
 # Verify target root filesystem is Btrfs
@@ -8271,6 +8470,9 @@ fi
 echo "[*] Rebuilding initrd (with 50writable-etc & btrfs) and GRUB inside Snapshot #1..."
 chroot "$SNAP1" /usr/bin/dracut --force --regenerate-all 2>&1 || true
 chroot "$SNAP1" /usr/sbin/grub2-mkconfig -o /boot/grub2/grub.cfg 2>&1 || true
+if [[ -f "${SNAP1}/boot/grub2/grub.cfg" ]] && grep -qE "rdinit=/vtoy|rdinit=vtoy" "${SNAP1}/boot/grub2/grub.cfg" 2>/dev/null; then
+    sed -i -E "s|[[:space:]]+rdinit=/vtoy/[^[:space:]]*||g; s|[[:space:]]+rdinit=vtoy/[^[:space:]]*||g" "${SNAP1}/boot/grub2/grub.cfg" 2>/dev/null || true
+fi
 if [[ -x "${SNAP1}/usr/sbin/imagineos-setup-secureboot.sh" ]]; then
     chroot "$SNAP1" /usr/sbin/imagineos-setup-secureboot.sh 2>&1 || true
 fi
@@ -8330,10 +8532,30 @@ def detect_nvidia_gpu() -> str:
     return ""
 
 
+def detect_broadcom_wifi() -> str:
+    wl_ids = (
+        "[14e4:4311]", "[14e4:4312]", "[14e4:4313]", "[14e4:4315]",
+        "[14e4:4328]", "[14e4:4329]", "[14e4:432b]", "[14e4:432c]", "[14e4:432d]",
+        "[14e4:4353]", "[14e4:4357]", "[14e4:4358]", "[14e4:4359]", "[14e4:4365]",
+        "[14e4:43a0]", "[14e4:43a3]", "[14e4:43b1]", "[14e4:43b2]", "[14e4:4727]",
+    )
+    try:
+        r = subprocess.run(["lspci", "-nn"], capture_output=True, text=True, timeout=5)
+        for line in r.stdout.splitlines():
+            low = line.lower()
+            if any(pid in low for pid in wl_ids):
+                parts = line.split(": ", 1)
+                return parts[1].strip() if len(parts) > 1 else line.strip()
+    except Exception:
+        pass
+    return ""
+
+
 class InstallOptionsDialog(QDialog):
     def __init__(self):
         super().__init__()
         self.nv_gpu = detect_nvidia_gpu()
+        self.bcm_wifi = detect_broadcom_wifi()
         is_immutable = os.path.exists("/etc/imagineos-immutable-live")
         edition = "ImagineOS Immutable" if is_immutable else "ImagineOS"
 
@@ -8437,6 +8659,27 @@ class InstallOptionsDialog(QDialog):
         nl.addWidget(n_desc)
         lay.addWidget(n_card)
 
+        # Broadcom Wi-Fi (wl) card
+        b_card = QFrame()
+        b_card.setObjectName("card")
+        bl = QVBoxLayout(b_card)
+        bl.setContentsMargins(14, 12, 14, 12)
+        if self.bcm_wifi:
+            self.broadcom_cb = QCheckBox("Install Broadcom Wi-Fi Driver (wl) during installation (Detected)")
+            self.broadcom_cb.setChecked(True)
+            b_desc_txt = f"Detected Wi-Fi: {self.bcm_wifi}\nInstalls kernel-matched proprietary broadcom-wl drivers (MacBook Air/Pro & Broadcom laptops; requires internet)."
+        else:
+            self.broadcom_cb = QCheckBox("Broadcom Wi-Fi Driver (No proprietary Broadcom Wi-Fi detected)")
+            self.broadcom_cb.setChecked(False)
+            self.broadcom_cb.setEnabled(False)
+            b_desc_txt = "Intel, AMD/MediaTek, Realtek, and Atheros Wi-Fi adapters already use built-in open-source Linux drivers."
+        bl.addWidget(self.broadcom_cb)
+        b_desc = QLabel(b_desc_txt)
+        b_desc.setWordWrap(True)
+        b_desc.setStyleSheet("color: #c4b5e0; font-size: 9pt; background: transparent; margin-left: 26px;")
+        bl.addWidget(b_desc)
+        lay.addWidget(b_card)
+
         # Buttons
         btns = QHBoxLayout()
         skip_btn = QPushButton("Skip Extras & Continue")
@@ -8449,10 +8692,12 @@ class InstallOptionsDialog(QDialog):
         btns.addWidget(go_btn)
         lay.addLayout(btns)
 
-    def _write_opts(self, codecs: bool, nvidia: bool):
+    def _write_opts(self, codecs: bool, nvidia: bool, broadcom: bool):
         try:
             OPTS_FILE.write_text(
-                f"INSTALL_CODECS={1 if codecs else 0}\nINSTALL_NVIDIA={1 if nvidia else 0}\n",
+                f"INSTALL_CODECS={1 if codecs else 0}\n"
+                f"INSTALL_NVIDIA={1 if nvidia else 0}\n"
+                f"INSTALL_BROADCOM={1 if broadcom else 0}\n",
                 encoding="utf-8",
             )
             os.chmod(OPTS_FILE, 0o644)
@@ -8460,11 +8705,15 @@ class InstallOptionsDialog(QDialog):
             pass
 
     def on_skip(self):
-        self._write_opts(False, False)
+        self._write_opts(False, False, False)
         self.accept()
 
     def on_continue(self):
-        self._write_opts(self.codecs_cb.isChecked(), self.nvidia_cb.isChecked() and bool(self.nv_gpu))
+        self._write_opts(
+            self.codecs_cb.isChecked(),
+            self.nvidia_cb.isChecked() and bool(self.nv_gpu),
+            self.broadcom_cb.isChecked() and bool(self.bcm_wifi),
+        )
         self.accept()
 
 
@@ -9884,10 +10133,9 @@ cat <<INNER_EOF > "${CAL_MOD}/shellprocess_post_install.conf"
 dontChroot: false
 timeout: 600
 script:
-    - "if [ -f /run/imagineos-install-opts.env ]; then . /run/imagineos-install-opts.env; [ \"\${INSTALL_NVIDIA:-0}\" = 1 ] && /usr/sbin/imagineos-install-nvidia.sh --in-installer || true; [ \"\${INSTALL_CODECS:-0}\" = 1 ] && /usr/sbin/imagineos-install-codecs.sh --in-installer || true; fi"
-    - "sed -i -E 's|(rdinit|iso-scan/filename)=[^ \"]* ?||g' /etc/default/grub 2>/dev/null || true"
+    - "if [ -f /run/imagineos-install-opts.env ]; then . /run/imagineos-install-opts.env; [ \"\${INSTALL_NVIDIA:-0}\" = 1 ] && /usr/sbin/imagineos-install-nvidia.sh --in-installer || true; [ \"\${INSTALL_BROADCOM:-0}\" = 1 ] && /usr/sbin/imagineos-install-broadcom-wifi.sh --in-installer || true; [ \"\${INSTALL_CODECS:-0}\" = 1 ] && /usr/sbin/imagineos-install-codecs.sh --in-installer || true; fi"
     - "/usr/sbin/imagineos-hardware-tuning.sh || true"
-    - "if [ -f /etc/imagineos-immutable-live ]; then /usr/sbin/imagineos-seal-immutable.sh || true; else sed -i 's/^SUSE_BTRFS_SNAPSHOT_BOOTING=.*/SUSE_BTRFS_SNAPSHOT_BOOTING=false/' /etc/default/grub 2>/dev/null || true; grub2-mkconfig -o /boot/grub2/grub.cfg || true; /usr/sbin/imagineos-setup-secureboot.sh || true; fi"
+    - "if [ -f /etc/imagineos-immutable-live ]; then /usr/sbin/imagineos-seal-immutable.sh || true; else sed -i 's/^SUSE_BTRFS_SNAPSHOT_BOOTING=.*/SUSE_BTRFS_SNAPSHOT_BOOTING=false/' /etc/default/grub 2>/dev/null || true; grub2-mkconfig -o /boot/grub2/grub.cfg || true; sed -i -E 's|[[:space:]]+rdinit=/vtoy/[^[:space:]]*||g; s|[[:space:]]+rdinit=vtoy/[^[:space:]]*||g' /boot/grub2/grub.cfg 2>/dev/null || true; /usr/sbin/imagineos-setup-secureboot.sh || true; fi"
     - "touch /.autorelabel"
 INNER_EOF
 

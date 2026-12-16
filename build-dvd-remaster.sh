@@ -180,7 +180,7 @@ for old in ("openSUSE-Slowroll", "openSUSE Slowroll", "openSUSE Tumbleweed", "op
 def patch_install_entry(m):
     block = m.group(0)
     if "autoyast=" not in block:
-        block = block.replace("splash=silent", "splash=silent autoyast=file:///etc/imagineos/autoinst.xml self_update=0 insecure=1", 1)
+        block = block.replace("splash=silent", "splash=silent autoyast=file:///etc/imagineos/autoinst.xml self_update=0 insecure=1 ptoptions=+rdinit", 1)
     return block
 
 text = re.sub(
@@ -209,7 +209,7 @@ for old in ("openSUSE-Slowroll", "openSUSE Slowroll", "openSUSE Tumbleweed", "op
 def patch_linux_label(m):
     block = m.group(0)
     if "autoyast=" not in block:
-        block = block.replace("splash=silent", "splash=silent autoyast=file:///etc/imagineos/autoinst.xml self_update=0 insecure=1", 1)
+        block = block.replace("splash=silent", "splash=silent autoyast=file:///etc/imagineos/autoinst.xml self_update=0 insecure=1 ptoptions=+rdinit", 1)
     return block
 
 text = re.sub(
