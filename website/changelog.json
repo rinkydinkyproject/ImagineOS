@@ -1,11 +1,11 @@
 {
-  "updated_at": "2026-12-14",
+  "updated_at": "2026-12-17",
   "releases": [
     {
-      "version": "upcoming",
-      "date": "2026-12-16",
-      "status": "Next Release",
-      "badge": "upcoming",
+      "version": "0.9-2026.12.16-1956",
+      "date": "2026-12-17",
+      "status": "Latest Published Release",
+      "badge": "latest",
       "summary": "Bulletproof Ventoy install reliability across all 4 ISOs, older hardware & Intel MacBook Air support (auto-detected Broadcom wl Wi-Fi + first-boot prompt), Immutable /usr/bin architecture & branding polish, OPI (OBS Package Installer) integration, and post-update Reboot & Service Restart dialogs.",
       "highlights": [
         {
@@ -28,13 +28,15 @@
           "tag": "fixed",
           "text": "Hardened pre-install Codecs/NVIDIA/Broadcom chroot DNS auto-heal, guarded mbpfan for Linux 7.x applesmc hwmon, and bundled Vivaldi Package Composer KEY12 (bce0de545220e3e9) alongside KEY11."
         }
-      ]
+      ],
+      "release_url": "https://github.com/rinkydinkyproject/ImagineOS/releases/tag/v0.9-2026.12.16-1956",
+      "archive_url": "https://archive.org/details/imagineos-0-9-2026-12-16-1956"
     },
     {
       "version": "0.9-2026.12.14-1607",
       "date": "2026-12-14",
-      "status": "Latest Published Release",
-      "badge": "latest",
+      "status": "Published Release",
+      "badge": "archive",
       "summary": "Synced Rolling Slowroll + Immutable Atomic Btrfs release introducing the CachyOS-class sched_ext/ananicy-cpp/THP/NVMe performance stack, hardware-selective AMD Zen C-state boost logic, unified imos CLI + GitHub AppImage tracker, and reproducible imos bench suite.",
       "highlights": [
         {
