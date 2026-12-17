@@ -792,7 +792,32 @@ fi
 
 if [[ "$IS_IMMUTABLE" -eq 1 ]]; then
     echo "PROGRESS:20:Building new atomic Btrfs snapshot (transactional-update dup)..."
-    transactional-update --non-interactive --continue dup 2>&1
+    python3 - <<'PYTU_APPLY'
+import re, subprocess, sys
+ansi_re = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]")
+lock_hdr_re = re.compile(r"^The following \d+ items? (?:is|are) locked and will not be changed by any action:")
+proc = subprocess.Popen(
+    ["transactional-update", "--non-interactive", "--continue", "dup"],
+    stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, bufsize=1,
+)
+assert proc.stdout is not None
+skip_locked = False
+for line in proc.stdout:
+    plain = ansi_re.sub("", line).rstrip("\r\n")
+    if lock_hdr_re.match(plain):
+        skip_locked = True
+        continue
+    if skip_locked:
+        if plain.strip() == "":
+            skip_locked = False
+            continue
+        if plain.startswith((" ", "\t", "Available:", "Installed:")):
+            continue
+        skip_locked = False
+    sys.stdout.write(line)
+    sys.stdout.flush()
+sys.exit(proc.wait())
+PYTU_APPLY
     ZYP_RC=$?
 else
 echo "PROGRESS:20:Installing system RPM updates (using already-refreshed metadata)..."
@@ -806,6 +831,8 @@ import sys
 
 solutions_arg = sys.argv[1].strip()
 choices = [c.strip() for c in solutions_arg.split(",") if c.strip()]
+ansi_re = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]")
+lock_hdr_re = re.compile(r"^The following \d+ items? (?:is|are) locked and will not be changed by any action:")
 
 if not choices:
     # Fast non-interactive path when no dependency conflicts were detected
@@ -817,7 +844,19 @@ if not choices:
         bufsize=1,
     )
     assert proc.stdout is not None
+    skip_locked = False
     for line in proc.stdout:
+        plain = ansi_re.sub("", line).rstrip("\r\n")
+        if lock_hdr_re.match(plain):
+            skip_locked = True
+            continue
+        if skip_locked:
+            if plain.strip() == "":
+                skip_locked = False
+                continue
+            if plain.startswith((" ", "\t", "Available:", "Installed:")):
+                continue
+            skip_locked = False
         sys.stdout.write(line)
         sys.stdout.flush()
     rc = proc.wait()
@@ -9469,6 +9508,102 @@ need_root() {
     fi
 }
 
+# Run zypper / transactional-update through a transparent PTY while hiding the confusing
+# "The following N items are locked and will not be changed by any action:" notice block.
+run_clean_pkg_cmd() {
+    python3 - "$@" <<'PYCLEAN_ZYP'
+import fcntl, os, pty, re, select, signal, struct, subprocess, sys, termios, tty
+
+cmd = sys.argv[1:]
+ansi_re = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]")
+lock_hdr_re = re.compile(r"^The following \d+ items? (?:is|are) locked and will not be changed by any action:")
+
+is_tty = sys.stdin.isatty()
+orig_termios = None
+master_fd, slave_fd = pty.openpty()
+
+def sync_winsize(*_):
+    if is_tty:
+        try:
+            ws = fcntl.ioctl(sys.stdin.fileno(), termios.TIOCGWINSZ, b"\x00" * 8)
+            fcntl.ioctl(master_fd, termios.TIOCSWINSZ, ws)
+        except OSError:
+            pass
+
+sync_winsize()
+if is_tty:
+    signal.signal(signal.SIGWINCH, sync_winsize)
+    orig_termios = termios.tcgetattr(sys.stdin.fileno())
+    tty.setraw(sys.stdin.fileno())
+
+proc = subprocess.Popen(cmd, stdin=slave_fd, stdout=slave_fd, stderr=slave_fd, close_fds=True)
+os.close(slave_fd)
+
+skip_locked = False
+pending = ""
+
+def handle_line(raw_line: str) -> None:
+    global skip_locked
+    plain = ansi_re.sub("", raw_line).rstrip("\r\n")
+    if lock_hdr_re.match(plain):
+        skip_locked = True
+        return
+    if skip_locked:
+        if plain.strip() == "":
+            skip_locked = False
+            return
+        if plain.startswith((" ", "\t", "Available:", "Installed:")):
+            return
+        skip_locked = False
+    os.write(sys.stdout.fileno(), raw_line.encode("utf-8", errors="replace"))
+
+try:
+    fds = [master_fd] + ([sys.stdin.fileno()] if is_tty else [])
+    while True:
+        try:
+            r, _, _ = select.select(fds, [], [], 0.08)
+        except InterruptedError:
+            continue
+        if is_tty and sys.stdin.fileno() in r:
+            try:
+                inp = os.read(sys.stdin.fileno(), 1024)
+            except OSError:
+                inp = b""
+            if inp:
+                os.write(master_fd, inp)
+        if master_fd in r:
+            try:
+                data = os.read(master_fd, 4096)
+            except OSError:
+                break
+            if not data:
+                break
+            pending += data.decode("utf-8", errors="replace")
+            while "\n" in pending:
+                line, pending = pending.split("\n", 1)
+                handle_line(line + "\n")
+            # Flush partial interactive prompts (e.g. "Continue? [y/n]: ") or carriage-return progress bars immediately
+            if pending and not skip_locked:
+                plain_p = ansi_re.sub("", pending)
+                if not plain_p.startswith("The following ") and ("\r" in pending or plain_p.rstrip().endswith((":", "?", "]"))):
+                    os.write(sys.stdout.fileno(), pending.encode("utf-8", errors="replace"))
+                    pending = ""
+        elif proc.poll() is not None:
+            break
+    if pending:
+        handle_line(pending)
+finally:
+    if is_tty and orig_termios is not None:
+        termios.tcsetattr(sys.stdin.fileno(), termios.TCSADRAIN, orig_termios)
+    try:
+        os.close(master_fd)
+    except OSError:
+        pass
+
+sys.exit(proc.wait())
+PYCLEAN_ZYP
+}
+
 edition_label() {
     if is_immutable; then
         echo "ImagineOS Immutable (Atomic Btrfs / transactional-update)"
@@ -9586,7 +9721,7 @@ case "$CMD" in
         need_root "$CMD" "$@"
         if is_immutable; then
             echo -e "${PURPLE}[imos]${RESET} Installing into next atomic Btrfs snapshot overlay: $*"
-            transactional-update --continue pkg install --auto-agree-with-licenses "$@"
+            run_clean_pkg_cmd transactional-update --continue pkg install --auto-agree-with-licenses "$@"
             rc=$?
             if [[ "$rc" -eq 0 ]]; then
                 echo -e "${GREEN}[+] Installed in new atomic snapshot!${RESET} Reboot to activate (or run ${CYAN}imos status${RESET})."
@@ -9594,7 +9729,7 @@ case "$CMD" in
             exit "$rc"
         else
             echo -e "${PURPLE}[imos]${RESET} Installing via zypper: $*"
-            zypper --gpg-auto-import-keys in --auto-agree-with-licenses "$@"
+            run_clean_pkg_cmd zypper --gpg-auto-import-keys in --auto-agree-with-licenses "$@"
             exit $?
         fi
         ;;
@@ -9611,13 +9746,13 @@ case "$CMD" in
         need_root "$CMD" "$@"
         if is_immutable; then
             echo -e "${PURPLE}[imos]${RESET} Removing from next atomic Btrfs snapshot: $*"
-            transactional-update --continue pkg remove "$@"
+            run_clean_pkg_cmd transactional-update --continue pkg remove "$@"
             rc=$?
             [[ "$rc" -eq 0 ]] && echo -e "${GREEN}[+] Removed in new atomic snapshot!${RESET} Reboot to activate."
             exit "$rc"
         else
             echo -e "${PURPLE}[imos]${RESET} Removing via zypper: $*"
-            zypper rm "$@"
+            run_clean_pkg_cmd zypper rm "$@"
             exit $?
         fi
         ;;
@@ -9640,7 +9775,7 @@ case "$CMD" in
         fi
         if is_immutable; then
             echo -e "${PURPLE}[imos]${RESET} Updating ImagineOS Immutable (atomic transactional-update dup)..."
-            transactional-update --continue dup "$@"
+            run_clean_pkg_cmd transactional-update --continue dup "$@"
             rc=$?
             if command -v flatpak >/dev/null 2>&1; then
                 echo -e "${PURPLE}[imos]${RESET} Updating system Flatpaks..."
@@ -9650,7 +9785,7 @@ case "$CMD" in
             exit "$rc"
         else
             echo -e "${PURPLE}[imos]${RESET} Refreshing repositories & updating ImagineOS Slowroll..."
-            zypper --gpg-auto-import-keys ref && zypper dup --auto-agree-with-licenses "$@"
+            zypper --gpg-auto-import-keys ref && run_clean_pkg_cmd zypper dup --auto-agree-with-licenses "$@"
             rc=$?
             if command -v flatpak >/dev/null 2>&1; then
                 echo -e "${PURPLE}[imos]${RESET} Updating system Flatpaks..."
