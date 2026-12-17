@@ -8165,12 +8165,12 @@ log "[*] Installed kernel-default version: ${KVER:-unknown}"
 CHOSEN_REPO=""
 for r in hardware sauerland-hardware slowroll-non-oss; do
     if [[ -n "$KVER" ]]; then
-        if zypper --non-interactive --no-refresh --repo "$r" se -s broadcom-wl-kmp-default 2>/dev/null | grep -q "_k${KVER}"; then
+        if zypper --non-interactive --no-refresh se -s --repo "$r" broadcom-wl-kmp-default 2>/dev/null | grep -q "_k${KVER}"; then
             CHOSEN_REPO="$r"
             break
         fi
     else
-        if zypper --non-interactive --no-refresh --repo "$r" se -s broadcom-wl-kmp-default 2>/dev/null | grep -q "broadcom-wl-kmp-default"; then
+        if zypper --non-interactive --no-refresh se -s --repo "$r" broadcom-wl-kmp-default 2>/dev/null | grep -q "broadcom-wl-kmp-default"; then
             CHOSEN_REPO="$r"
             break
         fi
@@ -8179,10 +8179,10 @@ done
 
 if [[ -z "$CHOSEN_REPO" ]]; then
     log "[!] No kernel-matched broadcom-wl-kmp-default found for kernel ${KVER:-unknown} — trying general repo resolution."
-    BCM_REPO_ARGS=(--repo hardware --repo sauerland-hardware --repo slowroll-non-oss --repo slowroll-update --repo slowroll-oss)
+    BCM_FROM_ARGS=()
 else
     log "[*] Using repo '${CHOSEN_REPO}' for kernel-matched broadcom-wl-kmp-default (_k${KVER})."
-    BCM_REPO_ARGS=(--repo "$CHOSEN_REPO" --repo slowroll-update --repo slowroll-oss)
+    BCM_FROM_ARGS=(--from "$CHOSEN_REPO" --allow-vendor-change)
 fi
 
 BCM_PKGS=(broadcom-wl broadcom-wl-kmp-default)
@@ -8194,10 +8194,10 @@ fi
 
 log "[*] Installing Broadcom Wi-Fi driver (${BCM_PKGS[*]})..."
 if [[ "$IS_IMMUTABLE" -eq 1 ]]; then
-    transactional-update --non-interactive --continue pkg in --auto-agree-with-licenses "${BCM_PKGS[@]}" >> "$LOG_FILE" 2>&1
+    transactional-update --non-interactive --continue run zypper --non-interactive --gpg-auto-import-keys --no-refresh in --auto-agree-with-licenses "${BCM_FROM_ARGS[@]}" "${BCM_PKGS[@]}" >> "$LOG_FILE" 2>&1
     RC=$?
 else
-    zypper --non-interactive --gpg-auto-import-keys --no-refresh in --auto-agree-with-licenses "${BCM_REPO_ARGS[@]}" "${BCM_PKGS[@]}" >> "$LOG_FILE" 2>&1
+    zypper --non-interactive --gpg-auto-import-keys --no-refresh in --auto-agree-with-licenses "${BCM_FROM_ARGS[@]}" "${BCM_PKGS[@]}" >> "$LOG_FILE" 2>&1
     RC=$?
 fi
 
