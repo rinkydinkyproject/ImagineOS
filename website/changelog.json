@@ -2,6 +2,35 @@
   "updated_at": "2026-12-14",
   "releases": [
     {
+      "version": "upcoming",
+      "date": "2026-12-16",
+      "status": "Next Release",
+      "badge": "upcoming",
+      "summary": "Bulletproof Ventoy install reliability across all 4 ISOs, older hardware & Intel MacBook Air support (auto-detected Broadcom wl Wi-Fi + first-boot prompt), Immutable /usr/bin architecture & branding polish, OPI (OBS Package Installer) integration, and post-update Reboot & Service Restart dialogs.",
+      "highlights": [
+        {
+          "tag": "fixed",
+          "text": "Eliminated Ventoy rdinit=/vtoy/vtoy first-boot kernel panic across all 4 editions (quote-safe Python GRUB sanitization in Live/Calamares + linuxrc ptoptions=+rdinit and /etc/install.inf scrubbing in DVD-USB/AutoYaST)."
+        },
+        {
+          "tag": "new",
+          "text": "Older hardware & Intel MacBook support: auto-detected user-permission Broadcom Wi-Fi (wl) installer in both Live GUI and YaST DVD + first-boot prompt for offline installs + suspend/resume reload hook, expanded legacy SATA/USB/hid_apple initrd drivers, alsa-firmware, and automatic < 6 GiB low-RAM THP madvise guard."
+        },
+        {
+          "tag": "fixed",
+          "text": "ImagineOS Immutable polish: migrated all ImagineOS CLI/tools from /usr/local to /usr so imos is never shadowed by @usr_local subvolumes, added policycoreutils & /usr/sbin in PATH for restorecon, enabled ananicy-cpp cleanly in transactional snapshots, and preserved ImagineOS Immutable OS branding across RPM updates."
+        },
+        {
+          "tag": "new",
+          "text": "Added OPI (OBS Package Installer) with login MOTD & CLI unsupported disclaimer (with automatic transactional-update wrapping via imos opi on Immutable) and a Post-Update Reboot & Service/App Restart dialog in System Updater."
+        },
+        {
+          "tag": "fixed",
+          "text": "Hardened pre-install Codecs/NVIDIA/Broadcom chroot DNS auto-heal, guarded mbpfan for Linux 7.x applesmc hwmon, and bundled Vivaldi Package Composer KEY12 (bce0de545220e3e9) alongside KEY11."
+        }
+      ]
+    },
+    {
       "version": "0.9-2026.12.14-1607",
       "date": "2026-12-14",
       "status": "Latest Published Release",
