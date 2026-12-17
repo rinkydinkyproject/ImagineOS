@@ -184,6 +184,9 @@ Recommends: opi" \
     "usr/share/polkit-1/actions/org.imagineos.setup.policy" \
     "usr/sbin/imagineos-install-nvidia.sh" \
     "usr/sbin/imagineos-install-broadcom-wifi.sh" \
+    "usr/bin/imagineos-broadcom-firstboot" \
+    "etc/xdg/autostart/imagineos-broadcom-firstboot.desktop" \
+    "usr/share/polkit-1/actions/org.imagineos.broadcom.policy" \
     "usr/sbin/imagineos-seal-immutable.sh" \
     "usr/bin/imagineos-install-options-gui" \
     "usr/bin/imos" \

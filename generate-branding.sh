@@ -4015,24 +4015,34 @@ REMOVE_KEYS+=(
     "insecure"
 )
 
-# Apple MacBook / Mac hardware support (mbpfan + applesmc only enabled on genuine Apple hardware)
+# Apple MacBook / Mac hardware support (applesmc + coretemp; only enable mbpfan on legacy pre-7.x applesmc sysfs)
 SYS_VENDOR="$(cat /sys/class/dmi/id/sys_vendor 2>/dev/null || true)"
 if grep -qi '^Apple' <<< "$SYS_VENDOR"; then
     mkdir -p /etc/modules-load.d
     printf 'applesmc\ncoretemp\n' > /etc/modules-load.d/imagineos-apple.conf
+    if [ -d /run/systemd/system ]; then
+        modprobe applesmc 2>/dev/null || true
+        modprobe coretemp 2>/dev/null || true
+    fi
     if [ -f /usr/lib/systemd/system/mbpfan.service ]; then
-        if [ -d /run/systemd/system ]; then
-            modprobe applesmc 2>/dev/null || true
-            modprobe coretemp 2>/dev/null || true
-            systemctl enable --now mbpfan.service >/dev/null 2>&1 || true
+        # mbpfan 2.4.0 requires legacy /sys/devices/platform/applesmc.768/fan1_output; Linux 7.x moved applesmc
+        # to standard hwmon (where Apple SMC firmware regulates the fan automatically with pwm1_enable=2).
+        if [ -e /sys/devices/platform/applesmc.768/fan1_output ]; then
+            if [ -d /run/systemd/system ]; then
+                systemctl enable --now mbpfan.service >/dev/null 2>&1 || true
+            else
+                systemctl enable mbpfan.service >/dev/null 2>&1 || true
+            fi
         else
-            systemctl enable mbpfan.service >/dev/null 2>&1 || true
+            systemctl disable --now mbpfan.service >/dev/null 2>&1 || systemctl disable mbpfan.service >/dev/null 2>&1 || true
+            systemctl reset-failed mbpfan.service >/dev/null 2>&1 || true
         fi
     fi
 else
     rm -f /etc/modules-load.d/imagineos-apple.conf 2>/dev/null || true
     if [ -f /usr/lib/systemd/system/mbpfan.service ]; then
         systemctl disable mbpfan.service >/dev/null 2>&1 || true
+        systemctl reset-failed mbpfan.service >/dev/null 2>&1 || true
     fi
 fi
 
@@ -8203,6 +8213,15 @@ blacklist ssb
 blacklist brcmsmac
 BCM_BL_EOF
     log "[+] Broadcom Wi-Fi driver (wl) installation completed (rc=${RC})."
+    if [[ "$IN_INSTALLER" -eq 0 && "$IS_IMMUTABLE" -eq 0 ]]; then
+        log "[*] Activating Broadcom wl kernel module immediately..."
+        modprobe -r b43 b43legacy bcma ssb brcmsmac 2>/dev/null || true
+        if modprobe wl >> "$LOG_FILE" 2>&1; then
+            log "[+] Broadcom Wi-Fi (wl) module loaded — Wi-Fi is now active!"
+        else
+            log "[*] Reboot to finish loading the new Broadcom wl driver."
+        fi
+    fi
     if [[ -x /usr/sbin/imagineos-setup-secureboot.sh ]]; then
         /usr/sbin/imagineos-setup-secureboot.sh --mok-only >> "$LOG_FILE" 2>&1 || true
     fi
@@ -8213,6 +8232,221 @@ log "[!] Broadcom Wi-Fi driver installation returned exit code ${RC} — see ${L
 exit 0
 BCM_HELPER_EOF
 chmod +x "${OVERLAY_DIR}/usr/sbin/imagineos-install-broadcom-wifi.sh"
+
+cat <<'BCM_POL_EOF' > "${OVERLAY_DIR}/usr/share/polkit-1/actions/org.imagineos.broadcom.policy"
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE policyconfig PUBLIC "-//freedesktop//DTD PolicyKit Policy Configuration 1.0//EN"
+ "http://www.freedesktop.org/standards/PolicyKit/1/policyconfig.dtd">
+<policyconfig>
+  <vendor>ImagineOS Project</vendor>
+  <vendor_url>https://imagineos.net</vendor_url>
+  <action id="org.imagineos.broadcom.install">
+    <description>Install Broadcom Wi-Fi (wl) Driver</description>
+    <message>Authentication is required to install the proprietary Broadcom Wi-Fi (wl) driver</message>
+    <icon_name>network-wireless</icon_name>
+    <defaults>
+      <allow_any>auth_admin</allow_any>
+      <allow_inactive>auth_admin</allow_inactive>
+      <allow_active>auth_admin_keep</allow_active>
+    </defaults>
+    <annotate key="org.freedesktop.policykit.exec.path">/usr/sbin/imagineos-install-broadcom-wifi.sh</annotate>
+    <annotate key="org.freedesktop.policykit.exec.allow_gui">true</annotate>
+  </action>
+</policyconfig>
+BCM_POL_EOF
+
+cat <<'BCM_GUI_EOF' > "${OVERLAY_DIR}/usr/bin/imagineos-broadcom-firstboot"
+#!/usr/bin/env python3
+"""First-boot Broadcom Wi-Fi (wl) installer prompt — silent no-op unless a Broadcom wl adapter lacks the driver."""
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+WL_IDS = (
+    "[14e4:4311]", "[14e4:4312]", "[14e4:4313]", "[14e4:4315]",
+    "[14e4:4328]", "[14e4:4329]", "[14e4:432b]", "[14e4:432c]", "[14e4:432d]",
+    "[14e4:4353]", "[14e4:4357]", "[14e4:4358]", "[14e4:4359]", "[14e4:4365]",
+    "[14e4:43a0]", "[14e4:43a3]", "[14e4:43b1]", "[14e4:43b2]", "[14e4:4727]",
+)
+DISMISS_FLAG = Path.home() / ".config" / "imagineos-broadcom-dismissed"
+
+
+def detect_broadcom_wifi() -> str:
+    try:
+        r = subprocess.run(["lspci", "-nn"], capture_output=True, text=True, timeout=5)
+        for line in r.stdout.splitlines():
+            low = line.lower()
+            if any(pid in low for pid in WL_IDS):
+                parts = line.split(": ", 1)
+                return parts[1].strip() if len(parts) > 1 else line.strip()
+    except Exception:
+        pass
+    return ""
+
+
+def already_installed() -> bool:
+    try:
+        return subprocess.run(["rpm", "-q", "broadcom-wl"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode == 0
+    except Exception:
+        return False
+
+
+def main() -> int:
+    force_ui = "--show" in sys.argv
+    if not force_ui:
+        # Never pop up on Live CD or if already installed or dismissed
+        if os.path.isdir("/run/overlay/rootfsbase") or os.path.isdir("/run/rootfsbase"):
+            return 0
+        if DISMISS_FLAG.exists() or already_installed():
+            return 0
+
+    card = detect_broadcom_wifi()
+    if not card and not force_ui:
+        return 0
+
+    from PyQt6.QtCore import QThread, pyqtSignal
+    from PyQt6.QtGui import QIcon
+    from PyQt6.QtWidgets import (
+        QApplication,
+        QDialog,
+        QHBoxLayout,
+        QLabel,
+        QPlainTextEdit,
+        QPushButton,
+        QVBoxLayout,
+    )
+
+    class InstallWorker(QThread):
+        line = pyqtSignal(str)
+        done = pyqtSignal(int)
+
+        def run(self):
+            proc = subprocess.Popen(
+                ["pkexec", "/usr/sbin/imagineos-install-broadcom-wifi.sh"],
+                stdout=subprocess.PIPE,
+                stderr=subprocess.STDOUT,
+                text=True,
+                bufsize=1,
+            )
+            assert proc.stdout is not None
+            for ln in proc.stdout:
+                self.line.emit(ln.rstrip())
+            self.done.emit(proc.wait())
+
+    class BroadcomDialog(QDialog):
+        def __init__(self, adapter_name: str):
+            super().__init__()
+            self.setWindowTitle("ImagineOS — Broadcom Wi-Fi Driver Detected")
+            self.setFixedWidth(540)
+            for ic in ("/usr/share/pixmaps/imagineos-start.png", "/usr/share/pixmaps/distributor-logo.png"):
+                if os.path.exists(ic):
+                    self.setWindowIcon(QIcon(ic))
+                    break
+            self.setStyleSheet("""
+                QDialog, QWidget { background-color: #1a162b; color: #ede9fe; font-family: "Noto Sans", sans-serif; font-size: 10pt; }
+                QPlainTextEdit { background-color: #120e20; color: #d8ccff; border: 1px solid #3c2f66; border-radius: 6px; font-family: monospace; font-size: 9pt; }
+                QPushButton { background-color: #2a2146; color: #f3ecff; border: 1px solid #493b7a; border-radius: 6px; padding: 8px 16px; font-weight: 600; }
+                QPushButton:hover { background-color: #3b2672; border-color: #a855f7; }
+                QPushButton#primaryBtn { background-color: #7c3aed; border-color: #a855f7; color: #ffffff; }
+                QPushButton#primaryBtn:hover { background-color: #8b5cf6; }
+            """)
+            lay = QVBoxLayout(self)
+            lay.setContentsMargins(20, 18, 20, 18)
+            lay.setSpacing(12)
+
+            title = QLabel("Broadcom Wi-Fi Adapter Detected")
+            title.setStyleSheet("font-size: 13.5pt; font-weight: bold; color: #f5f3ff;")
+            lay.addWidget(title)
+
+            desc = QLabel(
+                f"Detected: <b>{adapter_name or 'Broadcom Wireless Adapter'}</b><br><br>"
+                "This wireless card (common on older MacBook Air/Pro & laptops) requires the proprietary "
+                "<b>broadcom-wl</b> kernel driver, which cannot be bundled inside patent-clean ISO images.<br><br>"
+                "Connect temporarily via <b>USB Ethernet</b> or <b>phone USB tethering</b>, then click "
+                "<b>Install Broadcom Wi-Fi Driver</b> below."
+            )
+            desc.setWordWrap(True)
+            desc.setStyleSheet("color: #d0c4f0;")
+            lay.addWidget(desc)
+
+            self.log = QPlainTextEdit()
+            self.log.setReadOnly(True)
+            self.log.setMaximumHeight(160)
+            self.log.hide()
+            lay.addWidget(self.log)
+
+            btns = QHBoxLayout()
+            self.later_btn = QPushButton("Remind Me Later")
+            self.later_btn.clicked.connect(self.reject)
+            btns.addWidget(self.later_btn)
+
+            self.dismiss_btn = QPushButton("Don't Ask Again")
+            self.dismiss_btn.clicked.connect(self.on_dismiss)
+            btns.addWidget(self.dismiss_btn)
+
+            btns.addStretch(1)
+            self.install_btn = QPushButton("Install Broadcom Wi-Fi Driver")
+            self.install_btn.setObjectName("primaryBtn")
+            self.install_btn.clicked.connect(self.on_install)
+            btns.addWidget(self.install_btn)
+            lay.addLayout(btns)
+            self.worker = None
+
+        def on_dismiss(self):
+            try:
+                DISMISS_FLAG.parent.mkdir(parents=True, exist_ok=True)
+                DISMISS_FLAG.write_text("dismissed\n", encoding="utf-8")
+            except Exception:
+                pass
+            self.reject()
+
+        def on_install(self):
+            self.install_btn.setEnabled(False)
+            self.later_btn.setEnabled(False)
+            self.dismiss_btn.setEnabled(False)
+            self.log.show()
+            self.log.appendPlainText("[*] Starting kernel-matched Broadcom Wi-Fi (wl) installation...")
+            self.worker = InstallWorker()
+            self.worker.line.connect(self.log.appendPlainText)
+            self.worker.done.connect(self.on_done)
+            self.worker.start()
+
+        def on_done(self, rc: int):
+            self.later_btn.setText("Close")
+            self.later_btn.setEnabled(True)
+            if already_installed():
+                is_imm = os.path.exists("/etc/imagineos-immutable")
+                if is_imm:
+                    self.log.appendPlainText("\n[+] Installed into new Immutable snapshot — reboot to enable Wi-Fi!")
+                else:
+                    self.log.appendPlainText("\n[+] Broadcom Wi-Fi driver installed! Check your Wi-Fi tray icon (or reboot if needed).")
+            else:
+                self.install_btn.setEnabled(True)
+                self.log.appendPlainText(f"\n[!] Could not install yet (rc={rc}). Make sure USB Ethernet/tethering is connected and retry.")
+
+    app = QApplication(sys.argv)
+    dlg = BroadcomDialog(card)
+    dlg.exec()
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
+BCM_GUI_EOF
+chmod +x "${OVERLAY_DIR}/usr/bin/imagineos-broadcom-firstboot"
+
+cat <<'BCM_AUTO_EOF' > "${OVERLAY_DIR}/etc/xdg/autostart/imagineos-broadcom-firstboot.desktop"
+[Desktop Entry]
+Type=Application
+Name=ImagineOS Broadcom Wi-Fi Setup
+Comment=Offers to install proprietary Broadcom wl Wi-Fi driver if a Broadcom wireless adapter is detected
+Exec=/usr/bin/imagineos-broadcom-firstboot
+Icon=network-wireless
+Terminal=false
+OnlyShowIn=KDE;
+X-KDE-autostart-after=panel
+BCM_AUTO_EOF
 
 cat <<'SEAL_IMM_EOF' > "${OVERLAY_DIR}/usr/sbin/imagineos-seal-immutable.sh"
 #!/usr/bin/env bash
