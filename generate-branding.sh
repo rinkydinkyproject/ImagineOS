@@ -650,6 +650,48 @@ Categories=Game;Utility;
 StartupNotify=true
 PUPGUI_DESK_EOF
 
+# Aerion lightweight email client smart launcher & official icon (default mailto handler; background service pre-installs Flatpak)
+if [[ -f "${PROJECT_DIR}/assets/aerion.png" ]]; then
+    cp "${PROJECT_DIR}/assets/aerion.png" "${OVERLAY_DIR}/usr/share/icons/hicolor/128x128/apps/io.github.hkdb.Aerion.png"
+    cp "${PROJECT_DIR}/assets/aerion.png" "${OVERLAY_DIR}/usr/share/pixmaps/io.github.hkdb.Aerion.png"
+fi
+cat <<'AERION_BIN_EOF' > "${OVERLAY_DIR}/usr/bin/imagineos-aerion"
+#!/usr/bin/env bash
+if flatpak info io.github.hkdb.Aerion >/dev/null 2>&1; then
+    exec flatpak run io.github.hkdb.Aerion "$@"
+fi
+exec konsole --title "Installing Aerion Mail" -e bash -c '
+    echo "Installing Aerion Email Client from Flathub..."
+    flatpak remote-add --if-not-exists --user flathub https://dl.flathub.org/repo/flathub.flatpakrepo || true
+    if flatpak install --user -y flathub io.github.hkdb.Aerion; then
+        nohup flatpak run io.github.hkdb.Aerion "$@" >/dev/null 2>&1 &
+        sleep 1
+    else
+        echo ""
+        echo "Could not install Aerion right now. Please check your internet connection and try again."
+        read -rp "Press Enter to close..."
+    fi
+' _ "$@"
+AERION_BIN_EOF
+chmod +x "${OVERLAY_DIR}/usr/bin/imagineos-aerion"
+
+cat <<'AERION_DESK_EOF' > "${OVERLAY_DIR}/usr/share/applications/io.github.hkdb.Aerion.desktop"
+[Desktop Entry]
+Type=Application
+Name=Aerion
+GenericName=Email
+Comment=A modern, lightweight open-source email client
+Keywords=Mail;E-mail;email;IMAP;SMTP;CardDAV;
+Exec=/usr/bin/imagineos-aerion %U
+Icon=io.github.hkdb.Aerion
+Terminal=false
+Categories=Network;Email;
+MimeType=x-scheme-handler/mailto;
+StartupNotify=true
+StartupWMClass=Aerion
+AERION_DESK_EOF
+
+
 # ImagineOS Pure Qt6 GUI System Updater (NO Konsole / NO terminal!) + Polkit helper + notifier
 cat <<'APPLY_UPD_EOF' > "${OVERLAY_DIR}/usr/sbin/imagineos-apply-updates.sh"
 #!/usr/bin/env bash
@@ -6820,12 +6862,57 @@ X-KDE-autostart-phase=2
 UPD_NOTIFY_DESK_EOF
 
 # System-wide Flatpak remotes (boredsquirrel/Flatpak-remotes — strictly above outdated-signatures warning)
-# plus Bazaar, ProtonUp-Qt, and DaVinci Resolve Flatpak meta-installer bundle
+# plus Bazaar, ProtonUp-Qt, Aerion Mail, and DaVinci Resolve Flatpak meta-installer bundle
 cat <<'FP_SETUP_EOF' > "${OVERLAY_DIR}/usr/sbin/imagineos-setup-flatpaks.sh"
 #!/usr/bin/env bash
 exec >> /var/log/imagineos-flatpaks.log 2>&1
 set -ux
 echo "=== ImagineOS Flatpak Setup started at $(date) ==="
+
+ensure_aerion_default_mail() {
+    # Ensure Aerion is set as default mailto handler for existing users who haven't explicitly set another client
+    for uhome in /home/*; do
+        [ -d "$uhome" ] || continue
+        u_owner="$(stat -c '%u:%g' "$uhome" 2>/dev/null || true)"
+        ma="${uhome}/.config/mimeapps.list"
+        if [ -f "$ma" ]; then
+            if ! grep -q '^x-scheme-handler/mailto=' "$ma" 2>/dev/null; then
+                python3 - "$ma" <<'PYMA' || true
+import sys
+from pathlib import Path
+p = Path(sys.argv[1])
+lines = p.read_text(encoding="utf-8", errors="ignore").splitlines()
+out = []
+inserted = False
+for i, ln in enumerate(lines):
+    out.append(ln)
+    if ln.strip() == "[Default Applications]" and not inserted:
+        out.append("x-scheme-handler/mailto=io.github.hkdb.Aerion.desktop;")
+        inserted = True
+if not inserted:
+    out.extend(["", "[Default Applications]", "x-scheme-handler/mailto=io.github.hkdb.Aerion.desktop;"])
+p.write_text("\n".join(out) + "\n", encoding="utf-8")
+PYMA
+                [ -n "$u_owner" ] && chown "$u_owner" "$ma" 2>/dev/null || true
+            fi
+        fi
+    done
+}
+
+# Fast-path: if core apps are already installed and Aerion was already provisioned (respecting manual uninstall), finish immediately
+if flatpak remotes --system --columns=name 2>/dev/null | grep -qx "flathub" && \
+   flatpak info --system io.github.kolunmi.Bazaar >/dev/null 2>&1 && \
+   flatpak info --system net.davidotek.pupgui2 >/dev/null 2>&1 && \
+   { [ -f /var/lib/imagineos/aerion-provisioned ] || flatpak info --system io.github.hkdb.Aerion >/dev/null 2>&1; }; then
+    if flatpak info --system io.github.hkdb.Aerion >/dev/null 2>&1; then
+        mkdir -p /var/lib/imagineos
+        touch /var/lib/imagineos/aerion-provisioned
+    fi
+    ensure_aerion_default_mail
+    echo "[+] Core Flatpaks already provisioned; disabling service."
+    systemctl disable imagineos-flathub.service 2>/dev/null || true
+    exit 0
+fi
 
 # Wait up to 90s for real HTTPS connectivity before attempting remote additions
 ONLINE=0
@@ -6857,23 +6944,34 @@ flatpak remote-add --system --if-not-exists gnome-nightly https://nightly.gnome.
 flatpak remote-add --system --if-not-exists webkit-sdk https://software.igalia.com/flatpak-refs/webkit-sdk.flatpakrepo || true
 
 # Install core Flatpak apps independently so one hiccup never blocks another
-flatpak install --system -y --noninteractive flathub io.github.kolunmi.Bazaar || true
-flatpak install --system -y --noninteractive flathub net.davidotek.pupgui2 || true
-flatpak install --system -y --noninteractive flathub it.mijorus.gearlever || true
-flatpak install --system -y --noninteractive flathub io.github.prateekmedia.appimagepool || true
-flatpak install --system -y --noninteractive flathub dev.deedles.Trayscale || true
+flatpak info --system io.github.kolunmi.Bazaar >/dev/null 2>&1 || flatpak install --system -y --noninteractive flathub io.github.kolunmi.Bazaar || true
+flatpak info --system net.davidotek.pupgui2 >/dev/null 2>&1 || flatpak install --system -y --noninteractive flathub net.davidotek.pupgui2 || true
+flatpak info --system it.mijorus.gearlever >/dev/null 2>&1 || flatpak install --system -y --noninteractive flathub it.mijorus.gearlever || true
+flatpak info --system io.github.prateekmedia.appimagepool >/dev/null 2>&1 || flatpak install --system -y --noninteractive flathub io.github.prateekmedia.appimagepool || true
+flatpak info --system dev.deedles.Trayscale >/dev/null 2>&1 || flatpak install --system -y --noninteractive flathub dev.deedles.Trayscale || true
+if [ ! -f /var/lib/imagineos/aerion-provisioned ]; then
+    flatpak info --system io.github.hkdb.Aerion >/dev/null 2>&1 || flatpak install --system -y --noninteractive flathub io.github.hkdb.Aerion || true
+fi
 
 # Install bundled DaVinci Resolve Flatpak meta-installer (night199uk/resolve-flatpak)
 if [ -s /opt/imagineos-extras/davinci-resolve.flatpak ]; then
     flatpak install --system -y --noninteractive /opt/imagineos-extras/davinci-resolve.flatpak || true
 fi
 
+if flatpak info --system io.github.hkdb.Aerion >/dev/null 2>&1; then
+    mkdir -p /var/lib/imagineos
+    touch /var/lib/imagineos/aerion-provisioned
+fi
+
+ensure_aerion_default_mail
+
 update-desktop-database /usr/share/applications 2>/dev/null || true
 gtk-update-icon-cache -f /usr/share/icons/hicolor 2>/dev/null || true
 
-# Disable service ONLY once Bazaar and ProtonUp-Qt are confirmed installed
+# Disable service ONLY once Bazaar, ProtonUp-Qt, and Aerion are confirmed installed
 if flatpak info --system io.github.kolunmi.Bazaar >/dev/null 2>&1 && \
-   flatpak info --system net.davidotek.pupgui2 >/dev/null 2>&1; then
+   flatpak info --system net.davidotek.pupgui2 >/dev/null 2>&1 && \
+   { [ -f /var/lib/imagineos/aerion-provisioned ] || flatpak info --system io.github.hkdb.Aerion >/dev/null 2>&1; }; then
     echo "[+] ImagineOS Flatpak setup complete at $(date)!"
     systemctl disable imagineos-flathub.service 2>/dev/null || true
     exit 0
@@ -6883,6 +6981,25 @@ echo "[!] One or more Flatpak apps did not finish installing; leaving service en
 exit 1
 FP_SETUP_EOF
 chmod +x "${OVERLAY_DIR}/usr/sbin/imagineos-setup-flatpaks.sh"
+
+mkdir -p "${OVERLAY_DIR}/etc/systemd/system"
+cat <<'FH_UNIT_EOF' > "${OVERLAY_DIR}/etc/systemd/system/imagineos-flathub.service"
+[Unit]
+Description=ImagineOS Flatpak Remotes & Core Apps Setup
+After=network-online.target
+Wants=network-online.target
+StartLimitIntervalSec=1200
+StartLimitBurst=5
+
+[Service]
+Type=simple
+ExecStart=/usr/sbin/imagineos-setup-flatpaks.sh
+Restart=on-failure
+RestartSec=120s
+
+[Install]
+WantedBy=multi-user.target
+FH_UNIT_EOF
 
 # Unified repository & GPG pre-trust configurator (Core Slowroll + Tier 1, 2 & 3 — Tier 4 excluded)
 cat <<'REPO_CFG_EOF' > "${OVERLAY_DIR}/usr/sbin/imagineos-configure-repos.sh"
@@ -7231,6 +7348,7 @@ kickoff.writeConfig("favorites", [
     "org.kde.dolphin.desktop",
     "librewolf.desktop",
     "helium.desktop",
+    "io.github.hkdb.Aerion.desktop",
     "euro-office-euro-office.desktop",
     "bentopdf.desktop",
     "artcraft-launcher.desktop",
@@ -7516,6 +7634,12 @@ x-scheme-handler/http=${DEFAULT_BROWSER_DESKTOP};helium.desktop;
 x-scheme-handler/https=${DEFAULT_BROWSER_DESKTOP};helium.desktop;
 x-scheme-handler/about=${DEFAULT_BROWSER_DESKTOP};helium.desktop;
 x-scheme-handler/unknown=${DEFAULT_BROWSER_DESKTOP};helium.desktop;
+x-scheme-handler/mailto=io.github.hkdb.Aerion.desktop;
+INNER_EOF
+mkdir -p "${OVERLAY_DIR}/etc/xdg"
+cat <<INNER_EOF > "${OVERLAY_DIR}/etc/xdg/mimeapps.list"
+[Default Applications]
+x-scheme-handler/mailto=io.github.hkdb.Aerion.desktop;
 INNER_EOF
 
 # Build clean merged kdeglobals (dark mode + darker purple accent #7c3aed + ImagineOS Global Theme!)

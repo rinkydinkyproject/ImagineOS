@@ -154,10 +154,20 @@ fi
     "etc/systemd/system/imagineos-repo-refresh.timer"
 
 build_pkg "imagineos-tools" \
-    "ImagineOS Desktop Launchers and App Helpers (Cockpit PWA, BentoPDF, AM-GUI, Bazaar)" \
+    "ImagineOS Desktop Launchers and App Helpers (Cockpit PWA, BentoPDF, AM-GUI, Bazaar, Aerion Mail)" \
     "Requires: python3
 Recommends: opi, fastfetch" \
-    "" "" \
+    "%post
+update-desktop-database /usr/share/applications >/dev/null 2>&1 || true
+gtk-update-icon-cache -f /usr/share/icons/hicolor >/dev/null 2>&1 || true
+if [ ! -f /var/lib/imagineos/aerion-provisioned ] && ! flatpak info --system io.github.hkdb.Aerion >/dev/null 2>&1; then
+    systemctl enable imagineos-flathub.service >/dev/null 2>&1 || true
+    if [ -d /run/systemd/system ] && [ -z \"\${TRANSACTIONAL_UPDATE:-}\" ]; then
+        systemctl daemon-reload >/dev/null 2>&1 || true
+        systemctl start --no-block imagineos-flathub.service >/dev/null 2>&1 || true
+    fi
+fi
+" "" \
     "usr/bin/imagineos-bentopdf" \
     "usr/bin/imagineos-artcraft" \
     "usr/bin/imagineos-cockpit" \
@@ -193,7 +203,14 @@ Recommends: opi, fastfetch" \
     "usr/bin/imos-appimage" \
     "usr/bin/imos-bench" \
     "usr/share/imagineos/docs/imagineos-guide.html" \
-    "usr/share/applications/imagineos-guide.desktop"
+    "usr/share/applications/imagineos-guide.desktop" \
+    "usr/bin/imagineos-aerion" \
+    "usr/share/applications/io.github.hkdb.Aerion.desktop" \
+    "usr/share/icons/hicolor/128x128/apps/io.github.hkdb.Aerion.png" \
+    "usr/share/pixmaps/io.github.hkdb.Aerion.png" \
+    "etc/xdg/mimeapps.list" \
+    "usr/sbin/imagineos-setup-flatpaks.sh" \
+    "etc/systemd/system/imagineos-flathub.service"
 
 build_pkg "imagineos-branding-themes" \
     "ImagineOS Purple Dark System Themes & Permanent Branding Guard (OS Identity, SDDM, Plymouth, GRUB, YaST2, Cockpit, Browsers, Euro-Office)" \
