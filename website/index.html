@@ -58,8 +58,9 @@
 					</div>
 					<p>
 						Built on the rock-solid rolling cadence of <strong>openSUSE Tumbleweed-Slowroll</strong> with an up-to-date Linux kernel,
-						a <strong>KDE Plasma 6</strong> Wayland desktop, 3rd party repositories, and curated gaming,
-						privacy, and creative apps ready from the moment you boot. Available in two synced editions right from the start:
+						a <strong>Custom KDE Plasma Desktop theme</strong> (KDE Plasma 6 Wayland), 3rd party repositories, curated gaming,
+						privacy, and creative apps, and <strong>retroactive hardware support to support older but still usable/serviceable desktops and laptops</strong>
+						ready from the moment you boot. Available in two synced editions right from the start:
 						<strong>ImagineOS Slowroll (Rolling)</strong> for traditional writable flexibility, or
 						<strong>ImagineOS Immutable (Atomic Btrfs)</strong> for a read-only, virtually unbreakable desktop with instant
 						Snapper rollbacks and the unified <code>imos</code> CLI.
@@ -99,7 +100,9 @@
 								Pre-loaded with <strong>Steam</strong>, latest <strong>Lutris (0.5.23+)</strong>, <strong>MangoHud</strong> (32/64-bit),
 								<strong>Goverlay</strong>, <strong>GameMode</strong>, <strong>Wine-Staging</strong>, <strong>Winetricks</strong>,
 								<strong>ProtonUp-Qt</strong>, and native <strong>protonup-rs</strong>. Tuned with <code>zstd</code> ZRAM, low-latency
-								gaming sysctls, NVMe/SSD I/O schedulers, and automatic hardware-conditional AMD/NVIDIA kernel parameters.
+								gaming sysctls, NVMe/SSD I/O schedulers, and automatic hardware-conditional AMD/NVIDIA kernel parameters—plus
+								<strong>retroactive hardware support to support older but still usable/serviceable desktops and laptops</strong>
+								(automatic low-RAM tuning, legacy SATA/USB/Apple input initramfs drivers, ALSA firmware, and opt-in Broadcom Wi-Fi support).
 							</p>
 						</div>
 					</div>
@@ -151,8 +154,9 @@
 				<div class="inner">
 					<h2>Two Editions, One Synced Experience: Slowroll vs. Immutable</h2>
 					<p>
-						Both editions share the <strong>exact same synced build version</strong>, KDE Plasma 6 purple desktop,
+						Both editions share the <strong>exact same synced build version</strong>, a <strong>Custom KDE Plasma Desktop theme</strong>,
 						CachyOS-class kernel/scheduler stack (<code>sched_ext</code> + <code>ananicy-cpp</code> + hardware-selective AMD/Intel tuning),
+						retroactive hardware support for older but still usable/serviceable desktops and laptops,
 						pre-configured repos, UEFI Secure Boot support, and the unified <code>imos</code> CLI. Pick the OS model that fits how you work:
 					</p>
 
@@ -188,8 +192,8 @@
 								</tr>
 								<tr>
 									<td><strong>Installer Options</strong></td>
-									<td>DVD-USB (offline YaST) &amp; Live (Calamares) with optional pre-install Codecs &amp; NVIDIA auto-detect</td>
-									<td>Immutable DVD-USB &amp; Immutable Live (Calamares) with the exact same optional Codecs &amp; NVIDIA auto-detect</td>
+									<td>DVD-USB (offline YaST) &amp; Live (Calamares) with optional pre-install Codecs, NVIDIA &amp; Broadcom Wi-Fi auto-detect</td>
+									<td>Immutable DVD-USB &amp; Immutable Live (Calamares) with the exact same optional Codecs, NVIDIA &amp; Broadcom Wi-Fi auto-detect</td>
 								</tr>
 							</tbody>
 						</table>
@@ -224,13 +228,13 @@
 					<h2>Desktop &amp; Tooling Screenshots</h2>
 					<p>Take a closer look at ImagineOS in action—from boot splash and KDE Plasma 6 desktop to Welcome Quick Setup, live <code>sched_ext</code> controls, System Updater, Euro-Office, and the <code>imos</code> CLI. Click any screenshot to inspect full-size.</p>
 					<div class="shot-grid">
-						<figure class="shot-card" data-index="0" tabindex="0" role="button" aria-label="View KDE Plasma 6 Desktop &amp; Dolphin full size">
-							<div class="shot-thumb"><img src="images/screenshots/desktop-dolphin.png" alt="ImagineOS KDE Plasma 6 Desktop and dark purple Dolphin file manager" loading="lazy" /></div>
-							<figcaption><strong>KDE Plasma 6 Desktop &amp; Dolphin</strong><span>Custom cosmic purple wallpaper, centered floating dock, and themed dark Dolphin.</span></figcaption>
+						<figure class="shot-card" data-index="0" tabindex="0" role="button" aria-label="View Custom KDE Plasma Desktop theme &amp; Dolphin full size">
+							<div class="shot-thumb"><img src="images/screenshots/desktop-dolphin.png" alt="ImagineOS Custom KDE Plasma Desktop theme and Dolphin file manager" loading="lazy" /></div>
+							<figcaption><strong>Custom KDE Plasma Desktop Theme &amp; Dolphin</strong><span>Custom wallpaper, centered floating dock, and themed Dolphin file manager.</span></figcaption>
 						</figure>
 						<figure class="shot-card" data-index="1" tabindex="0" role="button" aria-label="View Boot Splash full size">
 							<div class="shot-thumb"><img src="images/screenshots/boot-splash.png" alt="ImagineOS custom Plymouth and Plasma boot splash screen" loading="lazy" /></div>
-							<figcaption><strong>Seamless Boot &amp; Plasma Splash</strong><span>Cohesive dark purple ImagineOS branding from bootloader through desktop login.</span></figcaption>
+							<figcaption><strong>Seamless Boot &amp; Plasma Splash</strong><span>Cohesive ImagineOS branding from bootloader through desktop login.</span></figcaption>
 						</figure>
 						<figure class="shot-card" data-index="2" tabindex="0" role="button" aria-label="View Welcome &amp; What's New Hub full size">
 							<div class="shot-thumb"><img src="images/screenshots/welcome-overview.png" alt="ImagineOS Welcome app showing What's New release notes and Extra Media Codecs setup" loading="lazy" /></div>
@@ -248,9 +252,9 @@
 							<div class="shot-thumb"><img src="images/screenshots/system-updater.png" alt="ImagineOS native Qt6 System Updater refreshing Slowroll RPM and Flatpak repositories" loading="lazy" /></div>
 							<figcaption><strong>Native Qt6 System Updater</strong><span>Parallel updates across Slowroll RPMs (or atomic snapshots), Flatpaks, and AppImages.</span></figcaption>
 						</figure>
-						<figure class="shot-card" data-index="6" tabindex="0" role="button" aria-label="View Euro-Office Dark Purple Suite full size">
-							<div class="shot-thumb"><img src="images/screenshots/euro-office.png" alt="Euro-Office productivity suite themed in ImagineOS dark purple supporting DOCX, XLSX, PPTX, and PDF" loading="lazy" /></div>
-							<figcaption><strong>Euro-Office Productivity Suite</strong><span>Pre-themed dark purple office suite for DOCX, XLSX, PPTX, and PDF documents.</span></figcaption>
+						<figure class="shot-card" data-index="6" tabindex="0" role="button" aria-label="View Euro-Office Productivity Suite full size">
+							<div class="shot-thumb"><img src="images/screenshots/euro-office.png" alt="Euro-Office productivity suite matched to the Custom KDE Plasma Desktop theme supporting DOCX, XLSX, PPTX, and PDF" loading="lazy" /></div>
+							<figcaption><strong>Euro-Office Productivity Suite</strong><span>Pre-themed office suite for DOCX, XLSX, PPTX, and PDF documents.</span></figcaption>
 						</figure>
 						<figure class="shot-card" data-index="7" tabindex="0" role="button" aria-label="View Unified imos CLI full size">
 							<div class="shot-thumb"><img src="images/screenshots/imos-cli.png" alt="ImagineOS unified imos CLI running on ImagineOS Immutable showing RPM, Flatpak, AppImage, Snapshot, and benchmark commands" loading="lazy" /></div>
@@ -466,7 +470,8 @@ imos bench --compare     # Side-by-side % delta report</code></pre>
 						In case anyone is wondering, <strong>WHY PURPLE?</strong> Eh, I was watching a Prince music video and visually the
 						purple appealed to me—so that inspired the color scheme. The goal here is to give anyone imagining anything they want
 						to do the freedom to do it without the OS getting in the way. I&apos;ve included various community-vetted tweaks to
-						prevent hardware issues as much as possible on both Intel and AMD systems.
+						prevent hardware issues as much as possible on both Intel and AMD systems, alongside <strong>retroactive hardware support
+						to support older but still usable/serviceable desktops and laptops</strong>—so aging machines and older laptops stay fast and useful.
 					</p>
 					<p>
 						I&apos;ve made it possible using

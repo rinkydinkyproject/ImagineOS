@@ -563,7 +563,7 @@ ${PRIMARY_DL_SECTION}## Included ISO Builds
 |---|---|---|---|
 ${ISO_TABLE}
 ## What's Contained in This Build
-- **Desktop & Visual Identity**: KDE Plasma 6 Dark Mode, centered floating Fit-Content panel, custom ImagineOS Start icon, cosmic nebula wallpaper, animated 3-frame Plymouth boot splash & KDE Plasma 6 splash, themed GRUB2-EFI/BIOS bootloader & Btrfs snapshot entries.
+- **Desktop & Visual Identity**: Custom KDE Plasma Desktop theme (KDE Plasma 6), centered floating Fit-Content panel, custom ImagineOS Start icon, custom wallpaper, animated 3-frame Plymouth boot splash & KDE Plasma 6 splash, themed GRUB2-EFI/BIOS bootloader & Btrfs snapshot entries.
 - **Synced Editions (Rolling Slowroll + Immutable Atomic Btrfs, both in DVD-USB & Live)**:
   - **ImagineOS Slowroll (Rolling)**: Traditional mutable openSUSE Slowroll with Snapper Btrfs snapshots, \`zypper\`, and \`imos\`.
   - **ImagineOS Immutable (Atomic Btrfs)**: Read-only root filesystem (\`transactional-update\` + nested writable \`/etc\` + instant Btrfs rollback) with the exact same desktop, performance tuning, and \`imos\` overlay CLI.
@@ -576,6 +576,7 @@ ${ISO_TABLE}
 - **Productivity & Creative**: **Euro-Office**, **BentoPDF** (100% offline local desktop app), **ArtCraft Launcher** (AppImage), **Strawberry** (audio), **VLC** (video + Packman codecs), and **DaVinci Resolve Flatpak** meta-installer *(note: DaVinci Resolve menu icons appear as placeholders ONLY until DaVinci Resolve is installed via the bundled Flatpak installer)*.
 - **Gaming Stack**: **Steam**, **Lutris (\`0.5.23+\`)**, **MangoHud** (32/64-bit), **Goverlay**, **GameMode**, **Wine-Staging**, **Winetricks**, **ProtonUp-Qt** + native **\`protonup-rs\`**, 32/64-bit Mesa Vulkan.
 - **Performance & Hardware-Aware Tuning**: \`zstd\` ZRAM swap, gaming/desktop sysctls (\`vm.swappiness=10\`, \`vm.max_map_count=2147483642\`, \`kernel.split_lock_mitigate=0\`, BBR+FQ), NVMe/SSD/HDD I/O schedulers, \`irqbalance\`, \`fstrim.timer\`, and automatic hardware-conditional AMD/NVIDIA/bare-metal kernel tuning.
+- **Retroactive Hardware Support**: Broad support for older but still usable/serviceable desktops and laptops—portable legacy SATA/USB/Apple HID initramfs drivers, automatic low-RAM (\`< 6 GiB\`) tuning, bundled \`alsa-firmware\`, and opt-in Broadcom (\`wl\`) Wi-Fi support.
 - **System, Apps & Security**: **Native Qt6 System Updater** (RPMs & Flatpaks), **Cockpit Web Console** (Progressive Web App, also accessible at \`https://localhost:9090\`), **Myrlyn** (RPM GUI), **Bazaar** (Flatpak Store), **AppImagePool** (taskbar AppImage store), **Gear Lever** + **AM / AppMan + AM-GUI** + native FUSE2/FUSE3 AppImage support, official **Proton VPN** + OpenVPN/WireGuard, **Tailscale** (+ **Trayscale** GUI), **RustDesk** remote desktop, **RTTX Terminal** + **Konsole**.
 - **Software Ecosystem**: **43 3rd party RPM repositories** (Slowroll, Packman Full, Tiers 1–3 with conflict-free priorities) and **10 verified Flatpak remotes**.
 
