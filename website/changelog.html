@@ -84,7 +84,7 @@
 
 				function esc(str) {
 					return String(str).replace(/[&<>"']/g, c => ({
-						"&": "&amp;", "<": "&lt;", ">": "&gt;", """: "&quot;", "'": "&#39;"
+						"&": "&amp;", "<": "&lt;", ">": "&gt;", "'": "&#39;", '"': "&quot;"
 					}[c]));
 				}
 
