@@ -156,7 +156,7 @@ fi
 build_pkg "imagineos-tools" \
     "ImagineOS Desktop Launchers and App Helpers (Cockpit PWA, BentoPDF, AM-GUI, Bazaar)" \
     "Requires: python3
-Recommends: opi" \
+Recommends: opi, fastfetch" \
     "" "" \
     "usr/bin/imagineos-bentopdf" \
     "usr/bin/imagineos-artcraft" \

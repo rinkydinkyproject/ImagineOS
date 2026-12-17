@@ -486,6 +486,7 @@ if [[ "$ARCHIVE_ORG_ENABLED" -eq 1 && "$DRY_RUN" -eq 0 && -x "$IA_BIN" ]]; then
             --metadata="creator:ImagineOS Project (rinkydinkyproject)" \
             --metadata="subject:ImagineOS;Linux;openSUSE;Slowroll;KDE Plasma;Gaming Linux" \
             --metadata="description:Official ImagineOS ${RELEASE_VER} verified DVD-USB and Live ISO images with GPG-signed SHA256SUMS." \
+            --checksum \
             --retries 5; then
             ARCHIVE_UPLOADED=1
             echo "[+] Internet Archive fallback upload complete: ${ARCHIVE_PAGE_URL}"
@@ -650,11 +651,37 @@ if [[ "$DRY_RUN" -eq 1 ]]; then
 fi
 
 echo "[*] Publishing GitHub Release ${RELEASE_TAG} to ${GITHUB_REPO} (${#ASSETS[@]} assets)..."
-gh release create "$RELEASE_TAG" \
-    --repo "$GITHUB_REPO" \
-    --title "ImagineOS ${RELEASE_VER}" \
-    --notes-file "$NOTES_FILE" \
-    "${ASSETS[@]}"
+if ! gh release view "$RELEASE_TAG" --repo "$GITHUB_REPO" >/dev/null 2>&1; then
+    gh release create "$RELEASE_TAG" \
+        --repo "$GITHUB_REPO" \
+        --title "ImagineOS ${RELEASE_VER}" \
+        --notes-file "$NOTES_FILE"
+else
+    gh release edit "$RELEASE_TAG" \
+        --repo "$GITHUB_REPO" \
+        --title "ImagineOS ${RELEASE_VER}" \
+        --notes-file "$NOTES_FILE"
+fi
+
+idx=0
+for asset in "${ASSETS[@]}"; do
+    idx=$((idx + 1))
+    ab="$(basename "$asset")"
+    echo "[*] Uploading GitHub asset (${idx}/${#ASSETS[@]}): ${ab}..."
+    ok=0
+    for attempt in 1 2 3 4; do
+        if gh release upload "$RELEASE_TAG" "$asset" --repo "$GITHUB_REPO" --clobber; then
+            ok=1
+            break
+        fi
+        echo "[!] Attempt ${attempt}/4 failed for ${ab} — retrying in 10s..." >&2
+        sleep 10
+    done
+    if [[ "$ok" -ne 1 ]]; then
+        echo "[!] Failed to upload ${ab} after 4 attempts." >&2
+        exit 1
+    fi
+done
 
 # Update website/latest.json so Netlify & GitHub Pages Download buttons auto-update live!
 if [[ -d "${PROJECT_DIR}/website" ]]; then

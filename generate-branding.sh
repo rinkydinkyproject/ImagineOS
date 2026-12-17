@@ -9639,7 +9639,8 @@ print_help() {
     echo "  imos appimage remove  <name>                Remove a tracked AppImage and its shortcut"
     echo ""
     echo -e "${CYAN}Immutable Snapshot Commands:${RESET}"
-    echo "  imos status                           Show edition, active snapshot & pending snapshot"
+    echo "  imos status                           Show neofetch-style system info, edition, snapshot & imos commands"
+    echo "  imos changelog [--all|--online|N]     Show text-only ImagineOS release changelog"
     echo "  imos snapshots                        List Snapper Btrfs snapshots"
     echo "  imos rollback [num]                   Roll back to previous (or specified) snapshot"
     echo "  imos shell                            Open an interactive transactional-update snapshot shell"
@@ -9819,19 +9820,149 @@ case "$CMD" in
         ;;
 
     status)
-        echo -e "${PURPLE}Edition:${RESET}  $(edition_label)"
-        grep -E '^(PRETTY_NAME|VERSION)=' /etc/os-release 2>/dev/null || true
-        echo -e "${PURPLE}Kernel:${RESET}   $(uname -r)"
-        echo -e "${PURPLE}Root FS:${RESET}  $(findmnt -n -o FSTYPE,OPTIONS / 2>/dev/null || true)"
-        if is_immutable; then
+        if command -v fastfetch >/dev/null 2>&1; then
+            fastfetch --logo-color-1 magenta --logo-color-2 blue 2>/dev/null || fastfetch
             echo ""
-            if [[ "$(id -u)" -eq 0 ]]; then
-                transactional-update status 2>&1 || true
-            else
-                sudo transactional-update status 2>&1 || true
+        else
+            PRETTY_OS="$(grep -E '^PRETTY_NAME=' /etc/os-release 2>/dev/null | head -n 1 | cut -d= -f2- | tr -d '"')"
+            CPU_MODEL="$(awk -F: '/^model name/{gsub(/^[ 	]+/,"",$2); print $2; exit}' /proc/cpuinfo 2>/dev/null || echo unknown)"
+            MEM_INFO="$(free -h 2>/dev/null | awk '/^Mem:/{print $3 " / " $2}')"
+            UP_INFO="$(awk '{s=int($1); d=int(s/86400); h=int((s%86400)/3600); m=int((s%3600)/60); if(d>0) printf "%dd %dh %dm",d,h,m; else if(h>0) printf "%dh %dm",h,m; else printf "%dm",m}' /proc/uptime 2>/dev/null || echo n/a)"
+            echo -e "${PURPLE}   ___                   _             ___  ___  ${RESET}  ${PURPLE}${PRETTY_OS:-ImagineOS}${RESET}"
+            echo -e "${PURPLE}  |_ _|_ __ ___   __ _  __ _(_)_ __   ___ / _ \\/ __| ${RESET}  ${CYAN}Edition:${RESET}  $(edition_label)"
+            echo -e "${PURPLE}   | || '_ \` _ \\ / _\` |/ _\` | | '_ \\ / _ \\ | | \\__ \\ ${RESET}  ${CYAN}Kernel:${RESET}   $(uname -r)"
+            echo -e "${PURPLE}   | || | | | | | (_| | (_| | | | | |  __/ |_| |__) | ${RESET}  ${CYAN}Uptime:${RESET}   ${UP_INFO:-n/a}"
+            echo -e "${PURPLE}  |___|_| |_| |_|\\__,_|\\__, |_|_| |_|\\___|\\___/____/  ${RESET}  ${CYAN}CPU:${RESET}      ${CPU_MODEL}"
+            echo -e "${PURPLE}                       |___/                          ${RESET}  ${CYAN}Memory:${RESET}   ${MEM_INFO:-n/a}"
+            echo ""
+        fi
+        echo -e "${PURPLE}ImagineOS Status${RESET}"
+        echo -e "  ${CYAN}Edition:${RESET}   $(edition_label)"
+        echo -e "  ${CYAN}Root FS:${RESET}   $(findmnt -n -o FSTYPE,OPTIONS / 2>/dev/null || true)"
+        if is_immutable; then
+            ACTIVE_SUBVOL="$(findmnt -n -o OPTIONS / 2>/dev/null | grep -oE 'subvol=[^,]+' | cut -d= -f2 || true)"
+            ACTIVE_SNAP="$(echo "$ACTIVE_SUBVOL" | grep -oE '[0-9]+' | head -n 1 || true)"
+            echo -e "  ${CYAN}Snapshot:${RESET}  #${ACTIVE_SNAP:-active} (${ACTIVE_SUBVOL:-read-only Btrfs})"
+            if [[ "$(id -u)" -eq 0 ]] && command -v snapper >/dev/null 2>&1; then
+                snapper list --columns number,default,active,date,description 2>/dev/null | tail -n 6 | sed 's/^/  /' || true
             fi
         fi
+        echo ""
+        echo -e "${PURPLE}Quick imos Commands:${RESET}"
+        echo -e "  ${CYAN}imos update${RESET}             Update system RPMs, Flatpaks & tracked AppImages"
+        echo -e "  ${CYAN}imos install <pkg|url>${RESET}  Install RPM (atomic overlay on Immutable), Flatpak, or AppImage"
+        echo -e "  ${CYAN}imos remove <pkg>${RESET}       Remove RPM or Flatpak cleanly"
+        echo -e "  ${CYAN}imos changelog${RESET}          View ImagineOS release notes & changelog (text-only)"
+        echo -e "  ${CYAN}imos sched [mode]${RESET}       Inspect or switch live sched_ext CPU scheduler"
+        echo -e "  ${CYAN}imos bench [--quick]${RESET}    Run kernel/system benchmark suite"
+        if is_immutable; then
+            echo -e "  ${CYAN}imos snapshots${RESET}          List Snapper Btrfs snapshots"
+            echo -e "  ${CYAN}imos rollback [num]${RESET}     Roll back to previous snapshot on next reboot"
+        fi
+        echo -e "  ${CYAN}imos opi <query>${RESET}        Search/install OBS community packages (unsupported)"
+        echo -e "  ${CYAN}imos --help${RESET}             Show full imos command reference"
         exit 0
+        ;;
+
+    changelog|changes|whatsnew)
+        python3 - "$@" <<'PYCL_CLI'
+import json, sys, textwrap, urllib.request
+from pathlib import Path
+
+args = sys.argv[1:]
+show_all = "--all" in args or "-a" in args
+fetch_online = "--online" in args or "-o" in args
+limit = 3
+for a in args:
+    if a.isdigit() and int(a) > 0:
+        limit = int(a)
+
+PURPLE = "\033[1;35m"
+CYAN = "\033[1;36m"
+GREEN = "\033[1;32m"
+YELLOW = "\033[1;33m"
+DIM = "\033[2m"
+BOLD = "\033[1m"
+RESET = "\033[0m"
+TAG_COLORS = {
+    "new": GREEN,
+    "improved": CYAN,
+    "fixed": YELLOW,
+    "visual": PURPLE,
+    "licensing": DIM,
+}
+
+local_paths = [
+    Path("/usr/share/imagineos/changelog.json"),
+    Path("/usr/share/imagineos/docs/changelog.json"),
+]
+data = None
+source_label = "offline"
+
+if fetch_online:
+    try:
+        with urllib.request.urlopen(urllib.request.Request("https://imagineos.net/changelog.json", headers={"User-Agent": "ImagineOS-CLI/1.0"}), timeout=8) as r:
+            data = json.loads(r.read().decode("utf-8"))
+            source_label = "https://imagineos.net/changelog.json"
+    except Exception as e:
+        print(f"{YELLOW}[!] Online fetch failed ({e}); falling back to local changelog.{RESET}")
+
+if data is None:
+    for lp in local_paths:
+        if lp.is_file():
+            try:
+                data = json.loads(lp.read_text(encoding="utf-8"))
+                source_label = str(lp)
+                break
+            except Exception:
+                pass
+
+if data is None:
+    try:
+        with urllib.request.urlopen(urllib.request.Request("https://imagineos.net/changelog.json", headers={"User-Agent": "ImagineOS-CLI/1.0"}), timeout=8) as r:
+            data = json.loads(r.read().decode("utf-8"))
+            source_label = "https://imagineos.net/changelog.json"
+    except Exception as e:
+        print(f"[!] Could not load changelog locally or online: {e}", file=sys.stderr)
+        sys.exit(1)
+
+releases = data.get("releases", [])
+if not releases:
+    print("No changelog entries found.")
+    sys.exit(0)
+
+shown = releases if show_all else releases[:limit]
+print(f"{PURPLE}ImagineOS Changelog{RESET} {DIM}({source_label} — showing {len(shown)} of {len(releases)} releases){RESET}")
+print(f"{DIM}" + "=" * 72 + f"{RESET}")
+
+for rel in shown:
+    ver = rel.get("version", "unknown")
+    date = rel.get("date", "")
+    status = rel.get("status", "Release")
+    summary = rel.get("summary", "")
+    print(f"\n{BOLD}{PURPLE}ImagineOS {ver}{RESET}  {DIM}[{status} · {date}]{RESET}")
+    if summary:
+        for ln in textwrap.wrap(summary, width=76):
+            print(f"  {ln}")
+    for h in rel.get("highlights", []):
+        if isinstance(h, dict):
+            tag = str(h.get("tag", "note")).lower()
+            txt = str(h.get("text", ""))
+        else:
+            tag = "note"
+            txt = str(h)
+        col = TAG_COLORS.get(tag, CYAN)
+        prefix = f"  {col}[{tag.upper()}]{RESET} "
+        wrapped = textwrap.wrap(txt, width=70)
+        if wrapped:
+            print(prefix + wrapped[0])
+            for cont in wrapped[1:]:
+                print(" " * (len(tag) + 5) + cont)
+
+if not show_all and len(releases) > len(shown):
+    print(f"\n{DIM}Tip: run 'imos changelog --all' for full history or 'imos changelog --online' for latest live notes.{RESET}")
+PYCL_CLI
+        exit $?
         ;;
 
     snapshots|snap|snaps)
