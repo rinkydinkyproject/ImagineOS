@@ -183,6 +183,8 @@ jobs:
           fi
           (cd /tmp/stage-box64 && find . -type f -o -type l | sed 's|^\.|"|;s|$|"|') > /tmp/work/box64.files
           cat <<SPEC > /tmp/work/SPECS/box64.spec
+          %global __requires_exclude_from ^/usr/lib/box64-.*$
+          %global __provides_exclude_from ^/usr/lib/box64-.*$
           Name:           box64
           Version:        ${VER}
           Release:        1
