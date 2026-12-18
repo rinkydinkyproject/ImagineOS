@@ -176,21 +176,20 @@ jobs:
           cmake --build build -j"$(nproc)"
           DESTDIR=/tmp/stage-box64 cmake --install build
           # Keep binfmt registration cleanly disabled by default unless user enables Box64 via imos emu (prevents conflict with FEX-Emu)
-          if [ -f /tmp/stage-box64/usr/lib/binfmt.d/box64.conf ]; then
-            mkdir -p /tmp/stage-box64/usr/share/imagineos/binfmt
-            mv /tmp/stage-box64/usr/lib/binfmt.d/box64.conf /tmp/stage-box64/usr/share/imagineos/binfmt/box64.conf
-            rmdir -p /tmp/stage-box64/usr/lib/binfmt.d 2>/dev/null || true
-          fi
+          mkdir -p /tmp/stage-box64/usr/share/imagineos/binfmt
+          for bf in /tmp/stage-box64/usr/lib/binfmt.d/box*.conf /tmp/stage-box64/etc/binfmt.d/box*.conf; do
+            [ -f "$bf" ] && mv "$bf" /tmp/stage-box64/usr/share/imagineos/binfmt/
+          done
+          rmdir -p /tmp/stage-box64/usr/lib/binfmt.d /tmp/stage-box64/etc/binfmt.d 2>/dev/null || true
           (cd /tmp/stage-box64 && find . -type f -o -type l | sed 's|^\.|"|;s|$|"|') > /tmp/work/box64.files
           cat <<SPEC > /tmp/work/SPECS/box64.spec
-          %global __requires_exclude_from ^/usr/lib/box64-.*$
-          %global __provides_exclude_from ^/usr/lib/box64-.*$
           Name:           box64
           Version:        ${VER}
           Release:        1
           Summary:        Linux Userspace x86_64 Emulator with a twist (ARM64 Dynarec)
           License:        MIT
           URL:            https://github.com/ptitSeb/box64
+          AutoReqProv:    no
           %description
           Box64 lets you run x86_64 Linux programs (including games and Wine) on ARM64 Linux with ARM64 dynamic recompilation.
           %install
