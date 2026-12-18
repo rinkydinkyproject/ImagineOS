@@ -292,18 +292,7 @@ jobs:
           ln -s /opt/appimagepool/appimagepool "$STAGE/usr/bin/appimagepool"
           curl -fsSL "https://dl.flathub.org/media/io/github/prateekmedia.appimagepool/d4f5b376747061df72140daffd9d1b8c/icons/128x128/io.github.prateekmedia.appimagepool.png" \
             -o "$STAGE/usr/share/icons/hicolor/128x128/apps/io.github.prateekmedia.appimagepool.png" || true
-          cat <<'DESK' > "$STAGE/usr/share/applications/io.github.prateekmedia.appimagepool.desktop"
-          [Desktop Entry]
-          Type=Application
-          Name=AppImagePool
-          GenericName=AppImage Store
-          Comment=A simple, modern AppImageHub Client
-          Exec=/usr/bin/appimagepool
-          Icon=io.github.prateekmedia.appimagepool
-          Terminal=false
-          Categories=System;PackageManager;Utility;
-          StartupNotify=true
-          DESK
+          rmdir "$STAGE/usr/share/applications" 2>/dev/null || true
           mkdir -p /tmp/work/{BUILD,RPMS,SOURCES,SPECS,SRPMS}
           (cd "$STAGE" && find . -type f -o -type l | sed 's|^\.|"|;s|$|"|') > /tmp/work/appimagepool.files
           cat <<SPEC > /tmp/work/SPECS/appimagepool.spec

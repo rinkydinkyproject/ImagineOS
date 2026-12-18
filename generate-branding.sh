@@ -2804,6 +2804,9 @@ if [[ -s "${PROJECT_DIR}/assets/appimagepool.png" ]]; then
 fi
 cat <<'AIP_BIN_EOF' > "${OVERLAY_DIR}/usr/bin/imagineos-appimagepool"
 #!/usr/bin/env bash
+if [ -x /usr/bin/appimagepool ]; then
+    exec /usr/bin/appimagepool "$@"
+fi
 if flatpak info io.github.prateekmedia.appimagepool >/dev/null 2>&1; then
     exec flatpak run io.github.prateekmedia.appimagepool "$@"
 fi
