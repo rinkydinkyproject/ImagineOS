@@ -205,7 +205,7 @@ jobs:
           set -euo pipefail
           zypper --non-interactive install --no-recommends \
             clang lld llvm nasm python3 squashfs fuse3 fuse3-devel erofs-utils \
-            SDL2-devel libepoxy-devel libdrm-devel libX11-devel
+            SDL2-devel libepoxy-devel libdrm-devel libX11-devel qt6-base-devel qt6-declarative-devel
           mkdir -p /tmp/work/{BUILD,RPMS,SOURCES,SPECS,SRPMS} /tmp/stage-fex
           git clone --depth 1 --recurse-submodules --shallow-submodules https://github.com/FEX-Emu/FEX.git /tmp/fex
           cd /tmp/fex
@@ -215,7 +215,7 @@ jobs:
             -DCMAKE_BUILD_TYPE=Release \
             -DCMAKE_INSTALL_PREFIX=/usr \
             -DENABLE_LTO=False \
-            -DBUILD_TESTS=False \
+            -DBUILD_TESTING=False \
             -DENABLE_ASSERTIONS=False \
             -DBUILD_FEX_LINUX_TESTS=False \
             -DENABLE_VIXL_SIMULATOR=False \
