@@ -2,10 +2,43 @@
   "updated_at": "2026-12-17",
   "releases": [
     {
-      "version": "0.9-2026.12.16-1956",
+      "version": "0.9-2026.12.17-1253",
       "date": "2026-12-17",
       "status": "Latest Published Release",
       "badge": "latest",
+      "release_url": "https://github.com/rinkydinkyproject/ImagineOS/releases/tag/v0.9-2026.12.17-1253",
+      "archive_url": "",
+      "summary": "Verified ImagineOS 0.9-2026.12.17-1253 DVD-USB and Live + Calamares release.",
+      "highlights": [
+        {
+          "tag": "improved",
+          "text": "feat(mail): add Aerion Flatpak across all editions as default email client with RPM update provisioning (`f3b160b`)"
+        },
+        {
+          "tag": "improved",
+          "text": "Update website latest.json and changelog.json for ImagineOS 0.9-2026.12.16-1956 (`3d0597e`)"
+        },
+        {
+          "tag": "visual",
+          "text": "docs(website): use Custom KDE Plasma Desktop theme wording and highlight retroactive hardware support (`49e4313`)"
+        },
+        {
+          "tag": "new",
+          "text": "Add interactive 8-screenshot desktop & tooling gallery with lightbox to imagineos.net (`d4faabc`)"
+        }
+      ],
+      "details": [
+        "feat(mail): add Aerion Flatpak across all editions as default email client with RPM update provisioning (`f3b160b`)",
+        "Update website latest.json and changelog.json for ImagineOS 0.9-2026.12.16-1956 (`3d0597e`)",
+        "docs(website): use Custom KDE Plasma Desktop theme wording and highlight retroactive hardware support (`49e4313`)",
+        "Add interactive 8-screenshot desktop & tooling gallery with lightbox to imagineos.net (`d4faabc`)"
+      ]
+    },
+    {
+      "version": "0.9-2026.12.16-1956",
+      "date": "2026-12-17",
+      "status": "Published Release",
+      "badge": "archive",
       "summary": "Bulletproof Ventoy install reliability across all 4 ISOs, older hardware & Intel MacBook Air support (auto-detected Broadcom wl Wi-Fi + first-boot prompt), Immutable /usr/bin architecture & branding polish, OPI (OBS Package Installer) integration, and post-update Reboot & Service Restart dialogs.",
       "highlights": [
         {
