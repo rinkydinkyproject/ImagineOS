@@ -357,6 +357,25 @@
 						</div>
 					</div>
 
+					<div class="latest-highlights-box" id="arm64-upcoming" style="margin-top: 1.5em;">
+						<div class="latest-highlights-head">
+							<h3>Upcoming: ImagineOS ARM64 / AArch64 Edition</h3>
+							<span class="dl-badge immutable">In Active Development</span>
+						</div>
+						<p style="margin-bottom: 0.8em;">
+							Expanding ImagineOS&rsquo;s retroactive hardware mission to <strong>64-bit ARM (<code>aarch64</code>)</strong> on
+							<strong>openSUSE Tumbleweed ARM64</strong> with near-1:1 desktop &amp; app parity (Custom KDE Plasma Desktop theme,
+							ArtCraft + all 19 native ARM64 apps, Euro-Office, Helium, LibreWolf, Aerion, BentoPDF, RustDesk, AM-GUI, Bazaar,
+							<code>imos</code> CLI, open-source GPU drivers <code>panfrost</code>/<code>freedreno</code>/<code>nouveau</code>+<code>NVK</code>,
+							and optional <strong>Box64 / FEX-Emu</strong> <code>x86_64</code> compatibility).
+						</p>
+						<ul class="cl-highlights">
+							<li><span class="cl-tag cl-tag-new">Chromebooks</span><span><strong>Depthcharge ARM Chromebooks:</strong> Initial targets include Rockchip RK3399 (<code>gru</code> — Samsung Chromebook Plus, ASUS C101), MediaTek MT8173/MT8183/MT8192 (<code>oak</code>/<code>kukui</code>/<code>jacuzzi</code> — Lenovo Duet, Acer Spin 311), and Snapdragon 7c <code>sc7180</code> (<code>trogdor</code> — Acer Spin 513, Duet 5).</span></li>
+							<li><span class="cl-tag cl-tag-improved">Generic UEFI</span><span><strong>ARM64 UEFI Devices &amp; VMs:</strong> Generic <code>aarch64</code> images for Raspberry Pi 4/5 UEFI, Snapdragon laptops, ARM SBCs, and near-native VMs on Apple Silicon M1&ndash;M4 (UTM / Parallels).</span></li>
+							<li><span class="cl-tag cl-tag-visual">Roadmap</span><span><strong>Apple Silicon Bare-Metal:</strong> Planned Asahi-based image target for M1 &amp; M2 Macs (with M3/M4 following upstream Asahi Linux hardware bring-up).</span></li>
+						</ul>
+					</div>
+
 					<p class="meta-note">
 						<strong>Release Signing Key Fingerprint:</strong>
 						<code id="gpg-fpr">FEFA 9A90 4235 5E9A B9BB 905D 8DAF B2A4 F8CA E008</code> ·
@@ -492,11 +511,16 @@ imos bench --compare     # Side-by-side % delta report</code></pre>
 					<h2>Credits &amp; Upstream Projects</h2>
 					<p>ImagineOS stands on the shoulders of these open-source projects and communities:</p>
 					<ul class="credits-list">
-						<li><a href="https://en.opensuse.org/Portal:Slowroll" target="_blank" rel="noopener">openSUSE Slowroll</a> — Base OS</li>
-						<li><a href="https://kde.org/plasma-desktop/" target="_blank" rel="noopener">KDE Plasma 6</a> — Desktop</li>
+						<li><a href="https://en.opensuse.org/Portal:Slowroll" target="_blank" rel="noopener">openSUSE Slowroll</a> &amp; <a href="https://get.opensuse.org/tumbleweed/" target="_blank" rel="noopener">Tumbleweed</a> — Base OS</li>
+						<li><a href="https://kde.org/plasma-desktop/" target="_blank" rel="noopener">KDE Plasma 6</a> — Desktop Environment</li>
+						<li><a href="https://github.com/openSUSE/transactional-update" target="_blank" rel="noopener">transactional-update</a> &amp; <a href="https://snapper.io/" target="_blank" rel="noopener">Snapper</a> — Atomic Btrfs &amp; Rollbacks</li>
+						<li><a href="https://github.com/sched-ext/scx" target="_blank" rel="noopener">sched_ext (scx)</a> — eBPF CPU Schedulers</li>
+						<li><a href="https://gitlab.com/ananicy-cpp/ananicy-cpp" target="_blank" rel="noopener">ananicy-cpp</a> &amp; <a href="https://github.com/CachyOS/ananicy-rules" target="_blank" rel="noopener">CachyOS Rules</a> — Process Nice Tuning</li>
+						<li><a href="https://git.kernel.org/pub/scm/linux/kernel/git/mason/schbench.git" target="_blank" rel="noopener">schbench</a> — Scheduler Latency Benchmark</li>
 						<li><a href="https://packman.links2linux.de/" target="_blank" rel="noopener">Packman</a> — Codecs &amp; Media</li>
 						<li><a href="https://librewolf.net/" target="_blank" rel="noopener">LibreWolf</a> — Privacy Browser</li>
 						<li><a href="https://github.com/imputnet/helium-linux" target="_blank" rel="noopener">Helium Browser</a> — Chromium Fork</li>
+						<li><a href="https://github.com/hkdb/aerion" target="_blank" rel="noopener">Aerion</a> — Lightweight Email Client</li>
 						<li><a href="https://github.com/gorhill/uBlock" target="_blank" rel="noopener">uBlock Origin</a> — Ad Blocker</li>
 						<li><a href="https://bitwarden.com/" target="_blank" rel="noopener">Bitwarden</a> — Password Manager</li>
 						<li><a href="https://sponsor.ajay.app/" target="_blank" rel="noopener">SponsorBlock</a> — Sponsor Skipper</li>
@@ -504,10 +528,11 @@ imos bench --compare     # Side-by-side % delta report</code></pre>
 						<li><a href="https://www.strawberrymusicplayer.org/" target="_blank" rel="noopener">Strawberry</a> — Audio Player</li>
 						<li><a href="https://www.videolan.org/vlc/" target="_blank" rel="noopener">VLC</a> — Video Player</li>
 						<li><a href="https://github.com/alam00000/bentopdf" target="_blank" rel="noopener">BentoPDF</a> — Offline PDF Toolkit</li>
-						<li><a href="https://github.com/storytold/craft-launcher" target="_blank" rel="noopener">ArtCraft Launcher</a> — Creative Suite</li>
+						<li><a href="https://github.com/storytold/craft-launcher" target="_blank" rel="noopener">ArtCraft Launcher</a> &amp; Suite — Creative Apps</li>
 						<li><a href="https://github.com/night199uk/resolve-flatpak" target="_blank" rel="noopener">DaVinci Resolve Flatpak</a> — Video Editor</li>
-						<li><a href="https://github.com/shundhammer/myrlyn" target="_blank" rel="noopener">Myrlyn</a> — RPM Manager</li>
+						<li><a href="https://github.com/shundhammer/myrlyn" target="_blank" rel="noopener">Myrlyn</a> &amp; <a href="https://github.com/openSUSE/opi" target="_blank" rel="noopener">OPI</a> — RPM &amp; OBS Managers</li>
 						<li><a href="https://cockpit-project.org/" target="_blank" rel="noopener">Cockpit</a> — Web System Console</li>
+						<li><a href="https://distrobox.it/" target="_blank" rel="noopener">Distrobox</a> &amp; <a href="https://podman.io/" target="_blank" rel="noopener">Podman</a> — Container Workflows</li>
 						<li><a href="https://github.com/kolunmi/bazaar" target="_blank" rel="noopener">Bazaar</a> — Flatpak Store</li>
 						<li><a href="https://github.com/prateekmedia/appimagepool" target="_blank" rel="noopener">AppImagePool</a> — AppImage Store</li>
 						<li><a href="https://github.com/mijorus/gearlever" target="_blank" rel="noopener">Gear Lever</a> — AppImage Manager</li>
@@ -515,11 +540,13 @@ imos bench --compare     # Side-by-side % delta report</code></pre>
 						<li><a href="https://protonvpn.com/" target="_blank" rel="noopener">Proton VPN</a> — Privacy VPN</li>
 						<li><a href="https://tailscale.com/" target="_blank" rel="noopener">Tailscale</a> &amp; <a href="https://github.com/DeedleFake/trayscale" target="_blank" rel="noopener">Trayscale</a></li>
 						<li><a href="https://rustdesk.com/" target="_blank" rel="noopener">RustDesk</a> — Remote Desktop</li>
-						<li><a href="https://github.com/IllyaYalovyy/rttx" target="_blank" rel="noopener">rttx</a> — Tiling Terminal</li>
+						<li><a href="https://github.com/IllyaYalovyy/rttx" target="_blank" rel="noopener">rttx</a> &amp; <a href="https://github.com/fastfetch-cli/fastfetch" target="_blank" rel="noopener">Fastfetch</a> — Terminal &amp; System Info</li>
 						<li><a href="https://lutris.net/" target="_blank" rel="noopener">Lutris</a> — Gaming Platform</li>
 						<li><a href="https://github.com/DavidoTek/ProtonUp-Qt" target="_blank" rel="noopener">ProtonUp-Qt</a> &amp; <a href="https://github.com/auyer/protonup-rs" target="_blank" rel="noopener">protonup-rs</a></li>
 						<li><a href="https://github.com/flightlessmango/MangoHud" target="_blank" rel="noopener">MangoHud</a> &amp; <a href="https://github.com/benjamimgois/goverlay" target="_blank" rel="noopener">Goverlay</a></li>
 						<li><a href="https://github.com/FeralInteractive/gamemode" target="_blank" rel="noopener">Feral GameMode</a> &amp; <a href="https://www.winehq.org/" target="_blank" rel="noopener">Wine</a></li>
+						<li><a href="https://box86.org/" target="_blank" rel="noopener">Box64</a> &amp; <a href="https://fex-emu.com/" target="_blank" rel="noopener">FEX-Emu</a> — <code>x86_64</code> Emulation on ARM64</li>
+						<li><a href="https://asahilinux.org/" target="_blank" rel="noopener">Asahi Linux</a> — Apple Silicon Roadmap</li>
 						<li><a href="https://calamares.io/" target="_blank" rel="noopener">Calamares</a>, <a href="https://github.com/OSInside/kiwi" target="_blank" rel="noopener">KIWI NG</a> &amp; <a href="https://github.com/openSUSE/mksusecd" target="_blank" rel="noopener">mksusecd</a></li>
 					</ul>
 				</div>
