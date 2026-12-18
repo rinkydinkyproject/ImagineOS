@@ -1,0 +1,332 @@
+name: Build ImagineOS ARM64 (aarch64) Native RPMs
+
+on:
+  workflow_dispatch:
+    inputs:
+      packages:
+        description: "Comma-separated subset (default: all) — ananicy-cpp,schbench,rttx,box64,fex-emu,appimagepool"
+        required: false
+        default: "all"
+
+permissions:
+  contents: read
+
+jobs:
+  build-core-rpms:
+    name: Build ${{ matrix.pkg }} (aarch64)
+    runs-on: ubuntu-24.04-arm
+    container:
+      image: registry.opensuse.org/opensuse/tumbleweed:latest
+    strategy:
+      fail-fast: false
+      matrix:
+        pkg: [ananicy-cpp, schbench, rttx, box64, fex-emu]
+    steps:
+      - name: Check package filter
+        id: filter
+        shell: bash
+        run: |
+          WANT="${{ github.event.inputs.packages || 'all' }}"
+          if [[ "$WANT" == "all" || ",$WANT," == *",${{ matrix.pkg }},"* ]]; then
+            echo "run=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "run=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Install base RPM build toolchain
+        if: steps.filter.outputs.run == 'true'
+        run: |
+          zypper --non-interactive refresh
+          zypper --non-interactive install --no-recommends \
+            rpm-build git curl tar xz gzip make gcc gcc-c++ cmake ninja pkg-config
+
+      - name: Build ananicy-cpp (aarch64)
+        if: steps.filter.outputs.run == 'true' && matrix.pkg == 'ananicy-cpp'
+        run: |
+          set -euo pipefail
+          zypper --non-interactive install --no-recommends \
+            systemd-devel spdlog-devel fmt-devel nlohmann_json-devel pcre2-devel
+          mkdir -p /tmp/work/{BUILD,RPMS,SOURCES,SPECS,SRPMS}
+          git clone --depth 1 --recurse-submodules https://gitlab.com/ananicy-cpp/ananicy-cpp.git /tmp/ananicy-cpp
+          cd /tmp/ananicy-cpp
+          VER="$(git describe --tags --abbrev=0 2>/dev/null | sed 's/^v//' || echo '1.1.1')"
+          VER="${VER//-/.}.$(date +%Y%m%d)"
+          cmake -B build -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_INSTALL_PREFIX=/usr \
+            -DUSE_EXTERNAL_JSON=ON \
+            -DUSE_EXTERNAL_SPDLOG=ON \
+            -DUSE_EXTERNAL_FMTLIB=ON \
+            -DENABLE_SYSTEMD=ON \
+            -DUSE_BPF_PROC_IMPL=OFF
+          cmake --build build -j"$(nproc)"
+          DESTDIR=/tmp/stage-ananicy cmake --install build
+          cat <<SPEC > /tmp/work/SPECS/ananicy-cpp.spec
+          Name:           ananicy-cpp
+          Version:        ${VER}
+          Release:        1
+          Summary:        Ananicy rewritten in C++ for lower CPU and memory usage (ImagineOS ARM64)
+          License:        GPL-3.0-only
+          URL:            https://gitlab.com/ananicy-cpp/ananicy-cpp
+          %description
+          Ananicy Cpp auto-nice daemon for responsive Linux desktop and gaming workloads.
+          %install
+          cp -a /tmp/stage-ananicy/. %{buildroot}/
+          %post
+          systemctl enable ananicy-cpp.service >/dev/null 2>&1 || true
+          %files
+          /usr/bin/ananicy-cpp
+          /usr/lib/systemd/system/ananicy-cpp.service
+          /usr/include/ananicy_cpp*
+          /usr/lib64/cmake/ananicy-cpp*
+          /usr/lib64/libananicy_cpp*
+          SPEC
+          # Cleanly discover actual installed files in stage
+          (cd /tmp/stage-ananicy && find . -type f -o -type l | sed 's|^\.|"|;s|$|"|') > /tmp/work/ananicy.files
+          sed -i '/^%files/,$d' /tmp/work/SPECS/ananicy-cpp.spec
+          echo "%files -f /tmp/work/ananicy.files" >> /tmp/work/SPECS/ananicy-cpp.spec
+          rpmbuild --define "_topdir /tmp/work" --define "_debugsource_packages %{nil}" --define "debug_package %{nil}" -bb /tmp/work/SPECS/ananicy-cpp.spec
+          mkdir -p "$GITHUB_WORKSPACE/out-rpms"
+          cp -v /tmp/work/RPMS/aarch64/*.rpm "$GITHUB_WORKSPACE/out-rpms/"
+
+      - name: Build schbench (aarch64)
+        if: steps.filter.outputs.run == 'true' && matrix.pkg == 'schbench'
+        run: |
+          set -euo pipefail
+          mkdir -p /tmp/work/{BUILD,RPMS,SOURCES,SPECS,SRPMS} /tmp/stage-schbench/usr/bin
+          git clone --depth 1 https://git.kernel.org/pub/scm/linux/kernel/git/mason/schbench.git /tmp/schbench
+          cd /tmp/schbench
+          make -j"$(nproc)"
+          install -Dm0755 schbench /tmp/stage-schbench/usr/bin/schbench
+          VER="1.0.$(date +%Y%m%d)"
+          cat <<SPEC > /tmp/work/SPECS/schbench.spec
+          Name:           schbench
+          Version:        ${VER}
+          Release:        1
+          Summary:        Linux kernel scheduler wakeup latency benchmark
+          License:        GPL-2.0-only
+          URL:            https://git.kernel.org/pub/scm/linux/kernel/git/mason/schbench.git
+          %description
+          schbench measures scheduler wakeup latencies across message threads and worker threads.
+          %install
+          cp -a /tmp/stage-schbench/. %{buildroot}/
+          %files
+          /usr/bin/schbench
+          SPEC
+          rpmbuild --define "_topdir /tmp/work" --define "_debugsource_packages %{nil}" --define "debug_package %{nil}" -bb /tmp/work/SPECS/schbench.spec
+          mkdir -p "$GITHUB_WORKSPACE/out-rpms"
+          cp -v /tmp/work/RPMS/aarch64/*.rpm "$GITHUB_WORKSPACE/out-rpms/"
+
+      - name: Build rttx (aarch64)
+        if: steps.filter.outputs.run == 'true' && matrix.pkg == 'rttx'
+        run: |
+          set -euo pipefail
+          zypper --non-interactive install --no-recommends \
+            cargo rust gtk4-devel libadwaita-devel vte-devel protobuf-devel
+          mkdir -p /tmp/work/{BUILD,RPMS,SOURCES,SPECS,SRPMS} /tmp/stage-rttx
+          TAG="$(curl -fsSL https://api.github.com/repos/IllyaYalovyy/rttx/releases/latest | sed -n 's/.*"tag_name"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' | head -n1)"
+          TAG="${TAG:-v1.1.6}"
+          VER="${TAG#v}"
+          git clone --depth 1 --branch "$TAG" https://github.com/IllyaYalovyy/rttx.git /tmp/rttx
+          cd /tmp/rttx
+          export RTTX_GIT_HASH="$(git rev-parse --short HEAD)"
+          cargo build --release -p rttx -p rttx-server
+          APP_ID="io.github.IllyaYalovyy.rttx"
+          install -Dm0755 target/release/rttx /tmp/stage-rttx/usr/bin/rttx
+          install -Dm0755 target/release/rttx-server /tmp/stage-rttx/usr/bin/rttx-server
+          install -Dm0644 "clients/rttx/data/${APP_ID}.desktop" "/tmp/stage-rttx/usr/share/applications/${APP_ID}.desktop"
+          install -Dm0644 "clients/rttx/data/${APP_ID}.metainfo.xml" "/tmp/stage-rttx/usr/share/metainfo/${APP_ID}.metainfo.xml"
+          install -Dm0644 "clients/rttx/data/icons/hicolor/scalable/apps/${APP_ID}.svg" "/tmp/stage-rttx/usr/share/icons/hicolor/scalable/apps/${APP_ID}.svg"
+          if [ -f services/rttx-server/man/rttx-server.1 ]; then
+            install -Dm0644 services/rttx-server/man/rttx-server.1 /tmp/stage-rttx/usr/share/man/man1/rttx-server.1
+          fi
+          (cd /tmp/stage-rttx && find . -type f -o -type l | sed 's|^\.|"|;s|$|"|') > /tmp/work/rttx.files
+          cat <<SPEC > /tmp/work/SPECS/rttx.spec
+          Name:           rttx
+          Version:        ${VER}
+          Release:        1
+          Summary:        Rust/GTK4 tiling terminal emulator with persistent session daemon
+          License:        GPL-3.0-or-later
+          URL:            https://github.com/IllyaYalovyy/rttx
+          %description
+          rttx is a tiling terminal emulator built with Rust, GTK4 and Libadwaita with persistent sessions across restarts.
+          %install
+          cp -a /tmp/stage-rttx/. %{buildroot}/
+          %files -f /tmp/work/rttx.files
+          SPEC
+          rpmbuild --define "_topdir /tmp/work" --define "_debugsource_packages %{nil}" --define "debug_package %{nil}" -bb /tmp/work/SPECS/rttx.spec
+          mkdir -p "$GITHUB_WORKSPACE/out-rpms"
+          cp -v /tmp/work/RPMS/aarch64/*.rpm "$GITHUB_WORKSPACE/out-rpms/"
+
+      - name: Build Box64 (aarch64)
+        if: steps.filter.outputs.run == 'true' && matrix.pkg == 'box64'
+        run: |
+          set -euo pipefail
+          zypper --non-interactive install --no-recommends python3
+          mkdir -p /tmp/work/{BUILD,RPMS,SOURCES,SPECS,SRPMS} /tmp/stage-box64
+          git clone --depth 1 https://github.com/ptitSeb/box64.git /tmp/box64
+          cd /tmp/box64
+          VER="$(git describe --tags --abbrev=0 2>/dev/null | sed 's/^v//' || echo '0.3.4')"
+          VER="${VER//-/.}.$(date +%Y%m%d)"
+          cmake -B build -G Ninja \
+            -DARM_DYNAREC=ON \
+            -DCMAKE_BUILD_TYPE=RelWithDebInfo \
+            -DCMAKE_INSTALL_PREFIX=/usr \
+            -DNOGIT=1
+          cmake --build build -j"$(nproc)"
+          DESTDIR=/tmp/stage-box64 cmake --install build
+          # Keep binfmt registration cleanly disabled by default unless user enables Box64 via imos emu (prevents conflict with FEX-Emu)
+          if [ -f /tmp/stage-box64/usr/lib/binfmt.d/box64.conf ]; then
+            mkdir -p /tmp/stage-box64/usr/share/imagineos/binfmt
+            mv /tmp/stage-box64/usr/lib/binfmt.d/box64.conf /tmp/stage-box64/usr/share/imagineos/binfmt/box64.conf
+            rmdir -p /tmp/stage-box64/usr/lib/binfmt.d 2>/dev/null || true
+          fi
+          (cd /tmp/stage-box64 && find . -type f -o -type l | sed 's|^\.|"|;s|$|"|') > /tmp/work/box64.files
+          cat <<SPEC > /tmp/work/SPECS/box64.spec
+          Name:           box64
+          Version:        ${VER}
+          Release:        1
+          Summary:        Linux Userspace x86_64 Emulator with a twist (ARM64 Dynarec)
+          License:        MIT
+          URL:            https://github.com/ptitSeb/box64
+          %description
+          Box64 lets you run x86_64 Linux programs (including games and Wine) on ARM64 Linux with ARM64 dynamic recompilation.
+          %install
+          cp -a /tmp/stage-box64/. %{buildroot}/
+          %files -f /tmp/work/box64.files
+          SPEC
+          rpmbuild --define "_topdir /tmp/work" --define "_debugsource_packages %{nil}" --define "debug_package %{nil}" -bb /tmp/work/SPECS/box64.spec
+          mkdir -p "$GITHUB_WORKSPACE/out-rpms"
+          cp -v /tmp/work/RPMS/aarch64/*.rpm "$GITHUB_WORKSPACE/out-rpms/"
+
+      - name: Build FEX-Emu (aarch64)
+        if: steps.filter.outputs.run == 'true' && matrix.pkg == 'fex-emu'
+        run: |
+          set -euo pipefail
+          zypper --non-interactive install --no-recommends \
+            clang lld llvm nasm python3 squashfs fuse3 fuse3-devel erofs-utils \
+            libSDL2-devel libepoxy-devel libdrm-devel libX11-devel
+          mkdir -p /tmp/work/{BUILD,RPMS,SOURCES,SPECS,SRPMS} /tmp/stage-fex
+          git clone --depth 1 --recurse-submodules --shallow-submodules https://github.com/FEX-Emu/FEX.git /tmp/fex
+          cd /tmp/fex
+          VER="$(git describe --tags --abbrev=0 2>/dev/null | sed 's/^FEX-//;s/^v//' || echo '2601')"
+          VER="${VER//-/.}.$(date +%Y%m%d)"
+          CC=clang CXX=clang++ cmake -B build -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_INSTALL_PREFIX=/usr \
+            -DENABLE_LTO=False \
+            -DBUILD_TESTS=False \
+            -DENABLE_ASSERTIONS=False \
+            -DBUILD_FEX_LINUX_TESTS=False \
+            -DENABLE_VIXL_SIMULATOR=False \
+            -DUSE_LINKER=lld
+          cmake --build build -j"$(nproc)"
+          DESTDIR=/tmp/stage-fex cmake --install build
+          # Stage FEX binfmt definitions under /usr/share/imagineos/binfmt so imos emu cleanly switches between FEX & Box64
+          if [ -d /tmp/stage-fex/usr/lib/binfmt.d ]; then
+            mkdir -p /tmp/stage-fex/usr/share/imagineos/binfmt
+            mv /tmp/stage-fex/usr/lib/binfmt.d/*.conf /tmp/stage-fex/usr/share/imagineos/binfmt/ 2>/dev/null || true
+            rmdir -p /tmp/stage-fex/usr/lib/binfmt.d 2>/dev/null || true
+          fi
+          (cd /tmp/stage-fex && find . -type f -o -type l | sed 's|^\.|"|;s|$|"|') > /tmp/work/fex-emu.files
+          cat <<SPEC > /tmp/work/SPECS/fex-emu.spec
+          Name:           fex-emu
+          Version:        ${VER}
+          Release:        1
+          Summary:        Fast usermode x86 and x86-64 emulator for ARM64 Linux
+          License:        MIT
+          URL:            https://fex-emu.com/
+          Requires:       squashfs, erofs-utils, fuse3
+          %description
+          FEX-Emu runs x86 and x86-64 Linux applications and games natively on AArch64 hosts.
+          %install
+          cp -a /tmp/stage-fex/. %{buildroot}/
+          %files -f /tmp/work/fex-emu.files
+          SPEC
+          rpmbuild --define "_topdir /tmp/work" --define "_debugsource_packages %{nil}" --define "debug_package %{nil}" -bb /tmp/work/SPECS/fex-emu.spec
+          mkdir -p "$GITHUB_WORKSPACE/out-rpms"
+          cp -v /tmp/work/RPMS/aarch64/*.rpm "$GITHUB_WORKSPACE/out-rpms/"
+
+      - name: Upload built RPM artifact
+        if: steps.filter.outputs.run == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: arm64-rpm-${{ matrix.pkg }}
+          path: out-rpms/*.rpm
+          retention-days: 30
+
+  build-appimagepool:
+    name: Build AppImagePool (aarch64 Flutter)
+    runs-on: ubuntu-24.04-arm
+    continue-on-error: true
+    steps:
+      - name: Check package filter
+        id: filter
+        shell: bash
+        run: |
+          WANT="${{ github.event.inputs.packages || 'all' }}"
+          if [[ "$WANT" == "all" || ",$WANT," == *",appimagepool,"* ]]; then
+            echo "run=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "run=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Build AppImagePool Linux arm64 bundle & RPM
+        if: steps.filter.outputs.run == 'true'
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y clang cmake ninja-build pkg-config libgtk-3-dev liblzma-dev libstdc++-12-dev rpm curl git unzip xz-utils
+          git clone --depth 1 --branch stable https://github.com/flutter/flutter.git "$HOME/flutter"
+          export PATH="$HOME/flutter/bin:$PATH"
+          flutter config --no-analytics --enable-linux-desktop
+          git clone --depth 1 https://github.com/prateekmedia/appimagepool.git /tmp/appimagepool
+          cd /tmp/appimagepool
+          VER="$(git describe --tags --abbrev=0 2>/dev/null | sed 's/^v//' || echo '5.1.0')"
+          flutter pub get
+          flutter build linux --release
+          STAGE="/tmp/stage-appimagepool"
+          mkdir -p "$STAGE/opt/appimagepool" "$STAGE/usr/bin" "$STAGE/usr/share/applications" "$STAGE/usr/share/icons/hicolor/128x128/apps"
+          cp -a build/linux/arm64/release/bundle/. "$STAGE/opt/appimagepool/"
+          ln -s /opt/appimagepool/appimagepool "$STAGE/usr/bin/appimagepool"
+          curl -fsSL "https://dl.flathub.org/media/io/github/prateekmedia.appimagepool/d4f5b376747061df72140daffd9d1b8c/icons/128x128/io.github.prateekmedia.appimagepool.png" \
+            -o "$STAGE/usr/share/icons/hicolor/128x128/apps/io.github.prateekmedia.appimagepool.png" || true
+          cat <<'DESK' > "$STAGE/usr/share/applications/io.github.prateekmedia.appimagepool.desktop"
+          [Desktop Entry]
+          Type=Application
+          Name=AppImagePool
+          GenericName=AppImage Store
+          Comment=A simple, modern AppImageHub Client
+          Exec=/usr/bin/appimagepool
+          Icon=io.github.prateekmedia.appimagepool
+          Terminal=false
+          Categories=System;PackageManager;Utility;
+          StartupNotify=true
+          DESK
+          mkdir -p /tmp/work/{BUILD,RPMS,SOURCES,SPECS,SRPMS}
+          (cd "$STAGE" && find . -type f -o -type l | sed 's|^\.|"|;s|$|"|') > /tmp/work/appimagepool.files
+          cat <<SPEC > /tmp/work/SPECS/appimagepool.spec
+          Name:           appimagepool
+          Version:        ${VER}
+          Release:        1
+          Summary:        A simple, modern AppImageHub Client (ImagineOS ARM64 native build)
+          License:        GPL-3.0-or-later
+          URL:            https://github.com/prateekmedia/appimagepool
+          AutoReqProv:    no
+          %description
+          AppImagePool is a modern graphical AppImage store and updater built with Flutter.
+          %install
+          cp -a /tmp/stage-appimagepool/. %{buildroot}/
+          %files -f /tmp/work/appimagepool.files
+          SPEC
+          rpmbuild --define "_topdir /tmp/work" --define "_debugsource_packages %{nil}" --define "debug_package %{nil}" -bb /tmp/work/SPECS/appimagepool.spec
+          mkdir -p "$GITHUB_WORKSPACE/out-rpms"
+          cp -v /tmp/work/RPMS/aarch64/*.rpm "$GITHUB_WORKSPACE/out-rpms/"
+
+      - name: Upload AppImagePool RPM artifact
+        if: steps.filter.outputs.run == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: arm64-rpm-appimagepool
+          path: out-rpms/*.rpm
+          retention-days: 30
