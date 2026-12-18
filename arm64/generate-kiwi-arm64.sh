@@ -354,13 +354,20 @@ for pkg in "${ALL_PKGS[@]}"; do
     PACKAGES_XML+="        <package name=\"${pkg}\"/>"$'\n'
 done
 
+xml_esc() {
+    python3 -c 'import sys, xml.sax.saxutils as x; print(x.escape(sys.argv[1]))' "$1"
+}
+DISTRO_NAME_XML="$(xml_esc "$DISTRO_NAME")"
+DISTRO_VENDOR_XML="$(xml_esc "$DISTRO_VENDOR")"
+DISTRO_TAGLINE_XML="$(xml_esc "$DISTRO_TAGLINE")"
+
 cat <<XML_EOF > "${KIWI_ARM_DIR}/config.xml"
 <?xml version="1.0" encoding="utf-8"?>
-<image schemaversion="7.4" name="${IMG_BASE}" displayname="${DISTRO_NAME} ARM64 ${DISTRO_VERSION}">
+<image schemaversion="7.4" name="${IMG_BASE}" displayname="${DISTRO_NAME_XML} ARM64 ${DISTRO_VERSION}">
     <description type="system">
-        <author>${DISTRO_VENDOR}</author>
+        <author>${DISTRO_VENDOR_XML}</author>
         <contact>releases@imagineos.net</contact>
-        <specification>${DISTRO_NAME} ARM64 (aarch64) ${DISTRO_VERSION} — ${DISTRO_TAGLINE}</specification>
+        <specification>${DISTRO_NAME_XML} ARM64 (aarch64) ${DISTRO_VERSION} — ${DISTRO_TAGLINE_XML}</specification>
     </description>
 
     <profiles>
@@ -373,7 +380,7 @@ cat <<XML_EOF > "${KIWI_ARM_DIR}/config.xml"
               firmware="uefi"
               kernelcmdline="splash=silent quiet security=${KERNEL_SECURITY} mitigations=auto ${KERNEL_VT_ARGS}"
               mediacheck="true"
-              publisher="${DISTRO_VENDOR}"
+              publisher="${DISTRO_VENDOR_XML}"
               volid="${VOL_ID}"/>
         <version>${KIWI_VER}</version>
         <packagemanager>zypper</packagemanager>
