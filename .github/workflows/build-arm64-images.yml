@@ -66,11 +66,11 @@ jobs:
               ./arm64/generate-kiwi-arm64.sh
               if [[ "$TARGETS" == "all" || "$TARGETS" == "uefi-live" ]]; then
                 echo "[*] Building Generic ARM64 UEFI Live ISO..."
-                kiwi-ng --profile uefi-live system build --description ./arm64/kiwi-desc --target-dir /work/out-arm64/uefi-live
+                kiwi-ng --profile uefi-live system build --description ./arm64/kiwi-desc --target-dir /work/out-arm64/uefi-live || { tail -n 100 /work/out-arm64/uefi-live/build/image-root.log 2>/dev/null || true; exit 1; }
               fi
               if [[ "$TARGETS" == "all" || "$TARGETS" == "chromebooks" ]]; then
                 echo "[*] Building ARM64 RootFS tarball for Chromebook Depthcharge images..."
-                kiwi-ng --profile rootfs system build --description ./arm64/kiwi-desc --target-dir /work/out-arm64/rootfs
+                kiwi-ng --profile rootfs system build --description ./arm64/kiwi-desc --target-dir /work/out-arm64/rootfs || { tail -n 100 /work/out-arm64/rootfs/build/image-root.log 2>/dev/null || true; exit 1; }
                 ROOTFS_TAR="$(ls -1 /work/out-arm64/rootfs/*.tar.xz /work/out-arm64/rootfs/*.tbz 2>/dev/null | head -n1)"
                 echo "[*] Packing Depthcharge Chromebook images (gru, mediatek, trogdor)..."
                 ./arm64/pack-chromebook-depthcharge.sh "$ROOTFS_TAR" all /work/out-arm64/chromebooks

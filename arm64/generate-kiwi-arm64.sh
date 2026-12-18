@@ -420,9 +420,6 @@ cat <<XML_EOF > "${KIWI_ARM_DIR}/config.xml"
     <repository type="rpm-md" alias="tumbleweed-update" priority="90">
         <source path="${ARM64_UPDATE_REPO}"/>
     </repository>
-    <repository type="rpm-md" alias="packman-essentials" priority="90">
-        <source path="${ARM64_PACKMAN_REPO}"/>
-    </repository>
     <repository type="rpm-md" alias="games-tools" priority="105">
         <source path="${ARM64_GAMES_TOOLS_REPO}"/>
     </repository>
