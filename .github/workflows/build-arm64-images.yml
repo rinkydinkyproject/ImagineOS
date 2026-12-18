@@ -61,7 +61,7 @@ jobs:
                 python3-kiwi kiwi-systemdeps-core kiwi-systemdeps-iso-media kiwi-systemdeps-bootloaders \
                 curl git unzip tar xz gzip zstd btrfsprogs gptfdisk parted \
                 vboot u-boot-tools dtc file squashfs xorriso mtools dosfstools \
-                python3-Pillow ImageMagick
+                python3-Pillow ImageMagick dejavu-fonts noto-sans-fonts fontconfig rsync
               ./arm64/fetch-extras-arm64.sh
               ./arm64/generate-kiwi-arm64.sh
               if [[ "$TARGETS" == "all" || "$TARGETS" == "uefi-live" ]]; then
