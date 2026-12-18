@@ -140,7 +140,7 @@ jobs:
           if [ -f services/rttx-server/man/rttx-server.1 ]; then
             install -Dm0644 services/rttx-server/man/rttx-server.1 /tmp/stage-rttx/usr/share/man/man1/rttx-server.1
           fi
-          (cd /tmp/stage-rttx && find . -type f -o -type l | sed 's|^\.|"|;s|$|"|') > /tmp/work/rttx.files
+          (cd /tmp/stage-rttx && find . -type f -o -type l | sed -E 's|^\.(.*/man/man[0-9]/.*)$|\1*|; t; s|^\.|"|; s|$|"|') > /tmp/work/rttx.files
           cat <<SPEC > /tmp/work/SPECS/rttx.spec
           Name:           rttx
           Version:        ${VER}
@@ -205,7 +205,7 @@ jobs:
           set -euo pipefail
           zypper --non-interactive install --no-recommends \
             clang lld llvm nasm python3 squashfs fuse3 fuse3-devel erofs-utils \
-            libSDL2-devel libepoxy-devel libdrm-devel libX11-devel
+            SDL2-devel libepoxy-devel libdrm-devel libX11-devel
           mkdir -p /tmp/work/{BUILD,RPMS,SOURCES,SPECS,SRPMS} /tmp/stage-fex
           git clone --depth 1 --recurse-submodules --shallow-submodules https://github.com/FEX-Emu/FEX.git /tmp/fex
           cd /tmp/fex
@@ -228,7 +228,7 @@ jobs:
             mv /tmp/stage-fex/usr/lib/binfmt.d/*.conf /tmp/stage-fex/usr/share/imagineos/binfmt/ 2>/dev/null || true
             rmdir -p /tmp/stage-fex/usr/lib/binfmt.d 2>/dev/null || true
           fi
-          (cd /tmp/stage-fex && find . -type f -o -type l | sed 's|^\.|"|;s|$|"|') > /tmp/work/fex-emu.files
+          (cd /tmp/stage-fex && find . -type f -o -type l | sed -E 's|^\.(.*/man/man[0-9]/.*)$|\1*|; t; s|^\.|"|; s|$|"|') > /tmp/work/fex-emu.files
           cat <<SPEC > /tmp/work/SPECS/fex-emu.spec
           Name:           fex-emu
           Version:        ${VER}
