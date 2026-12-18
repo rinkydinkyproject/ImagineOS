@@ -1,0 +1,90 @@
+name: Build ImagineOS ARM64 (UEFI Live ISO & Depthcharge Chromebook Images)
+
+on:
+  workflow_dispatch:
+    inputs:
+      edition:
+        description: "rolling or immutable"
+        required: true
+        default: "rolling"
+        type: choice
+        options:
+          - rolling
+          - immutable
+      targets:
+        description: "Targets to build: uefi-live, chromebooks, or all"
+        required: true
+        default: "all"
+        type: choice
+        options:
+          - all
+          - uefi-live
+          - chromebooks
+
+permissions:
+  contents: read
+
+jobs:
+  build-arm64:
+    name: Build ImagineOS ARM64 (${{ github.event.inputs.edition }} / ${{ github.event.inputs.targets }})
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 240
+    steps:
+      - name: Free runner disk space
+        run: |
+          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/lib/android /opt/hostedtoolcache/CodeQL 2>/dev/null || true
+          df -h
+
+      - name: Checkout ImagineOS
+        uses: actions/checkout@v4
+
+      - name: Build ARM64 images inside privileged openSUSE Tumbleweed aarch64 container
+        env:
+          EDITION: ${{ github.event.inputs.edition }}
+          TARGETS: ${{ github.event.inputs.targets }}
+        run: |
+          set -euo pipefail
+          IMM=0
+          [[ "$EDITION" == "immutable" ]] && IMM=1
+          mkdir -p "$GITHUB_WORKSPACE/out-arm64"
+          docker run --rm --privileged \
+            -v "$GITHUB_WORKSPACE:/work" \
+            -v /dev:/dev \
+            -e IMAGINEOS_IMMUTABLE="$IMM" \
+            -e TARGETS="$TARGETS" \
+            -w /work \
+            registry.opensuse.org/opensuse/tumbleweed:latest \
+            bash -lc '
+              set -euo pipefail
+              zypper --non-interactive refresh
+              zypper --non-interactive install --no-recommends \
+                python3-kiwi kiwi-systemdeps-core kiwi-systemdeps-iso-media kiwi-systemdeps-bootloaders \
+                curl git unzip tar xz gzip zstd btrfsprogs gptfdisk parted \
+                vboot u-boot-tools dtc file squashfs xorriso mtools dosfstools \
+                python3-Pillow ImageMagick
+              ./arm64/fetch-extras-arm64.sh
+              ./arm64/generate-kiwi-arm64.sh
+              if [[ "$TARGETS" == "all" || "$TARGETS" == "uefi-live" ]]; then
+                echo "[*] Building Generic ARM64 UEFI Live ISO..."
+                kiwi-ng --profile uefi-live system build --description ./arm64/kiwi-desc --target-dir /work/out-arm64/uefi-live
+              fi
+              if [[ "$TARGETS" == "all" || "$TARGETS" == "chromebooks" ]]; then
+                echo "[*] Building ARM64 RootFS tarball for Chromebook Depthcharge images..."
+                kiwi-ng --profile rootfs system build --description ./arm64/kiwi-desc --target-dir /work/out-arm64/rootfs
+                ROOTFS_TAR="$(ls -1 /work/out-arm64/rootfs/*.tar.xz /work/out-arm64/rootfs/*.tbz 2>/dev/null | head -n1)"
+                echo "[*] Packing Depthcharge Chromebook images (gru, mediatek, trogdor)..."
+                ./arm64/pack-chromebook-depthcharge.sh "$ROOTFS_TAR" all /work/out-arm64/chromebooks
+              fi
+              ls -lh /work/out-arm64/*/* 2>/dev/null || true
+            '
+
+      - name: Upload built ARM64 images (checksums & manifests; ISOs/imgs if under artifact limit)
+        uses: actions/upload-artifact@v4
+        with:
+          name: imagineos-arm64-${{ github.event.inputs.edition }}-${{ github.event.inputs.targets }}
+          path: |
+            out-arm64/uefi-live/*.iso
+            out-arm64/uefi-live/*.sha256
+            out-arm64/chromebooks/*.img.xz
+            out-arm64/chromebooks/*.sha256
+          retention-days: 14
