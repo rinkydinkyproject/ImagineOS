@@ -225,20 +225,23 @@ ITS_CFG
     local root_sec=$((total_sec - root_start - 64))
     cgpt add -i 2 -t data -b "$root_start" -s "$root_sec" -l ImagineOS-ARM64 "$img_path"
 
-    LOOP_DEV="$(losetup --find --partscan --show "$img_path")"
-    partx -u "$LOOP_DEV" 2>/dev/null || partprobe "$LOOP_DEV" 2>/dev/null || true
-    sleep 1
-    dd if="$kpart" of="${LOOP_DEV}p1" bs=4M conv=fsync status=none
-    mkfs.btrfs -f -U "$root_uuid" -L "ImagineOS-ARM64" "${LOOP_DEV}p2" >/dev/null
+    # Write signed ChromeOS kernel partition directly at sector 8192 (no loop partition node needed!)
+    dd if="$kpart" of="$img_path" bs=512 seek=8192 conv=notrunc,fsync status=none
+
+    # Attach ONLY Partition 2 via --offset/--sizelimit (100% reliable inside Docker containers without udevd!)
+    local p2_offset=$((root_start * 512))
+    local p2_size=$((root_sec * 512))
+    LOOP_DEV="$(losetup --find --show --offset "$p2_offset" --sizelimit "$p2_size" "$img_path")"
+    mkfs.btrfs -f -U "$root_uuid" -L "ImagineOS-ARM64" "$LOOP_DEV" >/dev/null
 
     mkdir -p "${WORK}/mnt"
-    mount -o compress=zstd:1 "${LOOP_DEV}p2" "${WORK}/mnt"
+    mount -o compress=zstd:1 "$LOOP_DEV" "${WORK}/mnt"
     btrfs subvolume create "${WORK}/mnt/@" >/dev/null
     btrfs subvolume create "${WORK}/mnt/@/home" >/dev/null
     btrfs subvolume create "${WORK}/mnt/@/var" >/dev/null
     umount "${WORK}/mnt"
 
-    mount -o subvol=@,compress=zstd:1 "${LOOP_DEV}p2" "${WORK}/mnt"
+    mount -o subvol=@,compress=zstd:1 "$LOOP_DEV" "${WORK}/mnt"
     cp -a "${WORK}/rootfs/." "${WORK}/mnt/"
 
     cat <<FSTAB_EOF > "${WORK}/mnt/etc/fstab"

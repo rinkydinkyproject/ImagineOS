@@ -502,6 +502,15 @@ chmod 440 /etc/sudoers.d/99-imagineos-live
 cp -a /etc/skel/. /home/imagineos/ 2>/dev/null || true
 chown -R imagineos:users /home/imagineos 2>/dev/null || true
 
+# 6. Ensure a portable Btrfs/MMC/USB initrd exists in /boot (needed by Depthcharge Chromebook FIT images!)
+KVER="$(ls -1 /lib/modules 2>/dev/null | sort -V | tail -n1 || true)"
+if [[ -n "$KVER" && ! -f "/boot/initrd-${KVER}" ]]; then
+    echo "[*] Building portable ARM64 Chromebook/Btrfs initrd for ${KVER}..."
+    dracut --force --no-hostonly \
+        --add-drivers "btrfs mmc_block sdhci sdhci-pci sdhci-msm uas usb-storage xhci-hcd xhci-pci xhci-plat-hcd" \
+        "/boot/initrd-${KVER}" "$KVER" || true
+fi
+
 exit 0
 ARM_CFG_EOF
 chmod +x "${KIWI_ARM_DIR}/config.sh"
