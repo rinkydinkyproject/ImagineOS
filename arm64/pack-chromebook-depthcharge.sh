@@ -41,7 +41,7 @@ if [[ -z "$VBOOT_KEYDIR" ]]; then
 fi
 
 mkdir -p "$OUT_DIR"
-WORK="$(mktemp -d /tmp/imagineos-cb-pack.XXXXXX)"
+WORK="$(mktemp -d "${OUT_DIR}/.pack-work.XXXXXX")"
 cleanup() {
     set +e
     mountpoint -q "${WORK}/mnt" 2>/dev/null && umount "${WORK}/mnt"
@@ -81,15 +81,15 @@ pack_family() {
 
     case "$fam" in
         gru)
-            dtb_globs=("rockchip/rk3399-gru-*.dtb")
+            dtb_globs=("rk3399-gru-*.dtb")
             extra_cmdline="console=tty1 deferred_probe_timeout=30"
             ;;
         mediatek)
-            dtb_globs=("mediatek/mt8173-*.dtb" "mediatek/mt8183-*.dtb" "mediatek/mt8192-*.dtb")
+            dtb_globs=("mt8173-*.dtb" "mt8183-*.dtb" "mt8192-*.dtb")
             extra_cmdline="console=tty1 deferred_probe_timeout=30 clk_ignore_unused pd_ignore_unused"
             ;;
         trogdor)
-            dtb_globs=("qcom/sc7180-trogdor-*.dtb")
+            dtb_globs=("sc7180-trogdor-*.dtb")
             extra_cmdline="console=tty1 deferred_probe_timeout=30 clk_ignore_unused pd_ignore_unused"
             ;;
         *)
@@ -102,7 +102,7 @@ pack_family() {
     for g in "${dtb_globs[@]}"; do
         while IFS= read -r f; do
             [[ -f "$f" ]] && dtbs+=("$f")
-        done < <(find "$DTB_ROOT" -path "*/${g}" 2>/dev/null | sort)
+        done < <(find -L "$DTB_ROOT" -type f -name "${g}" 2>/dev/null | sort)
     done
 
     if [[ ${#dtbs[@]} -eq 0 ]]; then
@@ -226,6 +226,7 @@ ITS_CFG
     cgpt add -i 2 -t data -b "$root_start" -s "$root_sec" -l ImagineOS-ARM64 "$img_path"
 
     LOOP_DEV="$(losetup --find --partscan --show "$img_path")"
+    partx -u "$LOOP_DEV" 2>/dev/null || partprobe "$LOOP_DEV" 2>/dev/null || true
     sleep 1
     dd if="$kpart" of="${LOOP_DEV}p1" bs=4M conv=fsync status=none
     mkfs.btrfs -f -U "$root_uuid" -L "ImagineOS-ARM64" "${LOOP_DEV}p2" >/dev/null
