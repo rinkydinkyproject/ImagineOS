@@ -67,24 +67,61 @@ jobs:
               if [[ "$TARGETS" == "all" || "$TARGETS" == "uefi-live" ]]; then
                 echo "[*] Building Generic ARM64 UEFI Live ISO..."
                 kiwi-ng --profile uefi-live system build --description ./arm64/kiwi-desc --target-dir /work/out-arm64/uefi-live || { tail -n 100 /work/out-arm64/uefi-live/build/image-root.log 2>/dev/null || true; exit 1; }
+                rm -rf /work/out-arm64/uefi-live/build
+                (cd /work/out-arm64/uefi-live && for f in *.iso; do [ -f "$f" ] && sha256sum "$f" > "${f}.sha256"; done)
+                df -h
               fi
               if [[ "$TARGETS" == "all" || "$TARGETS" == "chromebooks" ]]; then
                 echo "[*] Building ARM64 RootFS tarball for Chromebook Depthcharge images..."
                 kiwi-ng --profile rootfs system build --description ./arm64/kiwi-desc --target-dir /work/out-arm64/rootfs || { tail -n 100 /work/out-arm64/rootfs/build/image-root.log 2>/dev/null || true; exit 1; }
-                ROOTFS_TAR="$(ls -1 /work/out-arm64/rootfs/*.tar.xz /work/out-arm64/rootfs/*.tbz 2>/dev/null | head -n1)"
+                rm -rf /work/out-arm64/rootfs/build
+                ROOTFS_TAR="$(find /work/out-arm64/rootfs -maxdepth 1 \( -name "*.tar.xz" -o -name "*.tbz" \) | sort | head -n1)"
+                echo "[*] Using RootFS tarball: ${ROOTFS_TAR}"
                 echo "[*] Packing Depthcharge Chromebook images (gru, mediatek, trogdor)..."
                 ./arm64/pack-chromebook-depthcharge.sh "$ROOTFS_TAR" all /work/out-arm64/chromebooks
+                rm -f "$ROOTFS_TAR"
+                df -h
               fi
               ls -lh /work/out-arm64/*/* 2>/dev/null || true
             '
 
-      - name: Upload built ARM64 images (checksums & manifests; ISOs/imgs if under artifact limit)
+      - name: Upload Generic ARM64 UEFI Live ISO
+        if: github.event.inputs.targets == 'all' || github.event.inputs.targets == 'uefi-live'
         uses: actions/upload-artifact@v4
         with:
-          name: imagineos-arm64-${{ github.event.inputs.edition }}-${{ github.event.inputs.targets }}
+          name: imagineos-arm64-${{ github.event.inputs.edition }}-uefi-live
           path: |
             out-arm64/uefi-live/*.iso
             out-arm64/uefi-live/*.sha256
-            out-arm64/chromebooks/*.img.xz
-            out-arm64/chromebooks/*.sha256
           retention-days: 14
+          if-no-files-found: ignore
+
+      - name: Upload Chromebook RK3399 (gru) Image
+        if: github.event.inputs.targets == 'all' || github.event.inputs.targets == 'chromebooks'
+        uses: actions/upload-artifact@v4
+        with:
+          name: imagineos-arm64-${{ github.event.inputs.edition }}-chromebook-gru
+          path: |
+            out-arm64/chromebooks/*-Chromebook-gru.img.xz*
+          retention-days: 14
+          if-no-files-found: ignore
+
+      - name: Upload Chromebook MediaTek (oak/kukui/asurada) Image
+        if: github.event.inputs.targets == 'all' || github.event.inputs.targets == 'chromebooks'
+        uses: actions/upload-artifact@v4
+        with:
+          name: imagineos-arm64-${{ github.event.inputs.edition }}-chromebook-mediatek
+          path: |
+            out-arm64/chromebooks/*-Chromebook-mediatek.img.xz*
+          retention-days: 14
+          if-no-files-found: ignore
+
+      - name: Upload Chromebook Snapdragon 7c (trogdor) Image
+        if: github.event.inputs.targets == 'all' || github.event.inputs.targets == 'chromebooks'
+        uses: actions/upload-artifact@v4
+        with:
+          name: imagineos-arm64-${{ github.event.inputs.edition }}-chromebook-trogdor
+          path: |
+            out-arm64/chromebooks/*-Chromebook-trogdor.img.xz*
+          retention-days: 14
+          if-no-files-found: ignore
