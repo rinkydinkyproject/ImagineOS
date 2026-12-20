@@ -337,6 +337,9 @@ print(".".join(str(int(n)) for n in nums[:3]))
 ' "$DISTRO_VERSION")"
 
 IMM="${IMAGINEOS_IMMUTABLE:-0}"
+if [[ "$IMM" == "1" ]]; then
+    touch "${OVERLAY_ARM}/etc/imagineos-immutable"
+fi
 IMG_BASE="$([[ "$IMM" == "1" ]] && echo "${DISTRO_ID}-Immutable-ARM64" || echo "${DISTRO_ID}-ARM64")"
 VOL_ID="$(echo "$([[ "$IMM" == "1" ]] && echo "IMAGINEOS_IMM_ARM64" || echo "IMAGINEOS_ARM64")" | cut -c 1-30)"
 

@@ -359,19 +359,21 @@
 
 					<div class="latest-highlights-box" id="arm64-upcoming" style="margin-top: 1.5em;">
 						<div class="latest-highlights-head">
-							<h3>Upcoming: ImagineOS ARM64 / AArch64 Edition</h3>
-							<span class="dl-badge immutable">In Active Development</span>
+							<h3 id="arm64-heading">ImagineOS ARM64 / AArch64 Edition</h3>
+							<span class="dl-badge immutable" id="arm64-status-badge">Preview Building</span>
 						</div>
 						<p style="margin-bottom: 0.8em;">
 							Expanding ImagineOS&rsquo;s retroactive hardware mission to <strong>64-bit ARM (<code>aarch64</code>)</strong> on
 							<strong>openSUSE Tumbleweed ARM64</strong> with near-1:1 desktop &amp; app parity (Custom KDE Plasma Desktop theme,
 							ArtCraft + all 19 native ARM64 apps, Euro-Office, Helium, LibreWolf, Aerion, BentoPDF, RustDesk, AM-GUI, Bazaar,
-							<code>imos</code> CLI, open-source GPU drivers <code>panfrost</code>/<code>freedreno</code>/<code>nouveau</code>+<code>NVK</code>,
-							and optional <strong>Box64 / FEX-Emu</strong> <code>x86_64</code> compatibility).
+							native Flutter AppImagePool, <code>imos</code> CLI, open-source GPU drivers <code>panfrost</code>/<code>freedreno</code>/<code>nouveau</code>+<code>NVK</code>,
+							and optional <strong>Box64 / FEX-Emu</strong> <code>x86_64</code> compatibility via <code>imagineos-x86-emu</code>).
 						</p>
-						<ul class="cl-highlights">
-							<li><span class="cl-tag cl-tag-new">Chromebooks</span><span><strong>Depthcharge ARM Chromebooks:</strong> Initial targets include Rockchip RK3399 (<code>gru</code> — Samsung Chromebook Plus, ASUS C101), MediaTek MT8173/MT8183/MT8192 (<code>oak</code>/<code>kukui</code>/<code>jacuzzi</code> — Lenovo Duet, Acer Spin 311), and Snapdragon 7c <code>sc7180</code> (<code>trogdor</code> — Acer Spin 513, Duet 5).</span></li>
-							<li><span class="cl-tag cl-tag-improved">Generic UEFI</span><span><strong>ARM64 UEFI Devices &amp; VMs:</strong> Generic <code>aarch64</code> images for Raspberry Pi 4/5 UEFI, Snapdragon laptops, ARM SBCs, and near-native VMs on Apple Silicon M1&ndash;M4 (UTM / Parallels).</span></li>
+						<div id="arm64-downloads-grid" class="edition-compare" style="margin-top: 0.9em; display: none;"></div>
+						<p id="arm64-meta-links" class="meta-note" style="margin-top: 0.6em; display: none;"></p>
+						<ul class="cl-highlights" style="margin-top: 0.8em;">
+							<li><span class="cl-tag cl-tag-new">Chromebooks</span><span><strong>Depthcharge ARM Chromebooks:</strong> Multi-DTB vboot-signed <code>.img.xz</code> images for Rockchip RK3399 (<code>gru</code> — Samsung Chromebook Plus, ASUS C101), MediaTek MT8173/MT8183/MT8192 (<code>oak</code>/<code>kukui</code>/<code>asurada</code> — Lenovo Duet, Acer Spin 311), and Snapdragon 7c <code>sc7180</code> (<code>trogdor</code> — Acer Spin 513, Duet 5). Flash to USB/SD, boot with <code>Ctrl+U</code>, and optionally run <code>sudo imagineos-install-to-emmc</code>.</span></li>
+							<li><span class="cl-tag cl-tag-improved">Generic UEFI</span><span><strong>ARM64 UEFI Devices &amp; VMs:</strong> Generic <code>aarch64</code> Live + Calamares ISO for Raspberry Pi 4/5 UEFI, Snapdragon laptops, ARM SBCs, and near-native VMs on Apple Silicon M1&ndash;M4 (UTM / Parallels).</span></li>
 							<li><span class="cl-tag cl-tag-visual">Roadmap</span><span><strong>Apple Silicon Bare-Metal:</strong> Planned Asahi-based image target for M1 &amp; M2 Macs (with M3/M4 following upstream Asahi Linux hardware bring-up).</span></li>
 						</ul>
 					</div>
@@ -741,6 +743,56 @@ imos bench --compare     # Side-by-side % delta report</code></pre>
 				} catch (_) {}
 
 				banner.innerHTML = `Official releases are published automatically to <strong>Internet Archive</strong> (Primary) and <strong>GitHub Releases</strong> (Mirror). Check back once the first release completes or build locally from GitHub.`;
+			})();
+		</script>
+		<script>
+			(async () => {
+				const grid = document.getElementById("arm64-downloads-grid");
+				const badge = document.getElementById("arm64-status-badge");
+				const heading = document.getElementById("arm64-heading");
+				const meta = document.getElementById("arm64-meta-links");
+				if (!grid || !badge) return;
+				const labels = {
+					uefi_live: "Generic UEFI Live ISO",
+					chromebook_gru: "Chromebook RK3399 (gru)",
+					chromebook_mediatek: "Chromebook MediaTek (MT8173/83/92)",
+					chromebook_trogdor: "Chromebook Snapdragon 7c (trogdor)"
+				};
+				function renderCard(title, sub, items) {
+					if (!items || !Object.keys(items).length) {
+						return `<div class="edition-box"><h4>${title}</h4><p>${sub}</p><p class="meta-note">Build in progress — download buttons will appear automatically once published.</p></div>`;
+					}
+					const btns = Object.entries(labels).map(([k, lbl]) => {
+						const it = items[k];
+						if (!it) return "";
+						const href = it.archive_url || "#";
+						const tor = it.torrent_url ? ` <a href="${it.torrent_url}" rel="noopener" style="font-size:0.8em;margin-left:0.4em;">(.torrent)</a>` : "";
+						return `<li style="margin-bottom:0.45em;"><a href="${href}" class="button small fit" target="_blank" rel="noopener">${lbl} (${it.size})</a>${tor}</li>`;
+					}).join("");
+					return `<div class="edition-box"><h4>${title}</h4><p>${sub}</p><ul class="actions stacked" style="margin-top:0.6em;">${btns}</ul></div>`;
+				}
+				try {
+					const res = await fetch("arm64-latest.json?t=" + Date.now(), { cache: "no-store" });
+					if (!res.ok) return;
+					const data = await res.json();
+					const eds = data.editions || {};
+					if (!eds.rolling && !eds.immutable) return;
+					if (heading) heading.textContent = `ImagineOS ARM64 / AArch64 — ${data.version}`;
+					badge.textContent = (eds.rolling && eds.immutable) ? "Rolling & Immutable Live" : "Rolling ARM64 Live · Immutable Building";
+					grid.innerHTML =
+						renderCard("ImagineOS ARM64 Rolling (Tumbleweed aarch64)", "Writable Btrfs root with Snapper, <code>imos</code>, and Box64/FEX-Emu.", eds.rolling) +
+						renderCard("ImagineOS ARM64 Immutable (Atomic Btrfs)", "Read-only atomic Btrfs root (<code>transactional-update</code>) with instant rollbacks.", eds.immutable);
+					grid.style.display = "";
+					if (meta) {
+						const links = [];
+						if (data.archive_item_url) links.push(`<a href="${data.archive_item_url}" target="_blank" rel="noopener">Archive.org ARM64 Mirror</a>`);
+						if (data.github_release_url) links.push(`<a href="${data.github_release_url}" target="_blank" rel="noopener">GitHub ARM64 Release &amp; SHA-256</a>`);
+						if (links.length) {
+							meta.innerHTML = `<strong>ARM64 Downloads &amp; Checksums:</strong> ${links.join(" &middot; ")}`;
+							meta.style.display = "";
+						}
+					}
+				} catch (_) {}
 			})();
 		</script>
 		<script>
