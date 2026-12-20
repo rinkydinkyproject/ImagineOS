@@ -370,36 +370,44 @@ fi
 # ------------------------------------------------------------------------------
 SF_UPLOADED=0
 SF_PROJECT_URL=""
-SF_SSH_CMD="ssh -o BatchMode=yes -o StrictHostKeyChecking=accept-new"
+SF_SSH_CMD="ssh -o BatchMode=yes -o IdentitiesOnly=yes -o ConnectTimeout=20 -o StrictHostKeyChecking=accept-new"
 if [[ -f "$SF_SSH_KEY" ]]; then
-    SF_SSH_CMD="ssh -i ${SF_SSH_KEY} -o BatchMode=yes -o StrictHostKeyChecking=accept-new"
+    SF_SSH_CMD="ssh -i ${SF_SSH_KEY} -o BatchMode=yes -o IdentitiesOnly=yes -o ConnectTimeout=20 -o StrictHostKeyChecking=accept-new"
 fi
 
 if [[ -n "$SOURCEFORGE_DEST" && -n "$SF_PROJECT" ]]; then
     SF_PROJECT_URL="https://sourceforge.net/projects/${SF_PROJECT}/files/releases/${RELEASE_TAG}/"
     if [[ "$DRY_RUN" -eq 0 ]]; then
         echo "[*] Uploading full unsplit ISO(s) to SourceForge fast mirror (${SOURCEFORGE_DEST%/}/${RELEASE_TAG}/)..."
-        SF_SFTP_OPTS="-o BatchMode=yes -o StrictHostKeyChecking=accept-new"
+        SF_SFTP_OPTS="-o BatchMode=yes -o IdentitiesOnly=yes -o ConnectTimeout=20 -o StrictHostKeyChecking=accept-new"
         [[ -f "$SF_SSH_KEY" ]] && SF_SFTP_OPTS="-i ${SF_SSH_KEY} ${SF_SFTP_OPTS}"
-        # SourceForge FRS runs rsync 3.1.4dev (no --mkpath), so pre-create directories via sftp
-        sftp $SF_SFTP_OPTS "${SF_USER}@frs.sourceforge.net" >/dev/null 2>&1 <<SFTP_MK || true
+        # Quick non-invasive banner check so we fail cleanly if SourceForge FRS is in maintenance
+        if ! timeout 8 bash -c 'exec 3<>/dev/tcp/frs.sourceforge.net/22; head -n 1 <&3' 2>/dev/null | grep -q '^SSH-'; then
+            echo "[!] Warning: SourceForge FRS (frs.sourceforge.net:22) is currently offline/unavailable; skipping SourceForge mirror for now." >&2
+        else
+            # SourceForge FRS runs rsync 3.1.4dev (no --mkpath), so pre-create directories via sftp
+            sftp $SF_SFTP_OPTS "${SF_USER}@frs.sourceforge.net" >/dev/null 2>&1 <<SFTP_MK || true
 -mkdir /home/frs/project/${SF_PROJECT}/releases
 -mkdir /home/frs/project/${SF_PROJECT}/releases/${RELEASE_TAG}
 SFTP_MK
-        SF_OK=1
-        for iso in "${ISOS[@]}"; do
-            base="$(basename "$iso")"
-            [[ "$base" == *-DVD-x86_64.iso ]] && base="${base/-DVD-x86_64.iso/-DVD-USB-x86_64.iso}"
-            if ! rsync -avP -e "$SF_SSH_CMD" "$iso" "${SOURCEFORGE_DEST%/}/${RELEASE_TAG}/${base}"; then
-                SF_OK=0
-                echo "[!] Warning: SourceForge rsync failed for ${base}" >&2
+            # Stage symlinks and upload all ISOs + checksums in ONE single rsync SSH session (avoids tripping FRS rate limits)
+            SF_BATCH_DIR="$(mktemp -d "${STAGE_DIR}/sf-batch.XXXXXX")"
+            for iso in "${ISOS[@]}"; do
+                base="$(basename "$iso")"
+                [[ "$base" == *-DVD-x86_64.iso ]] && base="${base/-DVD-x86_64.iso/-DVD-USB-x86_64.iso}"
+                ln -sf "$iso" "${SF_BATCH_DIR}/${base}"
+            done
+            ln -sf "$SUMS_FILE" "${SF_BATCH_DIR}/SHA256SUMS.txt"
+            [[ -f "${STAGE_DIR}/SHA256SUMS.txt.asc" ]] && ln -sf "${STAGE_DIR}/SHA256SUMS.txt.asc" "${SF_BATCH_DIR}/SHA256SUMS.txt.asc"
+            [[ -f "${STAGE_DIR}/IMAGINEOS-RELEASE-KEY.asc" ]] && ln -sf "${STAGE_DIR}/IMAGINEOS-RELEASE-KEY.asc" "${SF_BATCH_DIR}/IMAGINEOS-RELEASE-KEY.asc"
+            if rsync -aLvP --partial -e "$SF_SSH_CMD" "${SF_BATCH_DIR}/" "${SOURCEFORGE_DEST%/}/${RELEASE_TAG}/"; then
+                SF_UPLOADED=1
+            else
+                echo "[!] Warning: SourceForge batched rsync upload failed." >&2
             fi
-        done
-        if [[ "$SF_OK" -eq 1 ]]; then
-            rsync -avP -e "$SF_SSH_CMD" \
-                "$SUMS_FILE" "${STAGE_DIR}/SHA256SUMS.txt.asc" "${STAGE_DIR}/IMAGINEOS-RELEASE-KEY.asc" \
-                "${SOURCEFORGE_DEST%/}/${RELEASE_TAG}/" || true
-            SF_UPLOADED=1
+            rm -rf "$SF_BATCH_DIR"
+        fi
+        if [[ "$SF_UPLOADED" -eq 1 ]]; then
             echo "[+] SourceForge fast mirror upload complete: ${SF_PROJECT_URL}"
             # Keep SourceForge storage tidy (within 20-30 GB FOSS guideline); Archive.org retains all past releases
             if [[ "$SF_PRUNE_OLD" -eq 1 && -n "$SF_USER" ]]; then
