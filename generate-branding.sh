@@ -967,6 +967,11 @@ if command -v flatpak >/dev/null 2>&1; then
     flatpak update --system -y --noninteractive 2>&1 || true
 fi
 
+echo "PROGRESS:88:Checking upstream GitHub apps (Euro-Office, Helium, ArtCraft, AM-GUI, BentoPDF)..."
+if [[ -x /usr/sbin/imagineos-update-github-apps.sh ]]; then
+    /usr/sbin/imagineos-update-github-apps.sh --apply 2>&1 || true
+fi
+
 echo "PROGRESS:95:Updating ImagineOS branding & GRUB boot menu version..."
 if [[ -x /usr/sbin/imagineos-reapply-branding.sh ]]; then
     /usr/sbin/imagineos-reapply-branding.sh 2>&1 || true
@@ -1060,6 +1065,226 @@ echo "PROGRESS:100:Finished with warnings (exit code ${ZYP_RC})."
 exit "$ZYP_RC"
 APPLY_UPD_EOF
 chmod +x "${OVERLAY_DIR}/usr/sbin/imagineos-apply-updates.sh"
+
+cat <<'APPLY_UPD_EOF' > "${OVERLAY_DIR}/usr/sbin/imagineos-update-github-apps.sh"
+#!/usr/bin/env python3
+"""ImagineOS Upstream GitHub App Updater (Euro-Office, Helium, ArtCraft, AM-GUI, BentoPDF).
+
+Checks GitHub Releases for large (>100 MB) bundled ImagineOS applications that live
+outside openSUSE repos, and updates them cleanly on both Rolling and Immutable
+(x86_64 and aarch64) during `imos update`, `imos update-apps`, and System Updater.
+"""
+import json
+import os
+import platform
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import urllib.request
+from pathlib import Path
+
+STATE_FILE = Path("/var/lib/imagineos/github-apps.json")
+ARCH = platform.machine()
+IS_ARM = ARCH in ("aarch64", "arm64")
+
+APPS = [
+    {
+        "id": "euro-office",
+        "name": "Euro-Office",
+        "repo": "Euro-Office/DesktopEditors",
+        "regex": r"\.aarch64\.rpm$" if IS_ARM else r"\.x86_64\.rpm$",
+        "kind": "rpm",
+        "rpm_name": "euro-office-euro-office",
+    },
+    {
+        "id": "helium",
+        "name": "Helium Browser",
+        "repo": "imputnet/helium-linux",
+        "regex": r"arm64_linux\.tar\.xz$" if IS_ARM else r"x86_64_linux\.tar\.xz$",
+        "kind": "tar_opt",
+        "dest": "/opt/helium",
+    },
+    {
+        "id": "artcraft",
+        "name": "ArtCraft Launcher",
+        "repo": "storytold/craft-launcher",
+        "regex": r"linux-aarch64\.AppImage$" if IS_ARM else r"linux-x86_64\.AppImage$",
+        "kind": "appimage",
+        "dest": "/opt/artcraft/artcraft-launcher.AppImage",
+    },
+    {
+        "id": "am-gui",
+        "name": "AM-GUI",
+        "repo": "Shikakiben/AM-GUI",
+        "regex": r"aarch64\.AppImage$" if IS_ARM else r"x86_64\.AppImage$",
+        "kind": "appimage",
+        "dest": "/opt/am-gui/am-gui.AppImage",
+    },
+    {
+        "id": "bentopdf",
+        "name": "BentoPDF",
+        "repo": "alam00000/bentopdf",
+        "regex": r"^dist-.*\.zip$",
+        "kind": "zip_opt",
+        "dest": "/opt/bentopdf",
+    },
+]
+
+
+def is_immutable() -> bool:
+    if Path("/etc/imagineos-immutable").exists():
+        return True
+    try:
+        out = subprocess.check_output(["findmnt", "-n", "-o", "OPTIONS", "/"], text=True)
+        return "ro" in out.strip().split(",")
+    except Exception:
+        return False
+
+
+def load_state() -> dict:
+    try:
+        return json.loads(STATE_FILE.read_text(encoding="utf-8"))
+    except Exception:
+        return {}
+
+
+def save_state(st: dict) -> None:
+    try:
+        STATE_FILE.parent.mkdir(parents=True, exist_ok=True)
+        STATE_FILE.write_text(json.dumps(st, indent=2) + "\n", encoding="utf-8")
+    except Exception:
+        pass
+
+
+def norm_ver(v: str) -> str:
+    return v.strip().lstrip("vV").split("@")[0]
+
+
+def get_installed_ver(app: dict, state: dict) -> str:
+    if app["kind"] == "rpm":
+        try:
+            out = subprocess.check_output(
+                ["rpm", "-q", "--qf", "%{VERSION}", app["rpm_name"]],
+                stderr=subprocess.DEVNULL, text=True,
+            ).strip()
+            if out:
+                return norm_ver(out)
+        except Exception:
+            return ""
+    else:
+        if not Path(app["dest"]).exists():
+            return ""
+    return norm_ver(state.get(app["id"], ""))
+
+
+def fetch_latest(repo: str, regex: str):
+    req = urllib.request.Request(
+        f"https://api.github.com/repos/{repo}/releases/latest",
+        headers={"User-Agent": "ImagineOS-Updater/1.0"},
+    )
+    with urllib.request.urlopen(req, timeout=12) as resp:
+        d = json.loads(resp.read().decode("utf-8"))
+    tag = norm_ver(d.get("tag_name") or "")
+    rx = re.compile(regex)
+    for a in d.get("assets", []):
+        if rx.search(a.get("name", "")):
+            return tag, a["name"], a["browser_download_url"]
+    return tag, "", ""
+
+
+def run_cmd(cmd: list[str], immutable: bool) -> int:
+    if immutable and shutil.which("transactional-update"):
+        return subprocess.call(["transactional-update", "--continue", "run", *cmd])
+    return subprocess.call(cmd)
+
+
+def apply_update(app: dict, ver: str, fname: str, url: str, immutable: bool) -> bool:
+    print(f"[*] Updating {app['name']} -> {ver} ({fname})...", flush=True)
+    with tempfile.TemporaryDirectory(prefix="imagineos-ghapp-") as td:
+        dl = Path(td) / fname
+        rc = subprocess.call(["curl", "-fLsS", "--retry", "3", "-o", str(dl), url])
+        if rc != 0 or not dl.exists() or dl.stat().st_size == 0:
+            print(f"[!] Download failed for {app['name']}", flush=True)
+            return False
+
+        kind = app["kind"]
+        if kind == "rpm":
+            rc = run_cmd(["rpm", "-Uvh", "--nodeps", "--nosignature", str(dl)], immutable)
+            if rc == 0 and Path("/usr/sbin/imagineos-theme-euro-office.sh").exists():
+                subprocess.call(["/usr/sbin/imagineos-theme-euro-office.sh"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            return rc == 0
+        if kind == "appimage":
+            dest = app["dest"]
+            rc = run_cmd(["install", "-Dm0755", str(dl), dest], immutable)
+            return rc == 0
+        if kind == "tar_opt":
+            dest = app["dest"]
+            stage = Path(td) / "stage"
+            stage.mkdir()
+            if subprocess.call(["tar", "-xJf", str(dl), "--strip-components=1", "-C", str(stage)]) != 0:
+                return False
+            rc = run_cmd(["bash", "-c", f'rm -rf "{dest}.new" && cp -a "{stage}" "{dest}.new" && rm -rf "{dest}" && mv "{dest}.new" "{dest}"'], immutable)
+            return rc == 0
+        if kind == "zip_opt":
+            dest = app["dest"]
+            stage = Path(td) / "stage"
+            stage.mkdir()
+            if subprocess.call(["unzip", "-qo", str(dl), "-d", str(stage)]) != 0:
+                return False
+            rc = run_cmd(["bash", "-c", f'rm -rf "{dest}.new" && cp -a "{stage}" "{dest}.new" && rm -rf "{dest}" && mv "{dest}.new" "{dest}"'], immutable)
+            return rc == 0
+    return False
+
+
+def main() -> int:
+    mode = sys.argv[1] if len(sys.argv) > 1 else "--check"
+    apply_mode = mode in ("--apply", "apply", "update")
+    if apply_mode and os.geteuid() != 0:
+        print("[!] Run as root (or via `imos update-apps`) to apply GitHub app updates.", file=sys.stderr)
+        return 1
+
+    state = load_state()
+    imm = is_immutable()
+    updated_any = 0
+
+    for app in APPS:
+        inst = get_installed_ver(app, state)
+        # Only manage apps that are actually installed on this system
+        if app["kind"] == "rpm" and not inst:
+            continue
+        if app["kind"] != "rpm" and not Path(app["dest"]).exists():
+            continue
+        try:
+            latest, fname, url = fetch_latest(app["repo"], app["regex"])
+        except Exception as exc:
+            print(f"[!] Skipping {app['name']} (GitHub unreachable: {exc})", flush=True)
+            continue
+        if not latest or not url:
+            continue
+        if inst == latest:
+            if not apply_mode:
+                print(f"  [ok]     {app['name']:18s} {latest} (up to date)")
+            continue
+        if not apply_mode:
+            print(f"  [update] {app['name']:18s} {inst or 'bundled'} -> {latest}")
+            continue
+        if apply_update(app, latest, fname, url, imm):
+            state[app["id"]] = latest
+            save_state(state)
+            updated_any += 1
+            print(f"[+] Updated {app['name']} to {latest}!", flush=True)
+
+    if apply_mode and updated_any == 0:
+        print("[=] All bundled GitHub apps are already at latest upstream versions.", flush=True)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
+APPLY_UPD_EOF
+chmod +x "${OVERLAY_DIR}/usr/sbin/imagineos-update-github-apps.sh"
 
 cat <<'REFRESH_UPD_EOF' > "${OVERLAY_DIR}/usr/sbin/imagineos-refresh-repos.sh"
 #!/usr/bin/env bash
@@ -9909,6 +10134,10 @@ case "$CMD" in
                 echo -e "${PURPLE}[imos]${RESET} Updating system Flatpaks..."
                 flatpak update --system -y --noninteractive || true
             fi
+            if [[ -x /usr/sbin/imagineos-update-github-apps.sh ]]; then
+                echo -e "${PURPLE}[imos]${RESET} Checking bundled GitHub apps (Euro-Office, Helium, ArtCraft, AM-GUI, BentoPDF)..."
+                /usr/sbin/imagineos-update-github-apps.sh --apply || true
+            fi
             [[ "$rc" -eq 0 ]] && echo -e "${GREEN}[+] Atomic update complete!${RESET} Reboot to activate the new snapshot (${CYAN}imos status${RESET})."
             exit "$rc"
         else
@@ -9919,7 +10148,25 @@ case "$CMD" in
                 echo -e "${PURPLE}[imos]${RESET} Updating system Flatpaks..."
                 flatpak update --system -y --noninteractive || true
             fi
+            if [[ -x /usr/sbin/imagineos-update-github-apps.sh ]]; then
+                echo -e "${PURPLE}[imos]${RESET} Checking bundled GitHub apps (Euro-Office, Helium, ArtCraft, AM-GUI, BentoPDF)..."
+                /usr/sbin/imagineos-update-github-apps.sh --apply || true
+            fi
             exit "$rc"
+        fi
+        ;;
+
+    check-apps)
+        if [[ -x /usr/sbin/imagineos-update-github-apps.sh ]]; then
+            echo -e "${PURPLE}[imos]${RESET} Checking upstream GitHub versions for bundled apps..."
+            /usr/sbin/imagineos-update-github-apps.sh --check
+        fi
+        ;;
+
+    update-apps)
+        need_root "$CMD" "$@"
+        if [[ -x /usr/sbin/imagineos-update-github-apps.sh ]]; then
+            /usr/sbin/imagineos-update-github-apps.sh --apply
         fi
         ;;
 

@@ -210,7 +210,8 @@ fi
     "usr/share/pixmaps/io.github.hkdb.Aerion.png" \
     "etc/xdg/mimeapps.list" \
     "usr/sbin/imagineos-setup-flatpaks.sh" \
-    "etc/systemd/system/imagineos-flathub.service"
+    "etc/systemd/system/imagineos-flathub.service" \
+    "usr/sbin/imagineos-update-github-apps.sh"
 
 build_pkg "imagineos-branding-themes" \
     "ImagineOS Purple Dark System Themes & Permanent Branding Guard (OS Identity, SDDM, Plymouth, GRUB, YaST2, Cockpit, Browsers, Euro-Office)" \
