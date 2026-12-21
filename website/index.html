@@ -654,17 +654,17 @@ imos bench --compare     # Side-by-side % delta report</code></pre>
 					const rows = [];
 					const tLinks = [];
 					if (edA && edA.torrent_url) {
-						tLinks.push(`<a href="${edA.torrent_url}" rel="noopener">${labelA} .torrent</a>` + (edA.magnet_url ? ` (<a href="${edA.magnet_url}">Magnet</a>)` : ""));
+						tLinks.push(`<a href="${edA.torrent_url}" rel="noopener">${labelA} .torrent</a>`);
 					}
 					if (edB && edB.torrent_url) {
-						tLinks.push(`<a href="${edB.torrent_url}" rel="noopener">${labelB} .torrent</a>` + (edB.magnet_url ? ` (<a href="${edB.magnet_url}">Magnet</a>)` : ""));
+						tLinks.push(`<a href="${edB.torrent_url}" rel="noopener">${labelB} .torrent</a>`);
 					}
-					if (tLinks.length) rows.push(`<div><strong>BitTorrent (WebSeed):</strong> ${tLinks.join(" &middot; ")}</div>`);
+					if (tLinks.length) rows.push(`<div><strong>BitTorrent (HTTP WebSeed):</strong> ${tLinks.join(" &middot; ")}</div>`);
 					const fbLinks = [];
 					if (edA && edA.archive_url) fbLinks.push(`<a href="${edA.archive_url}" target="_blank" rel="noopener">${labelA}</a>`);
 					if (edB && edB.archive_url) fbLinks.push(`<a href="${edB.archive_url}" target="_blank" rel="noopener">${labelB}</a>`);
 					if (archiveItemUrl && fbLinks.length) fbLinks.push(`<a href="${archiveItemUrl}" target="_blank" rel="noopener">Item Page</a>`);
-					if (fbLinks.length) rows.push(`<div><strong>Archive.org Fallback:</strong> ${fbLinks.join(" &middot; ")}</div>`);
+					if (fbLinks.length) rows.push(`<div><strong>Archive.org Direct:</strong> ${fbLinks.join(" &middot; ")}</div>`);
 					boxEl.innerHTML = rows.join("");
 				}
 
@@ -684,16 +684,18 @@ imos bench --compare     # Side-by-side % delta report</code></pre>
 							const edImmLive = eds.immutable_live;
 							const hasSf = Boolean((edDvd && edDvd.sourceforge_url) || (edLive && edLive.sourceforge_url));
 							const hasImmSf = Boolean((edImmDvd && edImmDvd.sourceforge_url) || (edImmLive && edImmLive.sourceforge_url));
-							const primaryHost = hasSf ? "SourceForge Global Mirror" : "Internet Archive";
+							const hasArch = Boolean((edDvd && edDvd.archive_url) || (edLive && edLive.archive_url));
+							const hasImmArch = Boolean((edImmDvd && edImmDvd.archive_url) || (edImmLive && edImmLive.archive_url));
+							const primaryHost = hasSf ? "SourceForge Global Mirror" : (hasArch ? "Internet Archive" : "GitHub Releases");
 							if (badgeEl) {
 								badgeEl.textContent = hasSf
 									? "Rolling Slowroll · Fast Global Mirror (SourceForge)"
-									: "Rolling Slowroll · Single Full ISO (Archive.org)";
+									: (hasArch ? "Rolling Slowroll · Single Full ISO (Archive.org)" : "Rolling Slowroll · GitHub Releases Mirror");
 							}
 							if (immBadgeEl) {
 								immBadgeEl.textContent = hasImmSf
 									? "Immutable Atomic · Fast Global Mirror (SourceForge)"
-									: (edImmDvd || edImmLive ? "Immutable Atomic · Single Full ISO (Archive.org)" : "Immutable Atomic · Publishing Soon");
+									: (hasImmArch ? "Immutable Atomic · Single Full ISO (Archive.org)" : "Immutable Atomic · GitHub Releases Mirror");
 							}
 							banner.innerHTML = `Latest verified synced release: <strong>ImagineOS ${data.version}</strong> (Rolling &amp; Immutable) · Primary downloads via <strong>${primaryHost}</strong> + <strong>BitTorrent (HTTP WebSeeds)</strong> with <strong>Archive.org</strong> &amp; <strong>GitHub Releases</strong> fallbacks.`;
 							if (data.github_release_url) btnGh.href = data.github_release_url;

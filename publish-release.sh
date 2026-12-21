@@ -431,47 +431,14 @@ else
 fi
 
 # ------------------------------------------------------------------------------
-# 2. Generate BitTorrent (.torrent) + BEP-19 HTTP WebSeeds (SourceForge + Archive.org)
+# 2. Permanent Fallback & Historical Archive: Internet Archive (archive.org)
+#    (Uploaded BEFORE generating .torrent files so direct non-redirecting WebSeed
+#     storage URLs can be embedded and verified live!)
 # ------------------------------------------------------------------------------
 ARCHIVE_ITEM="${ARCHIVE_ITEM_PREFIX}-${RELEASE_VER//./-}"
 ARCHIVE_PAGE_URL="https://archive.org/details/${ARCHIVE_ITEM}"
-TORRENT_FILES=()
-declare -A EDITION_TORRENT_URL=()
-declare -A EDITION_MAGNET_URL=()
-
-for iso in "${ISOS[@]}"; do
-    base="$(basename "$iso")"
-    [[ "$base" == *-DVD-x86_64.iso ]] && base="${base/-DVD-x86_64.iso/-DVD-USB-x86_64.iso}"
-    t_file="${STAGE_DIR}/${base}.torrent"
-    m_file="${STAGE_DIR}/${base}.magnet"
-    WS_ARGS=()
-    if [[ "$SF_UPLOADED" -eq 1 && -n "$SF_PROJECT" ]]; then
-        WS_ARGS+=(--webseed "https://master.dl.sourceforge.net/project/${SF_PROJECT}/releases/${RELEASE_TAG}/${base}")
-        WS_ARGS+=(--webseed "https://downloads.sourceforge.net/project/${SF_PROJECT}/releases/${RELEASE_TAG}/${base}")
-    fi
-    WS_ARGS+=(--webseed "https://archive.org/download/${ARCHIVE_ITEM}/${base}")
-
-    echo "[*] Building BEP-19 WebSeed torrent for ${base}..."
-    if python3 "${PROJECT_DIR}/tools/make-torrent.py" "$iso" \
-        -o "$t_file" \
-        --magnet-out "$m_file" \
-        --comment "Official ImagineOS ${RELEASE_VER} ISO (${base}) with HTTP WebSeeds" \
-        "${WS_ARGS[@]}" >/dev/null; then
-        TORRENT_FILES+=("$t_file")
-        EDITION_TORRENT_URL["$base"]="https://github.com/${GITHUB_REPO}/releases/download/${RELEASE_TAG}/${base}.torrent"
-        EDITION_MAGNET_URL["$base"]="$(cat "$m_file" 2>/dev/null || true)"
-        if [[ "$SF_UPLOADED" -eq 1 && "$DRY_RUN" -eq 0 ]]; then
-            rsync -avP -e "$SF_SSH_CMD" "$t_file" "${SOURCEFORGE_DEST%/}/${RELEASE_TAG}/" >/dev/null 2>&1 || true
-        fi
-    else
-        echo "[!] Warning: failed to generate .torrent for ${base}" >&2
-    fi
-done
-
-# ------------------------------------------------------------------------------
-# 3. Permanent Fallback & Historical Archive: Internet Archive (archive.org)
-# ------------------------------------------------------------------------------
 ARCHIVE_UPLOADED=0
+ARCHIVE_DIRECT_SERVERS=()
 PRIMARY_LINKS_MD=""
 TORRENT_LINKS_MD=""
 ARCHIVE_LINKS_MD=""
@@ -479,13 +446,10 @@ ARCHIVE_JSON_ENTRIES=""
 
 if [[ "$ARCHIVE_ORG_ENABLED" -eq 1 && "$DRY_RUN" -eq 0 && -x "$IA_BIN" ]]; then
     if [[ -f "$HOME/.config/internetarchive/ia.ini" || -f "$HOME/.ia" || ( -n "${IAS3_ACCESS_KEY:-}" && -n "${IAS3_SECRET_KEY:-}" ) ]]; then
-        echo "[*] Uploading full unsplit ISO(s) + torrents to Internet Archive fallback (${ARCHIVE_PAGE_URL})..."
+        echo "[*] Uploading full unsplit ISO(s) to Internet Archive (${ARCHIVE_PAGE_URL})..."
         IA_FILES=("$SUMS_FILE" "${STAGE_DIR}/SHA256SUMS.txt.asc" "${STAGE_DIR}/IMAGINEOS-RELEASE-KEY.asc")
         for iso in "${ISOS[@]}"; do
             IA_FILES+=("$iso")
-        done
-        for tf in "${TORRENT_FILES[@]}"; do
-            IA_FILES+=("$tf")
         done
         if "$IA_BIN" upload "$ARCHIVE_ITEM" "${IA_FILES[@]}" \
             --metadata="mediatype:software" \
@@ -496,13 +460,84 @@ if [[ "$ARCHIVE_ORG_ENABLED" -eq 1 && "$DRY_RUN" -eq 0 && -x "$IA_BIN" ]]; then
             --metadata="description:Official ImagineOS ${RELEASE_VER} verified DVD-USB and Live ISO images with GPG-signed SHA256SUMS." \
             --checksum \
             --retries 5; then
-            ARCHIVE_UPLOADED=1
-            echo "[+] Internet Archive fallback upload complete: ${ARCHIVE_PAGE_URL}"
+            # Verify via Archive.org metadata API that EVERY ISO actually landed (no silent 404s!)
+            sleep 5
+            META_CHECK="$(python3 - "$ARCHIVE_ITEM" "${ISOS[@]}" <<'PYMETA' || true
+import json, os, sys, urllib.request
+item = sys.argv[1]
+want = [os.path.basename(x) for x in sys.argv[2:]]
+d = json.loads(urllib.request.urlopen(f"https://archive.org/metadata/{item}", timeout=20).read().decode())
+present = {f.get("name"): int(f.get("size", 0)) for f in d.get("files", [])}
+ok = all(present.get(w, 0) > 100_000_000 for w in want)
+d1, d2, idir = d.get("d1", ""), d.get("d2", ""), d.get("dir", "")
+print(f"OK={1 if ok else 0}")
+for srv in (d1, d2):
+    if srv and idir:
+        print(f"SRV=https://{srv}{idir}")
+PYMETA
+)"
+            if grep -q '^OK=1$' <<< "$META_CHECK"; then
+                ARCHIVE_UPLOADED=1
+                while IFS= read -r line; do
+                    [[ "$line" == SRV=* ]] && ARCHIVE_DIRECT_SERVERS+=("${line#SRV=}")
+                done <<< "$META_CHECK"
+                echo "[+] Internet Archive upload verified live: ${ARCHIVE_PAGE_URL} (${#ARCHIVE_DIRECT_SERVERS[@]} direct WebSeed host(s))"
+            else
+                echo "[!] Warning: Internet Archive metadata check showed missing ISO(s); marking ARCHIVE_UPLOADED=0." >&2
+            fi
         else
             echo "[!] Warning: Internet Archive upload failed; continuing with remaining mirrors." >&2
         fi
     else
         echo "[*] Internet Archive CLI not configured yet (run '~/.local/bin/ia configure' once to enable Archive.org fallback)."
+    fi
+fi
+
+# ------------------------------------------------------------------------------
+# 3. Generate BitTorrent (.torrent) + Direct Non-Redirecting BEP-19 HTTP WebSeeds
+#    (Only generated when at least one verified HTTP WebSeed mirror is live!)
+# ------------------------------------------------------------------------------
+TORRENT_FILES=()
+declare -A EDITION_TORRENT_URL=()
+declare -A EDITION_MAGNET_URL=()
+
+if [[ "$SF_UPLOADED" -eq 1 || "$ARCHIVE_UPLOADED" -eq 1 ]]; then
+    for iso in "${ISOS[@]}"; do
+        base="$(basename "$iso")"
+        [[ "$base" == *-DVD-x86_64.iso ]] && base="${base/-DVD-x86_64.iso/-DVD-USB-x86_64.iso}"
+        t_file="${STAGE_DIR}/${base}.torrent"
+        m_file="${STAGE_DIR}/${base}.magnet"
+        WS_ARGS=()
+        if [[ "$SF_UPLOADED" -eq 1 && -n "$SF_PROJECT" ]]; then
+            WS_ARGS+=(--webseed "https://master.dl.sourceforge.net/project/${SF_PROJECT}/releases/${RELEASE_TAG}/${base}")
+            WS_ARGS+=(--webseed "https://downloads.sourceforge.net/project/${SF_PROJECT}/releases/${RELEASE_TAG}/${base}")
+        fi
+        if [[ "$ARCHIVE_UPLOADED" -eq 1 ]]; then
+            for srv in "${ARCHIVE_DIRECT_SERVERS[@]}"; do
+                WS_ARGS+=(--webseed "${srv}/${base}")
+            done
+            WS_ARGS+=(--webseed "https://archive.org/download/${ARCHIVE_ITEM}/${base}")
+        fi
+
+        echo "[*] Building BEP-19 WebSeed torrent for ${base}..."
+        if python3 "${PROJECT_DIR}/tools/make-torrent.py" "$iso" \
+            -o "$t_file" \
+            --magnet-out "$m_file" \
+            --comment "Official ImagineOS ${RELEASE_VER} ISO (${base}) with direct HTTP WebSeeds" \
+            "${WS_ARGS[@]}" >/dev/null; then
+            TORRENT_FILES+=("$t_file")
+            EDITION_TORRENT_URL["$base"]="https://github.com/${GITHUB_REPO}/releases/download/${RELEASE_TAG}/${base}.torrent"
+            # Leave magnet blank unless seeded by active BitTorrent peers (zero-peer magnets cannot fetch metadata from HTTP WebSeeds)
+            EDITION_MAGNET_URL["$base"]=""
+            if [[ "$SF_UPLOADED" -eq 1 && "$DRY_RUN" -eq 0 ]]; then
+                rsync -avP -e "$SF_SSH_CMD" "$t_file" "${SOURCEFORGE_DEST%/}/${RELEASE_TAG}/" >/dev/null 2>&1 || true
+            fi
+        else
+            echo "[!] Warning: failed to generate .torrent for ${base}" >&2
+        fi
+    done
+    if [[ "$ARCHIVE_UPLOADED" -eq 1 && ${#TORRENT_FILES[@]} -gt 0 ]]; then
+        "$IA_BIN" upload "$ARCHIVE_ITEM" "${TORRENT_FILES[@]}" --checksum --retries 3 >/dev/null 2>&1 || true
     fi
 fi
 
