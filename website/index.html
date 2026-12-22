@@ -380,7 +380,7 @@
 					<div class="dl-arch-group" id="arm64-downloads">
 						<div class="dl-arch-head">
 							<div>
-								<h3 id="arm64-heading">ImagineOS ARM64 / AArch64 &mdash; Chromebooks, SBCs &amp; Apple Silicon VMs</h3>
+								<h3 id="arm64-heading">ImagineOS ARM64 / AArch64 (Beta) &mdash; Chromebooks, SBCs &amp; Apple Silicon VMs</h3>
 								<p class="dl-arch-sub">openSUSE Tumbleweed ARM64 &middot; Near-1:1 desktop parity (ArtCraft + 19 native ARM64 apps, Euro-Office, Helium, LibreWolf, Aerion, open-source GPU drivers &amp; optional Box64 / FEX-Emu).</p>
 							</div>
 							<span class="dl-badge immutable" id="arm64-status-badge">Loading Release&hellip;</span>
@@ -818,13 +818,13 @@ imos bench --compare     # Side-by-side % delta report</code></pre>
 					const data = await res.json();
 					const eds = data.editions || {};
 					if (!eds.rolling && !eds.immutable) return;
-					if (heading) heading.innerHTML = `ImagineOS ARM64 / AArch64 &mdash; ${data.version}`;
-					badge.textContent = (eds.rolling && eds.immutable) ? "Rolling & Immutable Live" : "Rolling ARM64 Live · Immutable Building";
+					if (heading) heading.innerHTML = `ImagineOS ARM64 / AArch64 (Beta) &mdash; ${data.version}`;
+					badge.textContent = (eds.rolling && eds.immutable) ? "Beta · Rolling & Immutable" : "Beta · Rolling Live · Immutable Building";
 					grid.innerHTML =
 						renderArmCard({
-							title: "ImagineOS ARM64 Rolling (Tumbleweed aarch64)",
+							title: "ImagineOS ARM64 Rolling (Beta · Tumbleweed aarch64)",
 							desc: "Writable Btrfs root with Snapper snapshots, <code>imos</code> CLI, and optional Box64/FEX-Emu.",
-							badgeText: "Rolling ARM64",
+							badgeText: "Rolling ARM64 · Beta",
 							immutable: false,
 							items: eds.rolling,
 							sfProjectUrl: data.sourceforge_project_url || "",
@@ -833,9 +833,9 @@ imos bench --compare     # Side-by-side % delta report</code></pre>
 							version: data.version
 						}) +
 						renderArmCard({
-							title: "ImagineOS ARM64 Immutable (Atomic Btrfs)",
+							title: "ImagineOS ARM64 Immutable (Beta · Atomic Btrfs)",
 							desc: "Read-only atomic Btrfs root (<code>transactional-update</code>) with instant Snapper rollbacks and <code>imos</code> overlays.",
-							badgeText: "Immutable ARM64",
+							badgeText: "Immutable ARM64 · Beta",
 							immutable: true,
 							items: eds.immutable,
 							sfProjectUrl: data.sourceforge_project_url || "",
