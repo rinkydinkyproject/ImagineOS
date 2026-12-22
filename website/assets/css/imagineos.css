@@ -14,6 +14,93 @@
 body {
   background: var(--ios-deep);
   color: var(--ios-text);
+  overflow-x: hidden;
+}
+
+/* Fluid responsive typography & wrapping across all viewport sizes */
+body, input, select, textarea {
+  font-size: clamp(0.92rem, 0.35vw + 0.84rem, 1.08rem) !important;
+  line-height: 1.68;
+  overflow-wrap: break-word;
+}
+
+h1 {
+  font-size: clamp(1.85rem, 3vw + 0.9rem, 2.75rem) !important;
+  line-height: 1.18;
+}
+
+h2 {
+  font-size: clamp(1.35rem, 1.9vw + 0.75rem, 1.85rem) !important;
+  line-height: 1.25;
+}
+
+h3 {
+  font-size: clamp(1.06rem, 1vw + 0.78rem, 1.32rem) !important;
+  line-height: 1.32;
+}
+
+h4 {
+  font-size: clamp(0.95rem, 0.65vw + 0.78rem, 1.08rem) !important;
+  line-height: 1.35;
+}
+
+p, li, td, th, figcaption {
+  overflow-wrap: break-word;
+}
+
+code {
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+pre code,
+.cmd-box code {
+  overflow-wrap: normal;
+  word-break: normal;
+}
+
+/* Global safe wrapping & fluid sizing for .button elements so labels never overflow on narrow screens */
+.button,
+input[type="submit"],
+input[type="reset"],
+input[type="button"] {
+  white-space: normal !important;
+  height: auto !important;
+  min-height: 2.95rem;
+  line-height: 1.35 !important;
+  padding: 0.68em 1.3em !important;
+  letter-spacing: 0.07em !important;
+  font-size: clamp(0.68rem, 0.25vw + 0.62rem, 0.78rem) !important;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  box-sizing: border-box;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+
+.button.small {
+  min-height: 2.3rem;
+  padding: 0.45em 0.95em !important;
+  font-size: clamp(0.64rem, 0.22vw + 0.58rem, 0.72rem) !important;
+}
+
+.button.fit {
+  display: flex;
+  width: 100%;
+}
+
+@media screen and (max-width: 980px) {
+  .wrapper > .inner {
+    padding: 3rem 2rem 2rem 2rem !important;
+  }
+}
+
+@media screen and (max-width: 640px) {
+  .wrapper > .inner {
+    padding: 2.25rem 1.15rem 1.5rem 1.15rem !important;
+  }
 }
 
 #sidebar {
@@ -151,6 +238,7 @@ body {
 
 .copy-btn {
   flex-shrink: 0;
+  min-height: 0 !important;
   font-size: 0.72em !important;
   height: auto !important;
   line-height: 1.8 !important;
@@ -631,38 +719,289 @@ body {
   }
 }
 
-/* Fix download card button text overflow inside 3-column grid */
-.dl-card .button {
-  white-space: normal !important;
-  height: auto !important;
-  min-height: 3.1rem;
-  line-height: 1.35 !important;
-  padding: 0.7rem 1.1rem !important;
-  letter-spacing: 0.08em !important;
-  font-size: 0.72rem !important;
+/* ============================================================================
+   Unified Architecture Download Sections (Consistent x86_64 & ARM64 Layout)
+   ============================================================================ */
+.dl-arch-group {
+  background: rgba(24, 18, 44, 0.68);
+  border: 1px solid rgba(192, 132, 252, 0.28);
+  border-radius: 12px;
+  padding: clamp(1rem, 2vw, 1.65rem);
+  margin: 1.5rem 0 1.75rem 0;
+}
+
+.dl-arch-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 0.65rem 1rem;
+  padding-bottom: 0.95rem;
+  margin-bottom: 1.15rem;
+  border-bottom: 1px solid rgba(192, 132, 252, 0.18);
+}
+
+.dl-arch-head h3 {
+  margin: 0;
+  color: #f3e8ff;
+}
+
+.dl-arch-sub {
+  margin: 0.3rem 0 0 0;
+  font-size: clamp(0.84rem, 0.25vw + 0.78rem, 0.94rem);
+  color: var(--ios-muted);
+  line-height: 1.5;
+}
+
+.dl-grid-2 {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 320px), 1fr));
+  gap: 1.25rem;
+  align-items: stretch;
+}
+
+.dl-card {
+  display: flex;
+  flex-direction: column;
+  background: rgba(17, 17, 27, 0.84);
+  border: 1px solid var(--ios-border);
+  border-radius: 10px;
+  padding: clamp(1rem, 1.6vw, 1.4rem);
+}
+
+.dl-card.immutable-card {
+  border-color: rgba(52, 211, 153, 0.36);
+}
+
+.dl-card-head {
+  margin-bottom: 0.9rem;
+}
+
+.dl-card-head h4 {
+  margin: 0.2rem 0 0.35rem 0;
+  color: #f3e8ff;
+  font-size: clamp(1rem, 0.6vw + 0.86rem, 1.16rem) !important;
+}
+
+.dl-card-head p {
+  margin: 0;
+  font-size: clamp(0.83rem, 0.2vw + 0.78rem, 0.92rem);
+  color: var(--ios-muted);
+  line-height: 1.5;
+}
+
+.dl-item-list {
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+  flex: 1 1 auto;
+}
+
+.dl-item {
+  background: rgba(28, 22, 48, 0.72);
+  border: 1px solid rgba(192, 132, 252, 0.2);
+  border-radius: 9px;
+  padding: 0.7rem 0.75rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+}
+
+.dl-card.immutable-card .dl-item {
+  border-color: rgba(52, 211, 153, 0.22);
+}
+
+.dl-primary-btn {
+  display: flex !important;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between !important;
+  gap: 0.4rem 0.75rem;
+  width: 100%;
+  min-height: 2.95rem !important;
+  padding: 0.62rem 0.95rem !important;
+  border-radius: 7px !important;
+  text-transform: none !important;
+  letter-spacing: 0.015em !important;
+  font-size: clamp(0.82rem, 0.28vw + 0.74rem, 0.94rem) !important;
+  font-weight: 600 !important;
+  text-align: left !important;
+  line-height: 1.3 !important;
+}
+
+.dl-primary-btn .dl-btn-title {
+  flex: 1 1 150px;
+  color: #ffffff;
+}
+
+.dl-primary-btn .dl-btn-meta {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.35rem;
+  flex-shrink: 0;
+}
+
+.dl-size-tag,
+.dl-host-tag {
+  display: inline-block;
+  font-size: 0.74em;
+  font-weight: 700;
+  letter-spacing: 0.03em;
+  padding: 0.14rem 0.5rem;
+  border-radius: 999px;
+  line-height: 1.35;
+  white-space: nowrap;
+}
+
+.dl-size-tag {
+  background: rgba(17, 17, 27, 0.45);
+  border: 1px solid rgba(255, 255, 255, 0.24);
+  color: #f3e8ff;
+}
+
+.dl-host-tag {
+  background: rgba(255, 255, 255, 0.16);
+  color: #ffffff;
+}
+
+.dl-alts {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.35rem 0.45rem;
+  font-size: clamp(0.74rem, 0.18vw + 0.7rem, 0.82rem);
+  line-height: 1.35;
+}
+
+.dl-alts-label {
+  color: var(--ios-muted);
+  font-weight: 600;
+  margin-right: 0.15rem;
+}
+
+.dl-alt-pill {
   display: inline-flex;
   align-items: center;
-  justify-content: center;
-  text-align: center;
-  box-sizing: border-box;
-  max-width: 100%;
-  word-break: break-word;
+  gap: 0.25rem;
+  padding: 0.18rem 0.58rem;
+  border-radius: 999px;
+  background: rgba(124, 58, 237, 0.18);
+  border: 1px solid rgba(192, 132, 252, 0.34);
+  color: #e9d5ff !important;
+  text-decoration: none;
+  font-weight: 600;
+  transition: background-color 0.18s ease, border-color 0.18s ease, color 0.18s ease;
 }
 
-.dl-card .button.fit {
+.dl-alt-pill:hover {
+  background: rgba(124, 58, 237, 0.45);
+  border-color: #c084fc;
+  color: #ffffff !important;
+}
+
+.dl-alt-pill.torrent {
+  background: rgba(16, 185, 129, 0.15);
+  border-color: rgba(52, 211, 153, 0.4);
+  color: #a7f3d0 !important;
+}
+
+.dl-alt-pill.torrent:hover {
+  background: rgba(16, 185, 129, 0.35);
+  border-color: #34d399;
+  color: #ffffff !important;
+}
+
+.dl-alt-pill.pending {
+  opacity: 0.72;
+  cursor: default;
+  background: rgba(148, 163, 184, 0.12);
+  border-color: rgba(148, 163, 184, 0.28);
+  color: #cbd5e1 !important;
+}
+
+.dl-card-foot {
+  margin-top: 0.9rem;
+  padding-top: 0.7rem;
+  border-top: 1px solid rgba(192, 132, 252, 0.14);
+  font-size: clamp(0.76rem, 0.18vw + 0.72rem, 0.84rem);
+  color: var(--ios-muted);
   display: flex;
-  width: 100%;
+  flex-wrap: wrap;
+  gap: 0.35rem 0.85rem;
+  align-items: center;
 }
 
-.dl-card .button.small {
-  min-height: 2.35rem;
-  padding: 0.45rem 0.9rem !important;
-  font-size: 0.68rem !important;
+.dl-card-foot a {
+  color: #d8b4fe;
+  border-bottom: 1px dotted rgba(216, 180, 254, 0.45);
+}
+
+.dl-card-foot a:hover {
+  color: #ffffff;
+  border-bottom-color: #ffffff;
+}
+
+/* Compact Full-Width 1-Command GitHub Auto-Join Strip */
+.dl-cli-mirror {
+  margin-top: 1.25rem;
+  background: rgba(17, 17, 27, 0.78);
+  border: 1px solid rgba(192, 132, 252, 0.24);
+  border-radius: 10px;
+  padding: clamp(0.95rem, 1.5vw, 1.25rem);
+}
+
+.dl-cli-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.65rem 1rem;
+  margin-bottom: 0.75rem;
+}
+
+.dl-cli-head h4 {
+  margin: 0;
+  color: #e9d5ff;
+}
+
+.dl-cli-head-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+
+.dl-cli-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 280px), 1fr));
+  gap: 0.85rem 1.25rem;
+}
+
+.dl-cli-grid label {
+  display: block;
+  margin-bottom: 0.3rem;
+  font-size: 0.84em;
+  color: #e9d5ff;
+}
+
+.dl-cli-grid .cmd-box {
+  margin: 0;
 }
 
 .dl-badge {
   border-radius: 8px;
   line-height: 1.4;
+  font-size: clamp(0.66rem, 0.2vw + 0.6rem, 0.74rem);
+}
+
+@media screen and (max-width: 560px) {
+  .dl-primary-btn {
+    flex-direction: column;
+    align-items: flex-start !important;
+  }
+  .dl-primary-btn .dl-btn-title {
+    flex: none;
+  }
 }
 
 /* Screenshot Gallery & Lightbox */

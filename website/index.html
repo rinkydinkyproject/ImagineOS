@@ -305,74 +305,91 @@
 						</div>
 					</div>
 
-					<div class="dl-grid-3">
-						<!-- Rolling Slowroll Edition -->
-						<div class="dl-card">
-							<span class="dl-badge" id="primary-dl-badge">Rolling Slowroll · Fast Global Mirror</span>
-							<h3>ImagineOS Slowroll (Rolling)</h3>
-							<p id="primary-dl-desc">Traditional writable openSUSE Slowroll base with Snapper Btrfs snapshots, <code>zypper</code>, and instant RPM installs.</p>
-							<ul class="actions stacked">
-								<li><a id="btn-dvd-primary" href="https://github.com/rinkydinkyproject/ImagineOS/releases" class="button primary fit" target="_blank" rel="noopener">Download Rolling DVD-USB</a></li>
-								<li><a id="btn-live-primary" href="https://github.com/rinkydinkyproject/ImagineOS/releases" class="button fit" target="_blank" rel="noopener">Download Rolling Live + Calamares</a></li>
-							</ul>
-							<div class="mirror-links" id="mirror-links-box"></div>
-							<p class="meta-note" id="archive-meta"></p>
+					<!-- x86_64 Architecture Downloads -->
+					<div class="dl-arch-group" id="x86-downloads">
+						<div class="dl-arch-head">
+							<div>
+								<h3 id="x86-heading">ImagineOS x86_64 &mdash; PCs, Laptops &amp; Virtual Machines</h3>
+								<p class="dl-arch-sub">openSUSE Tumbleweed-Slowroll &middot; Primary fast downloads via SourceForge with per-build BitTorrent (HTTP WebSeed), Archive.org &amp; GitHub mirrors.</p>
+							</div>
+							<span class="dl-badge" id="x86-status-badge">Loading Release&hellip;</span>
 						</div>
 
-						<!-- Immutable Atomic Edition -->
-						<div class="dl-card">
-							<span class="dl-badge immutable" id="imm-dl-badge">Immutable Atomic · Fast Global Mirror</span>
-							<h3>ImagineOS Immutable (Atomic Btrfs)</h3>
-							<p id="imm-dl-desc">Read-only atomic root (<code>transactional-update</code> + instant rollback) with the exact same synced version, desktop, and <code>imos</code> CLI.</p>
-							<ul class="actions stacked">
-								<li><a id="btn-imm-dvd-primary" href="https://github.com/rinkydinkyproject/ImagineOS/releases" class="button primary fit" target="_blank" rel="noopener">Download Immutable DVD-USB</a></li>
-								<li><a id="btn-imm-live-primary" href="https://github.com/rinkydinkyproject/ImagineOS/releases" class="button fit" target="_blank" rel="noopener">Download Immutable Live + Calamares</a></li>
-							</ul>
-							<div class="mirror-links" id="imm-mirror-links-box"></div>
-							<p class="meta-note" id="imm-meta">Synced build version with Slowroll Rolling · includes Distrobox, Podman &amp; atomic RPM overlays.</p>
+						<div class="dl-grid-2">
+							<!-- x86_64 Rolling Slowroll Card -->
+							<div class="dl-card">
+								<div class="dl-card-head">
+									<span class="dl-badge" id="x86-rolling-badge">Rolling Slowroll</span>
+									<h4>ImagineOS Slowroll (Rolling)</h4>
+									<p>Traditional writable openSUSE Slowroll base with Snapper Btrfs snapshots, <code>zypper</code>, and instant RPM installs.</p>
+								</div>
+								<div class="dl-item-list" id="x86-rolling-items">
+									<div class="dl-item"><a href="https://github.com/rinkydinkyproject/ImagineOS/releases" class="button primary fit dl-primary-btn" target="_blank" rel="noopener"><span class="dl-btn-title">Rolling DVD-USB (Offline YaST)</span><span class="dl-btn-meta"><span class="dl-host-tag">Loading&hellip;</span></span></a></div>
+									<div class="dl-item"><a href="https://github.com/rinkydinkyproject/ImagineOS/releases" class="button primary fit dl-primary-btn" target="_blank" rel="noopener"><span class="dl-btn-title">Rolling Live + Calamares</span><span class="dl-btn-meta"><span class="dl-host-tag">Loading&hellip;</span></span></a></div>
+								</div>
+								<div class="dl-card-foot" id="x86-rolling-foot"></div>
+							</div>
+
+							<!-- x86_64 Immutable Atomic Card -->
+							<div class="dl-card immutable-card">
+								<div class="dl-card-head">
+									<span class="dl-badge immutable" id="x86-imm-badge">Immutable Atomic</span>
+									<h4>ImagineOS Immutable (Atomic Btrfs)</h4>
+									<p>Read-only atomic root (<code>transactional-update</code> + instant rollback) with the exact same synced version, desktop, and <code>imos</code> CLI.</p>
+								</div>
+								<div class="dl-item-list" id="x86-imm-items">
+									<div class="dl-item"><a href="https://github.com/rinkydinkyproject/ImagineOS/releases" class="button primary fit dl-primary-btn" target="_blank" rel="noopener"><span class="dl-btn-title">Immutable DVD-USB (Offline YaST)</span><span class="dl-btn-meta"><span class="dl-host-tag">Loading&hellip;</span></span></a></div>
+									<div class="dl-item"><a href="https://github.com/rinkydinkyproject/ImagineOS/releases" class="button primary fit dl-primary-btn" target="_blank" rel="noopener"><span class="dl-btn-title">Immutable Live + Calamares</span><span class="dl-btn-meta"><span class="dl-host-tag">Loading&hellip;</span></span></a></div>
+								</div>
+								<div class="dl-card-foot" id="x86-imm-foot"></div>
+							</div>
 						</div>
 
-						<!-- Mirror: GitHub Releases + 1-Line Downloaders -->
-						<div class="dl-card">
-							<span class="dl-badge mirror">Mirror · GitHub Releases (Auto-Join)</span>
-							<h3>1-Command Automatic Downloader</h3>
-							<p>Automatically fetches the latest GitHub Release (Rolling &amp; Immutable), verifies GPG + SHA-256, joins split parts, and cleans up chunks.</p>
-
-							<label><strong>Linux / macOS</strong></label>
-							<div class="cmd-box">
-								<code id="cmd-linux">curl -fsSL https://raw.githubusercontent.com/rinkydinkyproject/ImagineOS/main/tools/download-imagineos.sh | bash</code>
-								<button class="button small copy-btn" type="button" onclick="copyCmd('cmd-linux', this)">Copy</button>
+						<!-- Full-width 1-Command GitHub Auto-Join Mirror Bar -->
+						<div class="dl-cli-mirror">
+							<div class="dl-cli-head">
+								<div>
+									<span class="dl-badge mirror" style="margin-bottom:0.35rem;">Alternate · 1-Command GitHub Auto-Join</span>
+									<h4>Automatic GitHub Release Downloader (Verify GPG + SHA-256)</h4>
+								</div>
+								<div class="dl-cli-head-actions">
+									<a id="btn-gh-release" href="https://github.com/rinkydinkyproject/ImagineOS/releases" class="button small" target="_blank" rel="noopener">GitHub Releases</a>
+									<a href="https://raw.githubusercontent.com/rinkydinkyproject/ImagineOS/main/tools/imagineos-downloader.py" class="button small" target="_blank" rel="noopener">GUI Downloader (.py)</a>
+								</div>
 							</div>
-
-							<label><strong>Windows 10 / 11 (PowerShell)</strong></label>
-							<div class="cmd-box">
-								<code id="cmd-win">irm https://raw.githubusercontent.com/rinkydinkyproject/ImagineOS/main/tools/download-imagineos.ps1 | iex</code>
-								<button class="button small copy-btn" type="button" onclick="copyCmd('cmd-win', this)">Copy</button>
+							<div class="dl-cli-grid">
+								<div>
+									<label><strong>Linux / macOS</strong></label>
+									<div class="cmd-box">
+										<code id="cmd-linux">curl -fsSL https://raw.githubusercontent.com/rinkydinkyproject/ImagineOS/main/tools/download-imagineos.sh | bash</code>
+										<button class="button small copy-btn" type="button" onclick="copyCmd('cmd-linux', this)">Copy</button>
+									</div>
+								</div>
+								<div>
+									<label><strong>Windows 10 / 11 (PowerShell)</strong></label>
+									<div class="cmd-box">
+										<code id="cmd-win">irm https://raw.githubusercontent.com/rinkydinkyproject/ImagineOS/main/tools/download-imagineos.ps1 | iex</code>
+										<button class="button small copy-btn" type="button" onclick="copyCmd('cmd-win', this)">Copy</button>
+									</div>
+								</div>
 							</div>
-
-							<ul class="actions">
-								<li><a id="btn-gh-release" href="https://github.com/rinkydinkyproject/ImagineOS/releases" class="button small" target="_blank" rel="noopener">GitHub Releases</a></li>
-								<li><a href="https://raw.githubusercontent.com/rinkydinkyproject/ImagineOS/main/tools/imagineos-downloader.py" class="button small" target="_blank" rel="noopener">GUI Downloader (.py)</a></li>
-							</ul>
 						</div>
 					</div>
 
-					<div class="latest-highlights-box" id="arm64-upcoming" style="margin-top: 1.5em;">
-						<div class="latest-highlights-head">
-							<h3 id="arm64-heading">ImagineOS ARM64 / AArch64 Edition</h3>
-							<span class="dl-badge immutable" id="arm64-status-badge">Preview Building</span>
+					<!-- ARM64 / AArch64 Architecture Downloads (Matching Unified Layout) -->
+					<div class="dl-arch-group" id="arm64-downloads">
+						<div class="dl-arch-head">
+							<div>
+								<h3 id="arm64-heading">ImagineOS ARM64 / AArch64 &mdash; Chromebooks, SBCs &amp; Apple Silicon VMs</h3>
+								<p class="dl-arch-sub">openSUSE Tumbleweed ARM64 &middot; Near-1:1 desktop parity (ArtCraft + 19 native ARM64 apps, Euro-Office, Helium, LibreWolf, Aerion, open-source GPU drivers &amp; optional Box64 / FEX-Emu).</p>
+							</div>
+							<span class="dl-badge immutable" id="arm64-status-badge">Loading Release&hellip;</span>
 						</div>
-						<p style="margin-bottom: 0.8em;">
-							Expanding ImagineOS&rsquo;s retroactive hardware mission to <strong>64-bit ARM (<code>aarch64</code>)</strong> on
-							<strong>openSUSE Tumbleweed ARM64</strong> with near-1:1 desktop &amp; app parity (Custom KDE Plasma Desktop theme,
-							ArtCraft + all 19 native ARM64 apps, Euro-Office, Helium, LibreWolf, Aerion, BentoPDF, RustDesk, AM-GUI, Bazaar,
-							native Flutter AppImagePool, <code>imos</code> CLI, open-source GPU drivers <code>panfrost</code>/<code>freedreno</code>/<code>nouveau</code>+<code>NVK</code>,
-							and optional <strong>Box64 / FEX-Emu</strong> <code>x86_64</code> compatibility via <code>imagineos-x86-emu</code>).
-						</p>
-						<div id="arm64-downloads-grid" class="edition-compare" style="margin-top: 0.9em; display: none;"></div>
-						<p id="arm64-meta-links" class="meta-note" style="margin-top: 0.6em; display: none;"></p>
-						<ul class="cl-highlights" style="margin-top: 0.8em;">
-							<li><span class="cl-tag cl-tag-new">Chromebooks</span><span><strong>Depthcharge ARM Chromebooks:</strong> Multi-DTB vboot-signed <code>.img.xz</code> images for Rockchip RK3399 (<code>gru</code> — Samsung Chromebook Plus, ASUS C101), MediaTek MT8173/MT8183/MT8192 (<code>oak</code>/<code>kukui</code>/<code>asurada</code> — Lenovo Duet, Acer Spin 311), and Snapdragon 7c <code>sc7180</code> (<code>trogdor</code> — Acer Spin 513, Duet 5). Flash to USB/SD, boot with <code>Ctrl+U</code>, and optionally run <code>sudo imagineos-install-to-emmc</code>.</span></li>
+
+						<div id="arm64-downloads-grid" class="dl-grid-2"></div>
+
+						<ul class="cl-highlights" style="margin-top: 1.15rem; margin-bottom: 0;">
+							<li><span class="cl-tag cl-tag-new">Chromebooks</span><span><strong>Depthcharge ARM Chromebooks:</strong> Multi-DTB vboot-signed <code>.img.xz</code> images for Rockchip RK3399 (<code>gru</code> &mdash; Samsung Chromebook Plus, ASUS C101), MediaTek MT8173/MT8183/MT8192 (<code>oak</code>/<code>kukui</code>/<code>asurada</code> &mdash; Lenovo Duet, Acer Spin 311), and Snapdragon 7c <code>sc7180</code> (<code>trogdor</code> &mdash; Acer Spin 513, Duet 5). Flash to USB/SD, boot with <code>Ctrl+U</code>, and optionally run <code>sudo imagineos-install-to-emmc</code>.</span></li>
 							<li><span class="cl-tag cl-tag-improved">Generic UEFI</span><span><strong>ARM64 UEFI Devices &amp; VMs:</strong> Generic <code>aarch64</code> Live + Calamares ISO for Raspberry Pi 4/5 UEFI, Snapdragon laptops, ARM SBCs, and near-native VMs on Apple Silicon M1&ndash;M4 (UTM / Parallels).</span></li>
 							<li><span class="cl-tag cl-tag-visual">Roadmap</span><span><strong>Apple Silicon Bare-Metal:</strong> Planned Asahi-based image target for M1 &amp; M2 Macs (with M3/M4 following upstream Asahi Linux hardware bring-up).</span></li>
 						</ul>
@@ -639,92 +656,106 @@ imos bench --compare     # Side-by-side % delta report</code></pre>
 				});
 			}
 
+			// Shared per-build download tile renderer for both x86_64 & ARM64 (SourceForge primary + alternates)
+			function renderBuildItem(label, item, ghReleaseUrl) {
+				if (!item) return "";
+				const primaryHref = item.sourceforge_url || item.archive_url || ghReleaseUrl || "https://github.com/rinkydinkyproject/ImagineOS/releases";
+				const primaryHost = item.sourceforge_url ? "SourceForge" : (item.archive_url ? "Archive.org" : "GitHub");
+				const sizeTag = item.size ? `<span class="dl-size-tag">${item.size}</span>` : "";
+
+				const alts = [];
+				if (item.torrent_url) {
+					alts.push(`<a href="${item.torrent_url}" class="dl-alt-pill torrent" rel="noopener" title="BEP-19 BitTorrent with direct HTTP 206 WebSeeds — open the .torrent file directly">BitTorrent (.torrent)</a>`);
+				}
+				if (item.archive_url && primaryHost !== "Archive.org") {
+					alts.push(`<a href="${item.archive_url}" class="dl-alt-pill" target="_blank" rel="noopener">Archive.org Mirror</a>`);
+				}
+				if (ghReleaseUrl && primaryHost !== "GitHub") {
+					alts.push(`<a href="${ghReleaseUrl}" class="dl-alt-pill" target="_blank" rel="noopener">GitHub &amp; SHA-256</a>`);
+				}
+				const altsHtml = alts.length
+					? `<div class="dl-alts"><span class="dl-alts-label">Alternates:</span>${alts.join("")}</div>`
+					: "";
+
+				return `
+					<div class="dl-item">
+						<a href="${primaryHref}" class="button primary fit dl-primary-btn" target="_blank" rel="noopener">
+							<span class="dl-btn-title">${label}</span>
+							<span class="dl-btn-meta">${sizeTag}<span class="dl-host-tag">${primaryHost}</span></span>
+						</a>
+						${altsHtml}
+					</div>
+				`;
+			}
+
+			function renderCardFooter(sfProjectUrl, archiveItemUrl, ghReleaseUrl, extraNote) {
+				const parts = [];
+				if (sfProjectUrl) parts.push(`<a href="${sfProjectUrl}" target="_blank" rel="noopener">SourceForge Folder</a>`);
+				if (archiveItemUrl) parts.push(`<a href="${archiveItemUrl}" target="_blank" rel="noopener">Archive.org Item</a>`);
+				if (ghReleaseUrl) parts.push(`<a href="${ghReleaseUrl}" target="_blank" rel="noopener">GitHub Release &amp; SHA-256</a>`);
+				if (extraNote) parts.push(`<span>${extraNote}</span>`);
+				return parts.join(" &middot; ");
+			}
+
 			(async function loadReleaseMetadata() {
 				const banner = document.getElementById("release-banner");
-				const btnDvd = document.getElementById("btn-dvd-primary");
-				const btnLive = document.getElementById("btn-live-primary");
-				const btnImmDvd = document.getElementById("btn-imm-dvd-primary");
-				const btnImmLive = document.getElementById("btn-imm-live-primary");
+				const x86Heading = document.getElementById("x86-heading");
+				const x86Badge = document.getElementById("x86-status-badge");
+				const rollingBadge = document.getElementById("x86-rolling-badge");
+				const immBadge = document.getElementById("x86-imm-badge");
+				const rollingItems = document.getElementById("x86-rolling-items");
+				const immItems = document.getElementById("x86-imm-items");
+				const rollingFoot = document.getElementById("x86-rolling-foot");
+				const immFoot = document.getElementById("x86-imm-foot");
 				const btnGh = document.getElementById("btn-gh-release");
-				const meta = document.getElementById("archive-meta");
-				const immMeta = document.getElementById("imm-meta");
-
-				function renderMirrorBox(boxEl, edA, labelA, edB, labelB, archiveItemUrl) {
-					if (!boxEl) return;
-					const rows = [];
-					const tLinks = [];
-					if (edA && edA.torrent_url) {
-						tLinks.push(`<a href="${edA.torrent_url}" rel="noopener">${labelA} .torrent</a>`);
-					}
-					if (edB && edB.torrent_url) {
-						tLinks.push(`<a href="${edB.torrent_url}" rel="noopener">${labelB} .torrent</a>`);
-					}
-					if (tLinks.length) rows.push(`<div><strong>BitTorrent (HTTP WebSeed):</strong> ${tLinks.join(" &middot; ")}</div>`);
-					const fbLinks = [];
-					if (edA && edA.archive_url) fbLinks.push(`<a href="${edA.archive_url}" target="_blank" rel="noopener">${labelA}</a>`);
-					if (edB && edB.archive_url) fbLinks.push(`<a href="${edB.archive_url}" target="_blank" rel="noopener">${labelB}</a>`);
-					if (archiveItemUrl && fbLinks.length) fbLinks.push(`<a href="${archiveItemUrl}" target="_blank" rel="noopener">Item Page</a>`);
-					if (fbLinks.length) rows.push(`<div><strong>Archive.org Direct:</strong> ${fbLinks.join(" &middot; ")}</div>`);
-					boxEl.innerHTML = rows.join("");
-				}
 
 				try {
 					const res = await fetch("latest.json?t=" + Date.now(), { cache: "no-store" });
 					if (res.ok) {
 						const data = await res.json();
 						if (data && data.version && data.version !== "pending") {
-							const badgeEl = document.getElementById("primary-dl-badge");
-							const immBadgeEl = document.getElementById("imm-dl-badge");
-							const mirrorBox = document.getElementById("mirror-links-box");
-							const immMirrorBox = document.getElementById("imm-mirror-links-box");
 							const eds = data.editions || {};
 							const edDvd = eds.dvd_usb;
 							const edLive = eds.live;
 							const edImmDvd = eds.immutable_dvd_usb;
 							const edImmLive = eds.immutable_live;
+							const ghUrl = data.github_release_url || "https://github.com/rinkydinkyproject/ImagineOS/releases";
 							const hasSf = Boolean((edDvd && edDvd.sourceforge_url) || (edLive && edLive.sourceforge_url));
 							const hasImmSf = Boolean((edImmDvd && edImmDvd.sourceforge_url) || (edImmLive && edImmLive.sourceforge_url));
 							const hasArch = Boolean((edDvd && edDvd.archive_url) || (edLive && edLive.archive_url));
 							const hasImmArch = Boolean((edImmDvd && edImmDvd.archive_url) || (edImmLive && edImmLive.archive_url));
 							const primaryHost = hasSf ? "SourceForge Global Mirror" : (hasArch ? "Internet Archive" : "GitHub Releases");
-							if (badgeEl) {
-								badgeEl.textContent = hasSf
-									? "Rolling Slowroll · Fast Global Mirror (SourceForge)"
-									: (hasArch ? "Rolling Slowroll · Single Full ISO (Archive.org)" : "Rolling Slowroll · GitHub Releases Mirror");
-							}
-							if (immBadgeEl) {
-								immBadgeEl.textContent = hasImmSf
-									? "Immutable Atomic · Fast Global Mirror (SourceForge)"
-									: (hasImmArch ? "Immutable Atomic · Single Full ISO (Archive.org)" : "Immutable Atomic · GitHub Releases Mirror");
-							}
-							banner.innerHTML = `Latest verified synced release: <strong>ImagineOS ${data.version}</strong> (Rolling &amp; Immutable) · Primary downloads via <strong>${primaryHost}</strong> + <strong>BitTorrent (HTTP WebSeeds)</strong> with <strong>Archive.org</strong> &amp; <strong>GitHub Releases</strong> fallbacks.`;
-							if (data.github_release_url) btnGh.href = data.github_release_url;
-							if (edDvd) {
-								btnDvd.href = edDvd.sourceforge_url || edDvd.archive_url || data.github_release_url;
-								btnDvd.textContent = `Download Rolling DVD-USB (${edDvd.size})`;
-							}
-							if (edLive) {
-								btnLive.href = edLive.sourceforge_url || edLive.archive_url || data.github_release_url;
-								btnLive.textContent = `Download Rolling Live + Calamares (${edLive.size})`;
-							}
-							renderMirrorBox(mirrorBox, edDvd, "DVD-USB", edLive, "Live", data.archive_item_url);
 
-							if (edImmDvd && btnImmDvd) {
-								btnImmDvd.href = edImmDvd.sourceforge_url || edImmDvd.archive_url || data.github_release_url;
-								btnImmDvd.textContent = `Download Immutable DVD-USB (${edImmDvd.size})`;
+							if (x86Heading) x86Heading.innerHTML = `ImagineOS x86_64 &mdash; ${data.version}`;
+							if (x86Badge) x86Badge.textContent = "Rolling & Immutable Live";
+							if (rollingBadge) {
+								rollingBadge.textContent = hasSf
+									? "Rolling Slowroll · SourceForge Primary"
+									: (hasArch ? "Rolling Slowroll · Archive.org Primary" : "Rolling Slowroll · GitHub Mirror");
 							}
-							if (edImmLive && btnImmLive) {
-								btnImmLive.href = edImmLive.sourceforge_url || edImmLive.archive_url || data.github_release_url;
-								btnImmLive.textContent = `Download Immutable Live + Calamares (${edImmLive.size})`;
+							if (immBadge) {
+								immBadge.textContent = hasImmSf
+									? "Immutable Atomic · SourceForge Primary"
+									: (hasImmArch ? "Immutable Atomic · Archive.org Primary" : "Immutable Atomic · GitHub Mirror");
 							}
-							renderMirrorBox(immMirrorBox, edImmDvd, "Immutable DVD-USB", edImmLive, "Immutable Live", data.archive_item_url);
-							if (immMeta && (edImmDvd || edImmLive)) {
-								immMeta.innerHTML = `Synced version <strong>ImagineOS Immutable ${data.version}</strong> · atomic Btrfs root + <code>imos</code> CLI + Distrobox.`;
+							banner.innerHTML = `Latest verified synced release: <strong>ImagineOS ${data.version}</strong> (Rolling &amp; Immutable) &middot; Primary downloads via <strong>${primaryHost}</strong> with per-build <strong>BitTorrent (HTTP WebSeed)</strong>, <strong>Archive.org</strong> &amp; <strong>GitHub Releases</strong> alternates.`;
+							if (btnGh) btnGh.href = ghUrl;
+
+							if (rollingItems) {
+								rollingItems.innerHTML =
+									renderBuildItem("Rolling DVD-USB (Offline YaST)", edDvd, ghUrl) +
+									renderBuildItem("Rolling Live + Calamares", edLive, ghUrl);
 							}
-							if (data.sourceforge_project_url) {
-								meta.innerHTML = `SourceForge release folder: <a href="${data.sourceforge_project_url}" target="_blank" rel="noopener">${data.sourceforge_project_url}</a>`;
-							} else if (data.archive_item_url) {
-								meta.innerHTML = `Archive.org permanent mirror: <a href="${data.archive_item_url}" target="_blank" rel="noopener">${data.archive_item_url}</a>`;
+							if (immItems) {
+								immItems.innerHTML =
+									renderBuildItem("Immutable DVD-USB (Offline YaST)", edImmDvd, ghUrl) +
+									renderBuildItem("Immutable Live + Calamares", edImmLive, ghUrl);
+							}
+							if (rollingFoot) {
+								rollingFoot.innerHTML = renderCardFooter(data.sourceforge_project_url, data.archive_item_url, ghUrl, "");
+							}
+							if (immFoot) {
+								immFoot.innerHTML = renderCardFooter(data.sourceforge_project_url, data.archive_item_url, ghUrl, `Synced ${data.version}`);
 							}
 							return;
 						}
@@ -736,15 +767,13 @@ imos bench --compare     # Side-by-side % delta report</code></pre>
 					const gh = await fetch("https://api.github.com/repos/rinkydinkyproject/ImagineOS/releases/latest");
 					if (gh.ok) {
 						const rel = await gh.json();
-						banner.innerHTML = `Latest GitHub Release: <strong>${rel.name || rel.tag_name}</strong> — use the Archive.org primary links or 1-command GitHub mirror downloaders below.`;
-						btnDvd.href = rel.html_url;
-						btnLive.href = rel.html_url;
-						btnGh.href = rel.html_url;
+						banner.innerHTML = `Latest GitHub Release: <strong>${rel.name || rel.tag_name}</strong> &mdash; download from GitHub Releases or use the 1-command downloader below.`;
+						if (btnGh) btnGh.href = rel.html_url;
 						return;
 					}
 				} catch (_) {}
 
-				banner.innerHTML = `Official releases are published automatically to <strong>Internet Archive</strong> (Primary) and <strong>GitHub Releases</strong> (Mirror). Check back once the first release completes or build locally from GitHub.`;
+				banner.innerHTML = `Official releases are published automatically to <strong>SourceForge</strong> (Primary), <strong>BitTorrent (HTTP WebSeed)</strong>, <strong>Internet Archive</strong>, and <strong>GitHub Releases</strong>.`;
 			})();
 		</script>
 		<script>
@@ -752,7 +781,6 @@ imos bench --compare     # Side-by-side % delta report</code></pre>
 				const grid = document.getElementById("arm64-downloads-grid");
 				const badge = document.getElementById("arm64-status-badge");
 				const heading = document.getElementById("arm64-heading");
-				const meta = document.getElementById("arm64-meta-links");
 				if (!grid || !badge) return;
 				const labels = {
 					uefi_live: "Generic UEFI Live ISO",
@@ -760,18 +788,29 @@ imos bench --compare     # Side-by-side % delta report</code></pre>
 					chromebook_mediatek: "Chromebook MediaTek (MT8173/83/92)",
 					chromebook_trogdor: "Chromebook Snapdragon 7c (trogdor)"
 				};
-				function renderCard(title, sub, items) {
+				function renderArmCard(opts) {
+					const { title, desc, badgeText, immutable, items, sfProjectUrl, archiveItemUrl, ghReleaseUrl, version } = opts;
+					const cardCls = immutable ? "dl-card immutable-card" : "dl-card";
+					const badgeCls = immutable ? "dl-badge immutable" : "dl-badge";
 					if (!items || !Object.keys(items).length) {
-						return `<div class="edition-box"><h4>${title}</h4><p>${sub}</p><p class="meta-note">Build in progress — download buttons will appear automatically once published.</p></div>`;
+						return `<div class="${cardCls}"><div class="dl-card-head"><span class="${badgeCls}">${badgeText}</span><h4>${title}</h4><p>${desc}</p></div><p class="meta-note">Build in progress &mdash; download buttons will appear automatically once published.</p></div>`;
 					}
-					const btns = Object.entries(labels).map(([k, lbl]) => {
-						const it = items[k];
-						if (!it) return "";
-						const href = it.archive_url || "#";
-						const tor = it.torrent_url ? `<div style="margin-top:0.25em;text-align:right;font-size:0.78em;"><a href="${it.torrent_url}" rel="noopener">BitTorrent (.torrent &middot; HTTP WebSeed)</a></div>` : "";
-						return `<li style="margin-bottom:0.55em;"><a href="${href}" class="button small fit" target="_blank" rel="noopener">${lbl} (${it.size})</a>${tor}</li>`;
-					}).join("");
-					return `<div class="edition-box"><h4>${title}</h4><p>${sub}</p><ul class="actions stacked" style="margin-top:0.6em;">${btns}</ul></div>`;
+					const hasSf = Object.values(items).some(it => it && it.sourceforge_url);
+					const hasArch = Object.values(items).some(it => it && it.archive_url);
+					const hostSuffix = hasSf ? "SourceForge Primary" : (hasArch ? "Archive.org Primary" : "GitHub Mirror");
+					const tiles = Object.entries(labels).map(([k, lbl]) => renderBuildItem(lbl, items[k], ghReleaseUrl)).join("");
+					const foot = renderCardFooter(sfProjectUrl, archiveItemUrl, ghReleaseUrl, immutable ? `Synced ${version}` : "");
+					return `
+						<div class="${cardCls}">
+							<div class="dl-card-head">
+								<span class="${badgeCls}">${badgeText} &middot; ${hostSuffix}</span>
+								<h4>${title}</h4>
+								<p>${desc}</p>
+							</div>
+							<div class="dl-item-list">${tiles}</div>
+							<div class="dl-card-foot">${foot}</div>
+						</div>
+					`;
 				}
 				try {
 					const res = await fetch("arm64-latest.json?t=" + Date.now(), { cache: "no-store" });
@@ -779,21 +818,31 @@ imos bench --compare     # Side-by-side % delta report</code></pre>
 					const data = await res.json();
 					const eds = data.editions || {};
 					if (!eds.rolling && !eds.immutable) return;
-					if (heading) heading.textContent = `ImagineOS ARM64 / AArch64 — ${data.version}`;
+					if (heading) heading.innerHTML = `ImagineOS ARM64 / AArch64 &mdash; ${data.version}`;
 					badge.textContent = (eds.rolling && eds.immutable) ? "Rolling & Immutable Live" : "Rolling ARM64 Live · Immutable Building";
 					grid.innerHTML =
-						renderCard("ImagineOS ARM64 Rolling (Tumbleweed aarch64)", "Writable Btrfs root with Snapper, <code>imos</code>, and Box64/FEX-Emu.", eds.rolling) +
-						renderCard("ImagineOS ARM64 Immutable (Atomic Btrfs)", "Read-only atomic Btrfs root (<code>transactional-update</code>) with instant rollbacks.", eds.immutable);
-					grid.style.display = "";
-					if (meta) {
-						const links = [];
-						if (data.archive_item_url) links.push(`<a href="${data.archive_item_url}" target="_blank" rel="noopener">Archive.org ARM64 Mirror</a>`);
-						if (data.github_release_url) links.push(`<a href="${data.github_release_url}" target="_blank" rel="noopener">GitHub ARM64 Release &amp; SHA-256</a>`);
-						if (links.length) {
-							meta.innerHTML = `<strong>ARM64 Downloads &amp; Checksums:</strong> ${links.join(" &middot; ")}`;
-							meta.style.display = "";
-						}
-					}
+						renderArmCard({
+							title: "ImagineOS ARM64 Rolling (Tumbleweed aarch64)",
+							desc: "Writable Btrfs root with Snapper snapshots, <code>imos</code> CLI, and optional Box64/FEX-Emu.",
+							badgeText: "Rolling ARM64",
+							immutable: false,
+							items: eds.rolling,
+							sfProjectUrl: data.sourceforge_project_url || "",
+							archiveItemUrl: data.archive_item_url || "",
+							ghReleaseUrl: data.github_release_url || "",
+							version: data.version
+						}) +
+						renderArmCard({
+							title: "ImagineOS ARM64 Immutable (Atomic Btrfs)",
+							desc: "Read-only atomic Btrfs root (<code>transactional-update</code>) with instant Snapper rollbacks and <code>imos</code> overlays.",
+							badgeText: "Immutable ARM64",
+							immutable: true,
+							items: eds.immutable,
+							sfProjectUrl: data.sourceforge_project_url || "",
+							archiveItemUrl: data.archive_item_url || "",
+							ghReleaseUrl: data.github_release_url || "",
+							version: data.version
+						});
 				} catch (_) {}
 			})();
 		</script>

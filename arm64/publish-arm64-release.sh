@@ -24,6 +24,14 @@ GITHUB_REPO="${GITHUB_REPO:-rinkydinkyproject/ImagineOS}"
 GPG_HOME="${GPG_HOME:-$HOME/.gnupg-imagineos-release}"
 GPG_SIGNER="${GPG_SIGNER:-releases@imagineos.net}"
 IA_BIN="${IA_BIN:-$(command -v ia 2>/dev/null || echo "$HOME/.local/bin/ia")}"
+if [[ -f "$HOME/.config/imagineos/sourceforge.env" ]]; then
+    # shellcheck disable=SC1091
+    source "$HOME/.config/imagineos/sourceforge.env"
+fi
+SF_USER="${SF_USER:-paradexes}"
+SF_PROJECT="${SF_PROJECT:-imagineos}"
+SF_SSH_KEY="${SF_SSH_KEY:-$HOME/.ssh/id_ed25519_sourceforge}"
+SF_DEST_BASE="${SF_USER}@frs.sourceforge.net:/home/frs/project/${SF_PROJECT}/releases-arm64"
 
 OUT_DIR="${PROJECT_DIR}/out-arm64/${EDITION}"
 STAGE_DIR="$(mktemp -d "${PROJECT_DIR}/release-stage-arm64.XXXXXX")"
@@ -90,6 +98,7 @@ IA_FILES=("$SUMS_FILE" "${STAGE_DIR}/IMAGINEOS-RELEASE-KEY.asc")
 declare -A ED_SIZE=()
 declare -A ED_SHA=()
 declare -A ED_FNAME=()
+declare -A ED_SF=()
 declare -A ED_ARCHIVE=()
 declare -A ED_TORRENT=()
 declare -A ED_MAGNET=()
@@ -125,7 +134,34 @@ IA_FILES+=("${SUMS_FILE}.asc")
 cp -f "$SUMS_FILE" "${OUT_DIR}/SHA256SUMS.txt"
 cp -f "${SUMS_FILE}.asc" "${OUT_DIR}/SHA256SUMS.txt.asc"
 
-# 3. Upload full unsplit ARM64 images to Internet Archive FIRST, then verify metadata & build direct-WebSeed .torrents
+# 3A. Upload full unsplit ARM64 images to SourceForge FRS (Primary fast global mirror under /releases-arm64/)
+SF_UPLOADED=0
+SF_PROJECT_URL=""
+if [[ -f "$SF_SSH_KEY" ]] && timeout 8 bash -c 'exec 3<>/dev/tcp/frs.sourceforge.net/22; head -n 1 <&3' 2>/dev/null | grep -q '^SSH-'; then
+    echo "[*] Uploading full ARM64 ${EDITION} images to SourceForge FRS (${SF_DEST_BASE}/${RELEASE_TAG}/)..."
+    SF_OPTS="-i ${SF_SSH_KEY} -o BatchMode=yes -o IdentitiesOnly=yes -o ConnectTimeout=20 -o StrictHostKeyChecking=accept-new"
+    SF_SSH_CMD="ssh ${SF_OPTS}"
+    sftp $SF_OPTS "${SF_USER}@frs.sourceforge.net" >/dev/null 2>&1 <<SFTP_MK || true
+-mkdir /home/frs/project/${SF_PROJECT}/releases-arm64
+-mkdir /home/frs/project/${SF_PROJECT}/releases-arm64/${RELEASE_TAG}
+SFTP_MK
+    if rsync -aLvP --partial -e "$SF_SSH_CMD" "${IA_FILES[@]}" "${SF_DEST_BASE}/${RELEASE_TAG}/"; then
+        SF_UPLOADED=1
+        SF_PROJECT_URL="https://sourceforge.net/projects/${SF_PROJECT}/files/releases-arm64/${RELEASE_TAG}/"
+        for key in uefi_live chromebook_gru chromebook_mediatek chromebook_trogdor; do
+            bn="${ED_FNAME[$key]:-}"
+            [[ -n "$bn" ]] || continue
+            ED_SF["$key"]="https://sourceforge.net/projects/${SF_PROJECT}/files/releases-arm64/${RELEASE_TAG}/${bn}/download"
+        done
+        echo "[+] SourceForge ARM64 mirror live: ${SF_PROJECT_URL}"
+    else
+        echo "[!] Warning: SourceForge ARM64 rsync failed — falling back to Archive.org primary." >&2
+    fi
+else
+    echo "[*] SourceForge FRS unavailable or key missing — skipping SourceForge ARM64 mirror."
+fi
+
+# 3B. Upload full unsplit ARM64 images to Internet Archive FIRST, then verify metadata & build direct-WebSeed .torrents
 echo "[*] Uploading full ARM64 ${EDITION} images to Internet Archive (${ARCHIVE_PAGE_URL})..."
 ARCHIVE_UPLOADED=0
 ARCHIVE_DIRECT_SERVERS=()
@@ -173,17 +209,23 @@ fi
 # Build BEP-19 .torrent files with direct non-redirecting HTTP 206 WebSeeds (zero-dependency make-torrent.py)
 TORRENT_FILES=()
 TORRENT_NOTES_MD=""
-if [[ "$ARCHIVE_UPLOADED" -eq 1 && -f "${PROJECT_DIR}/tools/make-torrent.py" ]]; then
+if [[ ( "$SF_UPLOADED" -eq 1 || "$ARCHIVE_UPLOADED" -eq 1 ) && -f "${PROJECT_DIR}/tools/make-torrent.py" ]]; then
     for key in uefi_live chromebook_gru chromebook_mediatek chromebook_trogdor; do
         f="${TARGET_FILES[$key]:-}"
         [[ -n "$f" && -f "$f" ]] || continue
         bn="$(basename "$f")"
         t_file="${STAGE_DIR}/${bn}.torrent"
         WS_ARGS=()
-        for srv in "${ARCHIVE_DIRECT_SERVERS[@]}"; do
-            WS_ARGS+=(--webseed "${srv}/${bn}")
-        done
-        WS_ARGS+=(--webseed "https://archive.org/download/${ARCHIVE_ITEM}/${bn}")
+        if [[ "$SF_UPLOADED" -eq 1 && -n "$SF_PROJECT" ]]; then
+            WS_ARGS+=(--webseed "https://master.dl.sourceforge.net/project/${SF_PROJECT}/releases-arm64/${RELEASE_TAG}/${bn}")
+            WS_ARGS+=(--webseed "https://downloads.sourceforge.net/project/${SF_PROJECT}/releases-arm64/${RELEASE_TAG}/${bn}")
+        fi
+        if [[ "$ARCHIVE_UPLOADED" -eq 1 ]]; then
+            for srv in "${ARCHIVE_DIRECT_SERVERS[@]}"; do
+                WS_ARGS+=(--webseed "${srv}/${bn}")
+            done
+            WS_ARGS+=(--webseed "https://archive.org/download/${ARCHIVE_ITEM}/${bn}")
+        fi
         echo "[*] Building direct-WebSeed .torrent for ${bn}..."
         if python3 "${PROJECT_DIR}/tools/make-torrent.py" "$f" \
             -o "$t_file" \
@@ -199,14 +241,16 @@ if [[ "$ARCHIVE_UPLOADED" -eq 1 && -f "${PROJECT_DIR}/tools/make-torrent.py" ]];
             echo "[!] Warning: failed to build .torrent for ${bn}" >&2
         fi
     done
-    if [[ ${#TORRENT_FILES[@]} -gt 0 ]]; then
+    if [[ "$ARCHIVE_UPLOADED" -eq 1 && ${#TORRENT_FILES[@]} -gt 0 ]]; then
         "$IA_BIN" upload "$ARCHIVE_ITEM" "${TORRENT_FILES[@]}" --checksum --retries=3 >/dev/null 2>&1 || true
     fi
-else
+    if [[ "$SF_UPLOADED" -eq 1 && ${#TORRENT_FILES[@]} -gt 0 ]]; then
+        rsync -aLvP -e "$SF_SSH_CMD" "${TORRENT_FILES[@]}" "${SF_DEST_BASE}/${RELEASE_TAG}/" >/dev/null 2>&1 || true
+    fi
+fi
+if [[ "$ARCHIVE_UPLOADED" -ne 1 ]]; then
     for key in uefi_live chromebook_gru chromebook_mediatek chromebook_trogdor; do
         ED_ARCHIVE["$key"]=""
-        ED_TORRENT["$key"]=""
-        ED_MAGNET["$key"]=""
     done
 fi
 
@@ -262,34 +306,37 @@ done
 
 # 5. Merge into website/arm64-latest.json and push to GitHub Pages (imagineos.net)
 ARM_JSON="${PROJECT_DIR}/website/arm64-latest.json"
-python3 - "$ARM_JSON" "$EDITION" "$RELEASE_VER" "$RELEASE_TAG" "$GITHUB_REPO" "$ARCHIVE_PAGE_URL" \
-    "${ED_FNAME[uefi_live]:-}" "${ED_SIZE[uefi_live]:-}" "${ED_SHA[uefi_live]:-}" "${ED_ARCHIVE[uefi_live]:-}" "${ED_TORRENT[uefi_live]:-}" "${ED_MAGNET[uefi_live]:-}" \
-    "${ED_FNAME[chromebook_gru]:-}" "${ED_SIZE[chromebook_gru]:-}" "${ED_SHA[chromebook_gru]:-}" "${ED_ARCHIVE[chromebook_gru]:-}" "${ED_TORRENT[chromebook_gru]:-}" "${ED_MAGNET[chromebook_gru]:-}" \
-    "${ED_FNAME[chromebook_mediatek]:-}" "${ED_SIZE[chromebook_mediatek]:-}" "${ED_SHA[chromebook_mediatek]:-}" "${ED_ARCHIVE[chromebook_mediatek]:-}" "${ED_TORRENT[chromebook_mediatek]:-}" "${ED_MAGNET[chromebook_mediatek]:-}" \
-    "${ED_FNAME[chromebook_trogdor]:-}" "${ED_SIZE[chromebook_trogdor]:-}" "${ED_SHA[chromebook_trogdor]:-}" "${ED_ARCHIVE[chromebook_trogdor]:-}" "${ED_TORRENT[chromebook_trogdor]:-}" "${ED_MAGNET[chromebook_trogdor]:-}" <<'PYJSON'
+python3 - "$ARM_JSON" "$EDITION" "$RELEASE_VER" "$RELEASE_TAG" "$GITHUB_REPO" "$SF_PROJECT_URL" "$ARCHIVE_PAGE_URL" \
+    "${ED_FNAME[uefi_live]:-}" "${ED_SIZE[uefi_live]:-}" "${ED_SHA[uefi_live]:-}" "${ED_SF[uefi_live]:-}" "${ED_ARCHIVE[uefi_live]:-}" "${ED_TORRENT[uefi_live]:-}" "${ED_MAGNET[uefi_live]:-}" \
+    "${ED_FNAME[chromebook_gru]:-}" "${ED_SIZE[chromebook_gru]:-}" "${ED_SHA[chromebook_gru]:-}" "${ED_SF[chromebook_gru]:-}" "${ED_ARCHIVE[chromebook_gru]:-}" "${ED_TORRENT[chromebook_gru]:-}" "${ED_MAGNET[chromebook_gru]:-}" \
+    "${ED_FNAME[chromebook_mediatek]:-}" "${ED_SIZE[chromebook_mediatek]:-}" "${ED_SHA[chromebook_mediatek]:-}" "${ED_SF[chromebook_mediatek]:-}" "${ED_ARCHIVE[chromebook_mediatek]:-}" "${ED_TORRENT[chromebook_mediatek]:-}" "${ED_MAGNET[chromebook_mediatek]:-}" \
+    "${ED_FNAME[chromebook_trogdor]:-}" "${ED_SIZE[chromebook_trogdor]:-}" "${ED_SHA[chromebook_trogdor]:-}" "${ED_SF[chromebook_trogdor]:-}" "${ED_ARCHIVE[chromebook_trogdor]:-}" "${ED_TORRENT[chromebook_trogdor]:-}" "${ED_MAGNET[chromebook_trogdor]:-}" <<'PYJSON'
 import datetime, json, sys
 from pathlib import Path
 
 p = Path(sys.argv[1])
-edition, ver, tag, repo, arch_page = sys.argv[2:7]
-args = sys.argv[7:]
+edition, ver, tag, repo, sf_proj, arch_page = sys.argv[2:8]
+args = sys.argv[8:]
 
 data = json.loads(p.read_text(encoding="utf-8")) if p.exists() else {}
 data["version"] = ver
 data["tag"] = tag
 data["published_at"] = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 data["github_release_url"] = f"https://github.com/{repo}/releases/tag/{tag}"
+if sf_proj:
+    data["sourceforge_project_url"] = sf_proj
 data["archive_item_url"] = arch_page
 editions = data.setdefault("editions", {})
 ed_block = {}
 keys = ["uefi_live", "chromebook_gru", "chromebook_mediatek", "chromebook_trogdor"]
 for idx, k in enumerate(keys):
-    fn, sz, sha, arch, tor, mag = args[idx*6:(idx+1)*6]
+    fn, sz, sha, sf, arch, tor, mag = args[idx*7:(idx+1)*7]
     if fn:
         ed_block[k] = {
             "filename": fn,
             "size": sz,
             "sha256": sha,
+            "sourceforge_url": sf,
             "archive_url": arch,
             "torrent_url": tor,
             "magnet_url": mag,
