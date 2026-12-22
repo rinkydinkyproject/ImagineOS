@@ -768,8 +768,8 @@ imos bench --compare     # Side-by-side % delta report</code></pre>
 						const it = items[k];
 						if (!it) return "";
 						const href = it.archive_url || "#";
-						const tor = it.torrent_url ? ` <a href="${it.torrent_url}" rel="noopener" style="font-size:0.8em;margin-left:0.4em;">(.torrent)</a>` : "";
-						return `<li style="margin-bottom:0.45em;"><a href="${href}" class="button small fit" target="_blank" rel="noopener">${lbl} (${it.size})</a>${tor}</li>`;
+						const tor = it.torrent_url ? `<div style="margin-top:0.25em;text-align:right;font-size:0.78em;"><a href="${it.torrent_url}" rel="noopener">BitTorrent (.torrent &middot; HTTP WebSeed)</a></div>` : "";
+						return `<li style="margin-bottom:0.55em;"><a href="${href}" class="button small fit" target="_blank" rel="noopener">${lbl} (${it.size})</a>${tor}</li>`;
 					}).join("");
 					return `<div class="edition-box"><h4>${title}</h4><p>${sub}</p><ul class="actions stacked" style="margin-top:0.6em;">${btns}</ul></div>`;
 				}

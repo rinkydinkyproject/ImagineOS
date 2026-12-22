@@ -108,48 +108,6 @@ for key in uefi_live chromebook_gru chromebook_mediatek chromebook_trogdor; do
     ED_ARCHIVE["$key"]="https://archive.org/download/${ARCHIVE_ITEM}/${bn}"
     IA_FILES+=("$f")
 
-    # Build BEP-19 WebSeed torrent if mktorrent is installed
-    if command -v mktorrent >/dev/null 2>&1; then
-        t_file="${STAGE_DIR}/${bn}.torrent"
-        mktorrent -l 22 \
-            -a "udp://tracker.opentrackr.org:1337/announce" \
-            -a "udp://open.stealth.si:80/announce" \
-            -a "udp://tracker.torrent.eu.org:451/announce" \
-            -a "https://tracker.tamersunion.org:443/announce" \
-            -a "udp://exodus.desync.com:6969/announce" \
-            -w "https://archive.org/download/${ARCHIVE_ITEM}/${bn}" \
-            -o "$t_file" "$f" >/dev/null 2>&1 || true
-        if [[ -s "$t_file" ]]; then
-            ASSETS+=("$t_file")
-            IA_FILES+=("$t_file")
-            ED_TORRENT["$key"]="https://github.com/${GITHUB_REPO}/releases/download/${RELEASE_TAG}/${bn}.torrent"
-            ED_MAGNET["$key"]="$(python3 - "$t_file" "$bn" "https://archive.org/download/${ARCHIVE_ITEM}/${bn}" <<'PYMAG'
-import hashlib, sys, urllib.parse
-raw = open(sys.argv[1], "rb").read()
-i = raw.index(b"4:info") + 6
-def skip(pos):
-    c = raw[pos:pos+1]
-    if c == b"i": return raw.index(b"e", pos) + 1
-    if c in (b"l", b"d"):
-        pos += 1
-        while raw[pos:pos+1] != b"e": pos = skip(pos)
-        return pos + 1
-    col = raw.index(b":", pos)
-    return col + 1 + int(raw[pos:col])
-ih = hashlib.sha1(raw[i:skip(i)]).hexdigest()
-tr = "".join("&tr=" + urllib.parse.quote(t, safe="") for t in [
-    "udp://tracker.opentrackr.org:1337/announce",
-    "udp://open.stealth.si:80/announce",
-    "udp://tracker.torrent.eu.org:451/announce",
-    "https://tracker.tamersunion.org:443/announce",
-    "udp://exodus.desync.com:6969/announce",
-])
-print(f"magnet:?xt=urn:btih:{ih}&dn={urllib.parse.quote(sys.argv[2], safe='')}{tr}&ws={urllib.parse.quote(sys.argv[3], safe='')}")
-PYMAG
-)"
-        fi
-    fi
-
     echo "[*] Splitting ${bn} into 1900M GitHub Release parts..."
     split -b 1900M -d -a 2 "$f" "${STAGE_DIR}/${bn}.part."
     for part in "${STAGE_DIR}/${bn}.part."*; do
@@ -167,16 +125,90 @@ IA_FILES+=("${SUMS_FILE}.asc")
 cp -f "$SUMS_FILE" "${OUT_DIR}/SHA256SUMS.txt"
 cp -f "${SUMS_FILE}.asc" "${OUT_DIR}/SHA256SUMS.txt.asc"
 
-# 3. Upload full unsplit ARM64 images to Internet Archive
+# 3. Upload full unsplit ARM64 images to Internet Archive FIRST, then verify metadata & build direct-WebSeed .torrents
 echo "[*] Uploading full ARM64 ${EDITION} images to Internet Archive (${ARCHIVE_PAGE_URL})..."
-"$IA_BIN" upload "$ARCHIVE_ITEM" "${IA_FILES[@]}" \
+ARCHIVE_UPLOADED=0
+ARCHIVE_DIRECT_SERVERS=()
+if "$IA_BIN" upload "$ARCHIVE_ITEM" "${IA_FILES[@]}" \
     --checksum --retries=5 \
     --metadata="mediatype:software" \
     --metadata="collection:opensource_media" \
     --metadata="title:ImagineOS ARM64 ${RELEASE_VER} (openSUSE Tumbleweed aarch64 + KDE Plasma 6)" \
     --metadata="creator:ImagineOS Project" \
     --metadata="subject:ImagineOS;ARM64;aarch64;Linux;openSUSE;Chromebook;Depthcharge;KDE Plasma" \
-    --metadata="description:ImagineOS ARM64 (aarch64) Generic UEFI Live ISO and Depthcharge ARM Chromebook images (Rockchip RK3399 gru, MediaTek MT8173/MT8183/MT8192, Qualcomm Snapdragon 7c trogdor)."
+    --metadata="description:ImagineOS ARM64 (aarch64) Generic UEFI Live ISO and Depthcharge ARM Chromebook images (Rockchip RK3399 gru, MediaTek MT8173/MT8183/MT8192, Qualcomm Snapdragon 7c trogdor)."; then
+    sleep 8
+    IA_VERIFY_OUT="$(python3 - "$ARCHIVE_ITEM" "${ED_FNAME[@]}" <<'PYVERIFY'
+import json, sys, urllib.request
+item = sys.argv[1]
+want = [x for x in sys.argv[2:] if x]
+try:
+    d = json.loads(urllib.request.urlopen(f"https://archive.org/metadata/{item}", timeout=30).read().decode())
+except Exception as e:
+    print(f"ERR={e}")
+    sys.exit(1)
+present = {f.get("name"): int(f.get("size", 0)) for f in d.get("files", [])}
+missing = [w for w in want if present.get(w, 0) < 100_000_000]
+if missing:
+    print("MISSING=" + ",".join(missing))
+    sys.exit(1)
+d1, d2, idir = d.get("d1", ""), d.get("d2", ""), d.get("dir", "")
+for srv in (d1, d2):
+    if srv and idir:
+        print(f"SRV=https://{srv}{idir}")
+print("OK=1")
+PYVERIFY
+    )" || true
+    if grep -q '^OK=1$' <<< "$IA_VERIFY_OUT"; then
+        ARCHIVE_UPLOADED=1
+        while IFS= read -r ln; do
+            [[ "$ln" == SRV=* ]] && ARCHIVE_DIRECT_SERVERS+=("${ln#SRV=}")
+        done <<< "$IA_VERIFY_OUT"
+        echo "[+] Verified all ${#ED_FNAME[@]} ARM64 ${EDITION} images on Internet Archive (${#ARCHIVE_DIRECT_SERVERS[@]} direct HTTP 206 WebSeed nodes)!"
+    else
+        echo "[!] Warning: Internet Archive metadata check incomplete: ${IA_VERIFY_OUT}" >&2
+    fi
+fi
+
+# Build BEP-19 .torrent files with direct non-redirecting HTTP 206 WebSeeds (zero-dependency make-torrent.py)
+TORRENT_FILES=()
+TORRENT_NOTES_MD=""
+if [[ "$ARCHIVE_UPLOADED" -eq 1 && -f "${PROJECT_DIR}/tools/make-torrent.py" ]]; then
+    for key in uefi_live chromebook_gru chromebook_mediatek chromebook_trogdor; do
+        f="${TARGET_FILES[$key]:-}"
+        [[ -n "$f" && -f "$f" ]] || continue
+        bn="$(basename "$f")"
+        t_file="${STAGE_DIR}/${bn}.torrent"
+        WS_ARGS=()
+        for srv in "${ARCHIVE_DIRECT_SERVERS[@]}"; do
+            WS_ARGS+=(--webseed "${srv}/${bn}")
+        done
+        WS_ARGS+=(--webseed "https://archive.org/download/${ARCHIVE_ITEM}/${bn}")
+        echo "[*] Building direct-WebSeed .torrent for ${bn}..."
+        if python3 "${PROJECT_DIR}/tools/make-torrent.py" "$f" \
+            -o "$t_file" \
+            --comment "Official ImagineOS ARM64 ${RELEASE_VER} (${bn}) with direct HTTP WebSeeds" \
+            "${WS_ARGS[@]}" >/dev/null; then
+            ASSETS+=("$t_file")
+            TORRENT_FILES+=("$t_file")
+            ED_TORRENT["$key"]="https://github.com/${GITHUB_REPO}/releases/download/${RELEASE_TAG}/${bn}.torrent"
+            # Leave magnet blank: zero-peer magnets cannot fetch metadata from BEP-19 HTTP WebSeeds
+            ED_MAGNET["$key"]=""
+            TORRENT_NOTES_MD+="- **${bn}** (${ED_SIZE[$key]}): [Download \`.torrent\` (HTTP WebSeed)](${ED_TORRENT[$key]})"$'\n'
+        else
+            echo "[!] Warning: failed to build .torrent for ${bn}" >&2
+        fi
+    done
+    if [[ ${#TORRENT_FILES[@]} -gt 0 ]]; then
+        "$IA_BIN" upload "$ARCHIVE_ITEM" "${TORRENT_FILES[@]}" --checksum --retries=3 >/dev/null 2>&1 || true
+    fi
+else
+    for key in uefi_live chromebook_gru chromebook_mediatek chromebook_trogdor; do
+        ED_ARCHIVE["$key"]=""
+        ED_TORRENT["$key"]=""
+        ED_MAGNET["$key"]=""
+    done
+fi
 
 # 4. Create/Update GitHub Release and upload split parts + torrents with retries
 NOTES_FILE="${STAGE_DIR}/RELEASE_NOTES.md"
@@ -188,6 +220,9 @@ Native **64-bit ARM (\`aarch64\`)** builds of **ImagineOS** on **openSUSE Tumble
 ## Full Direct Downloads (Internet Archive)
 - **Archive.org Item Page (all full unsplit ISOs & Chromebook \`.img.xz\` images):** ${ARCHIVE_PAGE_URL}
 
+## BitTorrent Downloads (Direct HTTP WebSeeds)
+Open the \`.torrent\` file in any BitTorrent client (qBittorrent, Transmission, KTorrent, etc.) — downloads start immediately from direct Archive.org HTTP 206 WebSeeds even with zero peers:
+${TORRENT_NOTES_MD}
 ## Booting Depthcharge ARM Chromebook Images (\`.img.xz\`)
 1. Enable ChromeOS Developer Mode and USB boot: \`sudo crossystem dev_boot_usb=1 dev_boot_signed_only=0\`
 2. Flash the matching family \`.img.xz\` (\`gru\` RK3399, \`mediatek\` MT8173/8183/8192, or \`trogdor\` Snapdragon 7c) to USB/SD with BalenaEtcher, Raspberry Pi Imager, or \`dd\`.
