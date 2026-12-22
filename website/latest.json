@@ -4,14 +4,14 @@
   "published_at": "2026-12-18T00:17:10Z",
   "gpg_fingerprint": "FEFA9A9042355E9AB9BB905D8DAFB2A4F8CAE008",
   "github_release_url": "https://github.com/rinkydinkyproject/ImagineOS/releases/tag/v0.9-2026.12.17-1253",
-  "sourceforge_project_url": "",
+  "sourceforge_project_url": "https://sourceforge.net/projects/imagineos/files/releases/v0.9-2026.12.17-1253/",
   "archive_item_url": "",
   "editions": {
     "dvd_usb": {
       "filename": "ImagineOS-0.9-2026.12.17-1253-DVD-USB-x86_64.iso",
       "size": "6.7G",
       "sha256": "98b768c4e636a7e7dd18b18ebabfd96194e0eba1d6d912166f6be6a1a8df62fb",
-      "sourceforge_url": "",
+      "sourceforge_url": "https://sourceforge.net/projects/imagineos/files/releases/v0.9-2026.12.17-1253/ImagineOS-0.9-2026.12.17-1253-DVD-USB-x86_64.iso/download",
       "torrent_url": "",
       "magnet_url": "",
       "archive_url": ""
@@ -20,7 +20,7 @@
       "filename": "ImagineOS-0.9-2026.12.17-1253-Live-x86_64.iso",
       "size": "5.9G",
       "sha256": "1a97697a30b1228d10697fcc647f13e609ce9dbf57f288c1e5be33cd4fd2dc8a",
-      "sourceforge_url": "",
+      "sourceforge_url": "https://sourceforge.net/projects/imagineos/files/releases/v0.9-2026.12.17-1253/ImagineOS-0.9-2026.12.17-1253-Live-x86_64.iso/download",
       "torrent_url": "",
       "magnet_url": "",
       "archive_url": ""
@@ -29,7 +29,7 @@
       "filename": "ImagineOS-Immutable-0.9-2026.12.17-1253-DVD-USB-x86_64.iso",
       "size": "6.7G",
       "sha256": "056d90ae5715ad632a182c6eec1d2932025cd7a3e361c2435b7b29213df574a4",
-      "sourceforge_url": "",
+      "sourceforge_url": "https://sourceforge.net/projects/imagineos/files/releases/v0.9-2026.12.17-1253/ImagineOS-Immutable-0.9-2026.12.17-1253-DVD-USB-x86_64.iso/download",
       "torrent_url": "",
       "magnet_url": "",
       "archive_url": ""
@@ -38,7 +38,7 @@
       "filename": "ImagineOS-Immutable-0.9-2026.12.17-1253-Live-x86_64.iso",
       "size": "5.9G",
       "sha256": "8d0b2bfe9345066c2c19b9aa24057e5d2ce43b3b3ca0f1b8db622718acb9a70c",
-      "sourceforge_url": "",
+      "sourceforge_url": "https://sourceforge.net/projects/imagineos/files/releases/v0.9-2026.12.17-1253/ImagineOS-Immutable-0.9-2026.12.17-1253-Live-x86_64.iso/download",
       "torrent_url": "",
       "magnet_url": "",
       "archive_url": ""
