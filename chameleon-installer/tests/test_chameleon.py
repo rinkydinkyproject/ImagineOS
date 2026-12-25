@@ -10,7 +10,7 @@ from unittest import mock
 APP_ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(APP_ROOT))
 
-from chameleon import appimage_engine, backends, metadata, models  # noqa: E402
+from chameleon import appimage_engine, backends, dep_resolver, help_content, metadata, models, security_cve, tui  # noqa: E402
 
 
 class TestChameleonModelsAndEngine(unittest.TestCase):
@@ -171,6 +171,30 @@ class TestChameleonModelsAndEngine(unittest.TestCase):
         self.assertEqual(metadata.star_string(4.9), "★★★★★")
         self.assertEqual(metadata.star_string(3.8), "★★★★☆")
 
+    def test_cvss3_calculator_and_urgency(self):
+        # Classic RCE vector -> exact CVSS 3.1 base score 9.8 (CRITICAL)
+        self.assertEqual(security_cve.compute_cvss3_score("CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H"), 9.8)
+        # Network info disclosure -> exact CVSS 3.1 base score 7.5 (HIGH)
+        self.assertEqual(security_cve.compute_cvss3_score("CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:N/A:N"), 7.5)
+        self.assertEqual(security_cve.severity_from_cvss(9.8), "CRITICAL")
+        self.assertEqual(security_cve.severity_from_cvss(7.5), "HIGH")
+        title, _ = security_cve.urgency_guidance_for_severity("CRITICAL", 9.8, 2)
+        self.assertIn("CRITICAL", title)
+
+    def test_dependency_resolver_options_and_tui_cli(self):
+        fp_alt = models.AppItem("flatpak:org.videolan.VLC", "VLC", "VLC", "3.0", "flatpak", "Flatpak", "flathub", "org.videolan.VLC")
+        rpm_item = models.AppItem("rpm:vlc-codecs", "vlc-codecs", "Codecs", "3.0", "rpm", "openSUSE", "oss", "vlc-codecs", alternates=[fp_alt])
+        opts = []
+        with mock.patch.object(dep_resolver, "_zypper_repo_present", return_value=False), mock.patch.object(dep_resolver, "_lookup_obs_provider", return_value=[]):
+            dep_resolver._append_universal_fallback_options(rpm_item, "opensuse", ["libavcodec.so.60"], ["conflicts with vlc"], opts)
+        kinds = [o.action_kind for o in opts]
+        self.assertIn("enable_repo", kinds)
+        self.assertIn("switch_alternate", kinds)
+        self.assertIn("repair_flag", kinds)
+        self.assertIn("cancel", kinds)
+        self.assertEqual(tui.main(["--help"]), 0)
+        self.assertGreaterEqual(len(help_content.HELP_SECTIONS), 5)
+
 
 class TestChameleonUIHeadless(unittest.TestCase):
     def test_qt6_window_and_community_dialog_render(self):
@@ -184,7 +208,7 @@ class TestChameleonUIHeadless(unittest.TestCase):
         win = ChameleonMainWindow(initial_tab=0)
         win.show()
         app.processEvents()
-        self.assertEqual(win.stack.count(), 6)
+        self.assertEqual(win.stack.count(), 7)
         self.assertIn(win.native_type, win.source_chips)
         self.assertIn("flatpak", win.source_chips)
         self.assertIn("appimage", win.source_chips)
@@ -242,6 +266,23 @@ class TestChameleonUIHeadless(unittest.TestCase):
         self.assertEqual(tw.combo.count(), 4)
         tw._confirm()
         self.assertIn(tw.selected_theme, THEME_LABELS)
+
+        # Verify YaST-style DependencyResolverDialog renders cleanly
+        from chameleon.ui import DependencyResolverDialog
+        fake_res = dep_resolver.DependencyCheckResult(
+            ok=False,
+            summary="Missing lib32-vulkan-icd-loader",
+            missing_deps=["lib32-vulkan-icd-loader"],
+            conflicts=[],
+            raw_output="error: target not found: lib32-vulkan-icd-loader",
+            options=[
+                dep_resolver.DependencyResolutionOption("r1", "Enable [multilib] & retry", "Enables 32-bit libs", "safe", True, "enable_repo", {"repo_id": "arch-multilib"}),
+                dep_resolver.DependencyResolutionOption("c", "Cancel", "Leave system untouched", "safe", False, "cancel"),
+            ],
+        )
+        rdlg = DependencyResolverDialog(vlc_native, fake_res, win)
+        rdlg._apply()
+        self.assertIsNotNone(rdlg.chosen_option)
         win.close()
 
 

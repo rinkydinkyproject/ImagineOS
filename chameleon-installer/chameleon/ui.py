@@ -28,6 +28,7 @@ from PyQt6.QtGui import (
 )
 from PyQt6.QtWidgets import (
     QApplication,
+    QButtonGroup,
     QCheckBox,
     QComboBox,
     QDialog,
@@ -44,6 +45,7 @@ from PyQt6.QtWidgets import (
     QPlainTextEdit,
     QProgressBar,
     QPushButton,
+    QRadioButton,
     QScrollArea,
     QSizePolicy,
     QStackedWidget,
@@ -68,14 +70,18 @@ from .backends import (
     check_all_updates,
     enrich_item_detail,
     execute_app_action,
+    execute_dependency_resolution,
     list_flatpak_remotes,
     list_installed_appimages,
     list_installed_flatpaks,
     list_installed_native,
     list_native_repos,
     load_storefront_section,
+    preflight_check_install,
     unified_search,
 )
+from .dep_resolver import DependencyCheckResult, DependencyResolutionOption
+from .help_content import HELP_SECTIONS, get_active_distro_help_tip
 from .metadata import fetch_cached_image, star_string
 from .models import (
     AppItem,
@@ -648,6 +654,162 @@ class AppImageAdoptWorker(QThread):
             self.finished_adopt.emit(False, f"Adopt error: {exc}", self.path)
 
 
+class PreflightWorker(QThread):
+    finished_preflight = pyqtSignal(object, object, bool)  # (item, DependencyCheckResult, interactive_only)
+
+    def __init__(self, item: AppItem, interactive_only: bool = False):
+        super().__init__()
+        self.item = item
+        self.interactive_only = interactive_only
+
+    def run(self):
+        try:
+            res = preflight_check_install(self.item)
+        except Exception as exc:
+            res = DependencyCheckResult(ok=True, summary=f"Preflight skipped: {exc}")
+        self.finished_preflight.emit(self.item, res, self.interactive_only)
+
+
+class ResolveActionWorker(QThread):
+    log_line = pyqtSignal(str)
+    progress = pyqtSignal(int)
+    finished_action = pyqtSignal(bool, str, bool)
+
+    def __init__(self, option: DependencyResolutionOption, item: AppItem, cfg: dict):
+        super().__init__()
+        self.option = option
+        self.item = item
+        self.cfg = cfg
+        self._proc = None
+
+    def cancel(self):
+        if self._proc and self._proc.poll() is None:
+            try:
+                self._proc.terminate()
+            except Exception:
+                pass
+
+    def run(self):
+        try:
+            ok, msg, reb = execute_dependency_resolution(
+                self.option,
+                self.item,
+                self.cfg,
+                log_cb=self.log_line.emit,
+                pct_cb=self.progress.emit,
+                proc_cb=lambda p: setattr(self, "_proc", p),
+            )
+            self.finished_action.emit(ok, msg, reb)
+        except Exception as exc:
+            self.log_line.emit(traceback.format_exc())
+            self.finished_action.emit(False, f"Resolution error: {exc}", False)
+
+
+# ==============================================================================
+# YaST-Inspired Interactive Dependency & Conflict Resolution Dialog
+# ==============================================================================
+class DependencyResolverDialog(QDialog):
+    def __init__(self, item: AppItem, result: DependencyCheckResult, parent=None):
+        super().__init__(parent)
+        self.setWindowTitle(f"Dependency & Conflict Resolver — {item.name}")
+        self.setMinimumWidth(740)
+        self.chosen_option: DependencyResolutionOption | None = None
+
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(20, 18, 20, 18)
+        lay.setSpacing(12)
+
+        hdr = QFrame()
+        hdr.setStyleSheet(
+            "background-color: #3b1a06; border: 1px solid #f59e0b; border-radius: 10px; padding: 10px;"
+        )
+        hl = QVBoxLayout(hdr)
+        hl.setSpacing(4)
+        t = QLabel(f"Dependency Check Found Issue(s) for {item.name}")
+        t.setStyleSheet("font-size: 11.5pt; font-weight: 800; color: #fde68a; border: none;")
+        hl.addWidget(t)
+        s = QLabel(result.summary)
+        s.setWordWrap(True)
+        s.setStyleSheet("color: #fef3c7; font-size: 9.2pt; border: none;")
+        hl.addWidget(s)
+        if result.missing_deps:
+            ml = QLabel("Missing Dependencies:  " + ", ".join(result.missing_deps[:8]))
+            ml.setWordWrap(True)
+            ml.setStyleSheet("color: #fca5a5; font-size: 8.8pt; font-weight: 600; border: none;")
+            hl.addWidget(ml)
+        if result.conflicts:
+            cl = QLabel("Conflicts:  " + "  |  ".join(result.conflicts[:4]))
+            cl.setWordWrap(True)
+            cl.setStyleSheet("color: #fdba74; font-size: 8.8pt; border: none;")
+            hl.addWidget(cl)
+        lay.addWidget(hdr)
+
+        lbl_choose = QLabel("Choose how Chameleon should resolve this safely (YaST-style solver):")
+        lbl_choose.setStyleSheet("font-weight: 700; font-size: 9.8pt;")
+        lay.addWidget(lbl_choose)
+
+        self._btn_group = QButtonGroup(self)
+        self._options = result.options
+        risk_colors = {"safe": "#34d399", "moderate": "#fbbf24", "caution": "#f87171"}
+
+        for idx, opt in enumerate(result.options):
+            box = QFrame()
+            box.setObjectName("AppCard")
+            bl = QVBoxLayout(box)
+            bl.setContentsMargins(12, 9, 12, 9)
+            bl.setSpacing(3)
+            tag = "RECOMMENDED" if opt.recommended else opt.risk.upper()
+            rrow = QHBoxLayout()
+            safe_title = opt.title.replace("&", "&&")
+            rb = QRadioButton(f"Solution {idx + 1}: {safe_title}")
+            rb.setStyleSheet(f"font-weight: 700; color: {risk_colors.get(opt.risk, '#e4e2f5')};")
+            if opt.recommended or (idx == 0 and not any(o.recommended for o in result.options)):
+                rb.setChecked(True)
+            self._btn_group.addButton(rb, idx)
+            rrow.addWidget(rb, 1)
+            tbadge = QLabel(tag)
+            tbadge.setStyleSheet(
+                f"color: {risk_colors.get(opt.risk, '#e4e2f5')}; border: 1px solid {risk_colors.get(opt.risk, '#64748b')}; "
+                "border-radius: 7px; padding: 1px 7px; font-size: 7.4pt; font-weight: 800; background: transparent;"
+            )
+            rrow.addWidget(tbadge)
+            bl.addLayout(rrow)
+            dl = QLabel(opt.description)
+            dl.setWordWrap(True)
+            dl.setStyleSheet("font-size: 8.7pt; margin-left: 22px; opacity: 0.85;")
+            bl.addWidget(dl)
+            lay.addWidget(box)
+
+        if result.raw_output:
+            diag = QPlainTextEdit()
+            diag.setReadOnly(True)
+            diag.setFixedHeight(90)
+            diag.setPlainText(result.raw_output[:2000])
+            lay.addWidget(diag)
+
+        btn_row = QHBoxLayout()
+        btn_row.addStretch()
+        btn_cancel = QPushButton("Cancel")
+        btn_cancel.clicked.connect(self.reject)
+        btn_apply = QPushButton("Apply Selected Resolution")
+        btn_apply.setProperty("primary", "true")
+        btn_apply.clicked.connect(self._apply)
+        btn_row.addWidget(btn_cancel)
+        btn_row.addWidget(btn_apply)
+        lay.addLayout(btn_row)
+
+    def _apply(self):
+        idx = self._btn_group.checkedId()
+        if 0 <= idx < len(self._options):
+            self.chosen_option = self._options[idx]
+            if self.chosen_option.action_kind == "cancel":
+                self.reject()
+                return
+            self.accept()
+        else:
+            self.reject()
+
+
 # ==============================================================================
 # First-Run Theme Picker Dialog (System Theme vs ImagineOS Purple)
 # ==============================================================================
@@ -1071,6 +1233,7 @@ class ChameleonMainWindow(QMainWindow):
             ("updates", "↻  Updates"),
             ("installed", "✓  My Apps"),
             ("sources", "⚙  Sources && Settings"),
+            ("help", "?  Help && Guide"),
         ]
         for key, label in mgmt_nav:
             b = QPushButton(label)
@@ -1122,6 +1285,7 @@ class ChameleonMainWindow(QMainWindow):
         self.stack.addWidget(self._build_updates_page())     # 3
         self.stack.addWidget(self._build_installed_page())   # 4
         self.stack.addWidget(self._build_sources_page())     # 5
+        self.stack.addWidget(self._build_help_page())        # 6
         blay.addWidget(self.stack, 1)
 
         root_lay.addWidget(body, 1)
@@ -1562,6 +1726,10 @@ class ChameleonMainWindow(QMainWindow):
             btn_web = QPushButton("Website / Repo")
             btn_web.clicked.connect(lambda: QDesktopServices.openUrl(QUrl(item.homepage_url)))
             act_row.addWidget(btn_web)
+        if item.source_type not in ("flatpak", "appimage"):
+            btn_depchk = QPushButton("Check Dependencies")
+            btn_depchk.clicked.connect(lambda: self._run_preflight_check(item, interactive_only=True))
+            act_row.addWidget(btn_depchk)
         act_row.addStretch()
         mid.addLayout(act_row)
         hl.addLayout(mid, 1)
@@ -1648,6 +1816,71 @@ class ChameleonMainWindow(QMainWindow):
                 img_urls.append(sc_url)
             sc_row.addStretch()
             self.detail_layout.addLayout(sc_row)
+
+        # Security & CVE Advisories Card (OSV.dev + CVSS v3.1 + Known Distro Issues!)
+        sec_rep = item.extra.get("security_report")
+        if sec_rep is not None:
+            sec_card = QFrame()
+            sec_card.setObjectName("DetailCard")
+            slay = QVBoxLayout(sec_card)
+            slay.setContentsMargins(20, 14, 20, 14)
+            slay.setSpacing(6)
+
+            sev_palette = {
+                "CRITICAL": ("#7f1d1d", "#ef4444", "#fecaca"),
+                "HIGH": ("#7c2d12", "#f97316", "#fed7aa"),
+                "MEDIUM": ("#713f12", "#eab308", "#fef08a"),
+                "LOW": ("#1e3a8a", "#3b82f6", "#bfdbfe"),
+                "NONE": ("#064e3b", "#10b981", "#a7f3d0"),
+            }
+            sbg, sbd, sfg = sev_palette.get(sec_rep.severity, sev_palette["NONE"])
+
+            s_top = QHBoxLayout()
+            sh = QLabel("Security & CVE Advisories")
+            sh.setStyleSheet("font-size: 11pt; font-weight: 700; border: none; background: transparent;")
+            s_top.addWidget(sh)
+            badge = QLabel(sec_rep.urgency_title)
+            badge.setStyleSheet(
+                f"background: {sbg}; border: 1px solid {sbd}; color: {sfg}; "
+                "border-radius: 9px; padding: 2px 10px; font-size: 8.2pt; font-weight: 700;"
+            )
+            s_top.addWidget(badge)
+            s_top.addStretch()
+            slay.addLayout(s_top)
+
+            glbl = QLabel(sec_rep.urgency_guidance)
+            glbl.setWordWrap(True)
+            glbl.setStyleSheet("font-size: 9pt; opacity: 0.9; border: none; background: transparent;")
+            slay.addWidget(glbl)
+
+            for cve in (sec_rep.cves or [])[:4]:
+                crow = QHBoxLayout()
+                cl = QLabel(f"• <b>{cve.id}</b> (CVSS {cve.cvss:.1f} · {cve.severity}) — {cve.summary}")
+                cl.setTextFormat(Qt.TextFormat.RichText)
+                cl.setWordWrap(True)
+                cl.setStyleSheet("font-size: 8.6pt; border: none; background: transparent;")
+                crow.addWidget(cl, 1)
+                cbtn = QPushButton("Advisory")
+                cbtn.setStyleSheet("font-size: 8pt; padding: 2px 8px;")
+                cbtn.clicked.connect(lambda _c=False, u=cve.url: QDesktopServices.openUrl(QUrl(u)))
+                crow.addWidget(cbtn)
+                slay.addLayout(crow)
+
+            for ki in (sec_rep.known_issues or [])[:2]:
+                krow = QHBoxLayout()
+                kl = QLabel(f"⚠ <b>Known Advisory ({ki.get('source', 'Distro')}):</b> {ki.get('title', '')}")
+                kl.setTextFormat(Qt.TextFormat.RichText)
+                kl.setWordWrap(True)
+                kl.setStyleSheet("color: #fde68a; font-size: 8.7pt; border: none; background: transparent;")
+                krow.addWidget(kl, 1)
+                if ki.get("url"):
+                    kbtn = QPushButton("Read Notice")
+                    kbtn.setStyleSheet("font-size: 8pt; padding: 2px 8px;")
+                    kbtn.clicked.connect(lambda _c=False, u=ki["url"]: QDesktopServices.openUrl(QUrl(u)))
+                    krow.addWidget(kbtn)
+                slay.addLayout(krow)
+
+            self.detail_layout.addWidget(sec_card)
 
         # Description Card (includes Dependencies & Runtime!)
         desc_card = QFrame()
@@ -1764,8 +1997,8 @@ class ChameleonMainWindow(QMainWindow):
         sub_row.addWidget(btn_scan)
         lay.addLayout(sub_row)
 
-        self.updates_table = QTableWidget(0, 5)
-        self.updates_table.setHorizontalHeaderLabels(["Application", "Format", "Source", "Version", "Action"])
+        self.updates_table = QTableWidget(0, 6)
+        self.updates_table.setHorizontalHeaderLabels(["Application", "Format", "Source", "Version", "Security / CVE", "Action"])
         self.updates_table.setAlternatingRowColors(True)
         self.updates_table.verticalHeader().setVisible(False)
         self.updates_table.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
@@ -1776,6 +2009,7 @@ class ChameleonMainWindow(QMainWindow):
         hh.setSectionResizeMode(2, QHeaderView.ResizeMode.Stretch)
         hh.setSectionResizeMode(3, QHeaderView.ResizeMode.ResizeToContents)
         hh.setSectionResizeMode(4, QHeaderView.ResizeMode.ResizeToContents)
+        hh.setSectionResizeMode(5, QHeaderView.ResizeMode.ResizeToContents)
         lay.addWidget(self.updates_table, 1)
         return page
 
@@ -1912,6 +2146,57 @@ class ChameleonMainWindow(QMainWindow):
         return page
 
     # ------------------------------------------------------------------
+    # Page 6: Built-In Help & Multi-Distro Packaging Guide
+    # ------------------------------------------------------------------
+    def _build_help_page(self) -> QWidget:
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        inner = QWidget()
+        inner.setObjectName("ScrollCanvas")
+        lay = QVBoxLayout(inner)
+        lay.setContentsMargins(24, 20, 24, 24)
+        lay.setSpacing(14)
+
+        hdr = QLabel(f"{__app_name__} v{__version__} — Help & Distro Guide")
+        hdr.setStyleSheet("font-size: 17pt; font-weight: 800;")
+        lay.addWidget(hdr)
+
+        tip_card = QFrame()
+        tip_card.setObjectName("HeroBanner")
+        tl = QVBoxLayout(tip_card)
+        tl.setContentsMargins(18, 14, 18, 14)
+        tl.setSpacing(4)
+        th = QLabel("YOUR SYSTEM ENVIRONMENT")
+        th.setStyleSheet("color: #ddd6fe; font-size: 8pt; font-weight: 800; letter-spacing: 1.2px; border: none; background: transparent;")
+        tl.addWidget(th)
+        tb = QLabel(get_active_distro_help_tip())
+        tb.setWordWrap(True)
+        tb.setStyleSheet("color: #ffffff; font-size: 9.6pt; border: none; background: transparent;")
+        tl.addWidget(tb)
+        lay.addWidget(tip_card)
+
+        for title, body in HELP_SECTIONS:
+            card = QFrame()
+            card.setObjectName("DetailCard")
+            cl = QVBoxLayout(card)
+            cl.setContentsMargins(18, 14, 18, 14)
+            cl.setSpacing(6)
+            hl = QLabel(title)
+            hl.setStyleSheet("font-size: 11.2pt; font-weight: 700; border: none; background: transparent;")
+            cl.addWidget(hl)
+            bl = QLabel(body)
+            bl.setWordWrap(True)
+            bl.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+            bl.setStyleSheet("font-size: 9.3pt; line-height: 1.45; border: none; background: transparent;")
+            cl.addWidget(bl)
+            lay.addWidget(card)
+
+        lay.addStretch()
+        scroll.setWidget(inner)
+        return scroll
+
+    # ------------------------------------------------------------------
     # Navigation & Image Loader
     # ------------------------------------------------------------------
     def _open_nav(self, key: str):
@@ -1933,6 +2218,8 @@ class ChameleonMainWindow(QMainWindow):
         elif key == "sources":
             self.stack.setCurrentIndex(5)
             self._load_sources_table()
+        elif key == "help":
+            self.stack.setCurrentIndex(6)
 
     def _start_icon_fetch(self, urls: list[str]):
         uniq = [u for u in dict.fromkeys(urls) if u]
@@ -2147,7 +2434,7 @@ class ChameleonMainWindow(QMainWindow):
                     self._load_installed()
             return
 
-        if item.source_type in ("opi", "aur") and action == "install":
+        if item.source_type in ("opi", "aur", "pacstall", "copr", "guru", "sbo") and action == "install":
             if not self._ensure_community_acknowledged():
                 return
 
@@ -2155,6 +2442,57 @@ class ChameleonMainWindow(QMainWindow):
             QMessageBox.information(self, __app_name__, "Another package operation is currently running.")
             return
 
+        # Run YaST-style non-destructive dependency preflight BEFORE installing native/community packages!
+        if action == "install" and item.source_type not in ("flatpak", "appimage"):
+            self._run_preflight_check(item, interactive_only=False)
+            return
+
+        self._execute_direct_action(action, item)
+
+    def _run_preflight_check(self, item: AppItem, interactive_only: bool = False):
+        self._set_status(f"Checking dependencies & conflicts for {item.name}…")
+        self.progress_bar.setRange(0, 0)
+        self.progress_bar.show()
+        w = PreflightWorker(item, interactive_only=interactive_only)
+        w.finished_preflight.connect(self._on_preflight_done)
+        self._track_worker(w)
+        w.start()
+
+    def _on_preflight_done(self, item: AppItem, res: DependencyCheckResult, interactive_only: bool):
+        self.progress_bar.setRange(0, 100)
+        self.progress_bar.hide()
+        if res.ok:
+            if interactive_only:
+                QMessageBox.information(self, "Dependency Check Passed", f"✓ {item.name}\n\n{res.summary}")
+                self._set_status(f"Dependency check passed for {item.name}.")
+            else:
+                self._execute_direct_action("install", item)
+            return
+
+        dlg = DependencyResolverDialog(item, res, parent=self)
+        if dlg.exec() == QDialog.DialogCode.Accepted and dlg.chosen_option is not None:
+            self._execute_resolution_option(dlg.chosen_option, item)
+        else:
+            self._set_status(f"Cancelled installation of {item.name} (system unchanged).")
+
+    def _execute_resolution_option(self, option: DependencyResolutionOption, item: AppItem):
+        self.console.show()
+        self.btn_toggle_log.setText("Hide Console")
+        self.progress_bar.setRange(0, 100)
+        self.progress_bar.setValue(5)
+        self.progress_bar.show()
+        self.btn_cancel.show()
+        self._set_status(f"Resolving dependencies for {item.name}: {option.title}…")
+        self._append_log(f"\n=== Dependency Resolution: {option.title} ===")
+        w = ResolveActionWorker(option, item, self.cfg)
+        w.log_line.connect(self._append_log)
+        w.progress.connect(self.progress_bar.setValue)
+        w.finished_action.connect(self._on_action_done)
+        self._active_worker = w
+        self._track_worker(w)
+        w.start()
+
+    def _execute_direct_action(self, action: str, item: AppItem):
         self.console.show()
         self.btn_toggle_log.setText("Hide Console")
         self.progress_bar.setRange(0, 100)
@@ -2225,13 +2563,32 @@ class ChameleonMainWindow(QMainWindow):
             self.updates_table.setItem(
                 row_idx, 3, QTableWidgetItem(f"{upd.current_version} → {upd.new_version}")
             )
+            cvss = float(upd.extra.get("cvss") or 0.0)
+            sev = str(upd.extra.get("severity") or "")
+            if cvss > 0 and sev:
+                sev_col = {
+                    "CRITICAL": ("#7f1d1d", "#ef4444", "#fecaca"),
+                    "HIGH": ("#7c2d12", "#f97316", "#fed7aa"),
+                    "MEDIUM": ("#713f12", "#eab308", "#fef08a"),
+                    "LOW": ("#1e3a8a", "#3b82f6", "#bfdbfe"),
+                }.get(sev, ("#1e293b", "#64748b", "#e2e8f0"))
+                clbl = QLabel(f"{sev} {cvss:.1f}")
+                clbl.setToolTip(str(upd.extra.get("urgency") or ""))
+                clbl.setStyleSheet(
+                    f"background: {sev_col[0]}; border: 1px solid {sev_col[1]}; color: {sev_col[2]}; "
+                    "border-radius: 7px; padding: 1px 6px; font-size: 7.8pt; font-weight: 700;"
+                )
+                self.updates_table.setCellWidget(row_idx, 4, clbl)
+            else:
+                self.updates_table.setItem(row_idx, 4, QTableWidgetItem("Routine"))
+
             if upd.source_type == "appimage":
                 btn = QPushButton("UPDATE")
                 btn.setProperty("pill", "get")
                 btn.clicked.connect(lambda _c=False, r=upd.install_ref: self._apply_updates("single_appimage", r))
-                self.updates_table.setCellWidget(row_idx, 4, btn)
+                self.updates_table.setCellWidget(row_idx, 5, btn)
             else:
-                self.updates_table.setItem(row_idx, 4, QTableWidgetItem("Included in Update All"))
+                self.updates_table.setItem(row_idx, 5, QTableWidgetItem("Included in Update All"))
 
         self._set_status(f"Found {len(updates)} available update(s)." if updates else "Everything is up to date!")
 

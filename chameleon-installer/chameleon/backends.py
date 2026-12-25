@@ -29,6 +29,7 @@ from .appimage_engine import (
     search_appimages,
     update_appimage,
 )
+from .dep_resolver import DependencyResolutionOption, preflight_check_install
 from .distro_backends import (
     check_apt_updates,
     check_dnf_updates,
@@ -68,6 +69,7 @@ from .models import (
     get_system_arch,
     is_immutable_system,
 )
+from .security_cve import fetch_security_for_item, fetch_security_report
 
 PKG_HELPER_PATHS = [
     Path("/usr/lib/chameleon-installer/chameleon-pkg-helper"),
@@ -1707,9 +1709,89 @@ def enrich_item_detail(item: AppItem) -> AppItem:
     if rt:
         item.runtime_info = rt
 
-    if not item.description and item.source_type in ("rpm", "pacman", "aur"):
+    # Populate live CVE security score (OSV.dev + CVSS v3.1) & known-issue advisories!
+    try:
+        item.extra["security_report"] = fetch_security_for_item(item)
+    except Exception:
+        pass
+
+    if not item.description and item.source_type in ("rpm", "pacman", "aur", "apt", "dnf"):
         item.description = get_native_pkg_details(item) or item.summary
     return item
+
+
+def execute_dependency_resolution(
+    option: DependencyResolutionOption,
+    item: AppItem,
+    cfg: dict,
+    log_cb: Callable[[str], None] | None = None,
+    pct_cb: Callable[[int], None] | None = None,
+    proc_cb: Callable[[subprocess.Popen], None] | None = None,
+) -> tuple[bool, str, bool]:
+    """Execute a user-selected YaST-style dependency resolution option safely."""
+    kind = option.action_kind
+    payload = option.action_payload or {}
+
+    if kind == "cancel":
+        return False, "Installation cancelled by user (system unchanged).", False
+
+    if kind == "switch_alternate":
+        alt = payload.get("alternate")
+        if isinstance(alt, AppItem):
+            if log_cb:
+                log_cb(f"[*] Switching to conflict-free {alt.badge_meta['label']} edition of {alt.name}...")
+            return execute_app_action("install", alt, cfg, log_cb=log_cb, pct_cb=pct_cb, proc_cb=proc_cb)
+        return False, "Alternate package reference missing.", False
+
+    pkexec = shutil.which("pkexec")
+    helper = find_pkg_helper()
+
+    if kind == "enable_repo":
+        repo_id = str(payload.get("repo_id") or "")
+        if not pkexec or not repo_id:
+            return False, "pkexec is required to enable supplemental repositories.", False
+        if log_cb:
+            log_cb(f"[*] Enabling supplemental repository '{payload.get('repo_name', repo_id)}'...")
+        rc = _stream_cmd([pkexec, helper, "enable-repo", repo_id], log_cb=log_cb, pct_cb=pct_cb, proc_cb=proc_cb)
+        if rc != 0:
+            return False, f"Failed to enable repository '{repo_id}' (exit {rc}).", False
+        if log_cb:
+            log_cb(f"[+] Repository enabled! Retrying installation of {item.name}...")
+        return execute_app_action("install", item, cfg, log_cb=log_cb, pct_cb=pct_cb, proc_cb=proc_cb)
+
+    if kind == "community_dep":
+        dep = str(payload.get("dep") or "")
+        stype = str(payload.get("source_type") or "")
+        dep_item = AppItem(
+            id=f"{stype}:{dep}",
+            name=dep,
+            summary=f"Dependency for {item.name}",
+            version="Latest",
+            source_type=stype,
+            source_label=stype.upper(),
+            install_ref=dep,
+        )
+        ok, msg, reb = execute_app_action("install", dep_item, cfg, log_cb=log_cb, pct_cb=pct_cb, proc_cb=proc_cb)
+        if not ok:
+            return False, f"Could not resolve community dependency '{dep}': {msg}", reb
+        if dep == item.install_ref:
+            return True, f"Resolved dependencies & installed {item.name}!", reb
+        if log_cb:
+            log_cb(f"[+] Dependency '{dep}' installed! Retrying installation of {item.name}...")
+        return execute_app_action("install", item, cfg, log_cb=log_cb, pct_cb=pct_cb, proc_cb=proc_cb)
+
+    if kind == "repair_flag":
+        h_act = str(payload.get("helper_action") or "")
+        pkg = str(payload.get("pkg") or item.install_ref)
+        if not pkexec or not h_act:
+            return False, "pkexec is required for package repair operations.", False
+        reboot_flag = [False]
+        rc = _stream_cmd([pkexec, helper, h_act, pkg], log_cb=log_cb, pct_cb=pct_cb, proc_cb=proc_cb, reboot_flag=reboot_flag)
+        if rc == 0:
+            return True, f"Resolved conflicts & installed {item.name}!", reboot_flag[0] or is_immutable_system()
+        return False, f"Repair install exited with code {rc}.", reboot_flag[0]
+
+    return execute_app_action("install", item, cfg, log_cb=log_cb, pct_cb=pct_cb, proc_cb=proc_cb)
 
 
 def unified_search(query: str, sources: set[str], cfg: dict) -> list[AppItem]:
@@ -1983,6 +2065,24 @@ def check_all_updates(log_cb: Callable[[str], None] | None = None) -> list[Updat
                 pass
     order = {"appimage": 0, "github_bundled": 1, "flatpak": 2, "pacman": 3, "rpm": 3, "apt": 3, "dnf": 3, "portage": 3, "slackpkg": 3, "aur": 4, "pacstall": 4}
     updates.sort(key=lambda u: (order.get(u.source_type, 9), u.name.lower()))
+
+    # Enrich top pending updates with live CVE scores / urgency badges (fast cached OSV queries)
+    def _tag_cve(u: UpdateItem):
+        try:
+            rep = fetch_security_report(u.name, u.current_version)
+            if rep.max_cvss > 0:
+                u.extra["cvss"] = rep.max_cvss
+                u.extra["severity"] = rep.severity
+                u.extra["urgency"] = rep.urgency_title
+                u.extra["cve_ids"] = [c.id for c in rep.cves[:2]]
+        except Exception:
+            pass
+
+    if updates:
+        with ThreadPoolExecutor(max_workers=5) as cpool:
+            list(cpool.map(_tag_cve, updates[:18]))
+        # Bubble CRITICAL/HIGH security updates to the very top!
+        updates.sort(key=lambda u: (-float(u.extra.get("cvss") or 0.0), order.get(u.source_type, 9), u.name.lower()))
     return updates
 
 

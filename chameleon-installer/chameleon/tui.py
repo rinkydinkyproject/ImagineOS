@@ -1,0 +1,537 @@
+"""Chameleon-TUI — Terminal User Interface for Chameleon Installer (Zero Extra Deps).
+
+Styled with ImagineOS's signature purple terminal palette (256-color purple with
+automatic 8-color/monochrome fallback). Shares 100% of Chameleon's backends:
+  - Mixed-source Discover storefront & unified Search across all 6 Linux distro families
+  - YaST-style interactive Dependency Preflight & Conflict Resolver
+  - Live OSV.dev CVE Security Scores, CVSS v3.1 & Urgency Advisories
+  - 6-tier AppImage Auto-Discovery & Zero-Rate-Limit Updates
+  - Built-in Help & Distro Packaging Guide
+"""
+from __future__ import annotations
+
+import curses
+import sys
+import textwrap
+from typing import Any
+
+from . import __app_name__, __version__
+from .appimage_engine import discover_system_appimages
+from .backends import (
+    apply_selected_updates,
+    check_all_updates,
+    enrich_item_detail,
+    execute_app_action,
+    execute_dependency_resolution,
+    list_flatpak_remotes,
+    list_installed_appimages,
+    list_installed_flatpaks,
+    list_installed_native,
+    list_native_repos,
+    load_storefront_section,
+    preflight_check_install,
+    unified_search,
+)
+from .help_content import HELP_SECTIONS, get_active_distro_help_tip
+from .models import AppItem, get_distro_info, get_edition_summary, load_config, save_config
+from .security_cve import fetch_security_report
+
+# Color pair IDs
+C_PURPLE_HDR = 1
+C_PURPLE_TXT = 2
+C_SEL = 3
+C_CYAN = 4
+C_GREEN = 5
+C_YELLOW = 6
+C_RED = 7
+C_MUTED = 8
+
+
+def _init_colors() -> None:
+    if not curses.has_colors():
+        return
+    curses.start_color()
+    try:
+        curses.use_default_colors()
+    except Exception:
+        pass
+    if curses.COLORS >= 256:
+        curses.init_pair(C_PURPLE_HDR, 231, 54)   # White on Deep ImagineOS Purple
+        curses.init_pair(C_PURPLE_TXT, 177, -1)   # Bright Lavender/Purple text
+        curses.init_pair(C_SEL, 231, 93)          # White on Vivid Purple highlight
+        curses.init_pair(C_CYAN, 81, -1)          # Flatpak / Native teal-cyan
+        curses.init_pair(C_GREEN, 84, -1)         # Installed / Safe green
+        curses.init_pair(C_YELLOW, 221, -1)       # Stars / Community / Medium amber
+        curses.init_pair(C_RED, 203, -1)          # Critical / High CVE / Caution red
+        curses.init_pair(C_MUTED, 246, -1)        # Muted gray
+    else:
+        curses.init_pair(C_PURPLE_HDR, curses.COLOR_WHITE, curses.COLOR_MAGENTA)
+        curses.init_pair(C_PURPLE_TXT, curses.COLOR_MAGENTA, -1)
+        curses.init_pair(C_SEL, curses.COLOR_BLACK, curses.COLOR_MAGENTA)
+        curses.init_pair(C_CYAN, curses.COLOR_CYAN, -1)
+        curses.init_pair(C_GREEN, curses.COLOR_GREEN, -1)
+        curses.init_pair(C_YELLOW, curses.COLOR_YELLOW, -1)
+        curses.init_pair(C_RED, curses.COLOR_RED, -1)
+        curses.init_pair(C_MUTED, curses.COLOR_WHITE, -1)
+
+
+def _safe_addstr(win, y: int, x: int, text: str, attr: int = 0) -> None:
+    h, w = win.getmaxyx()
+    if y < 0 or y >= h or x >= w:
+        return
+    max_len = max(0, w - x - 1)
+    if max_len <= 0:
+        return
+    try:
+        win.addstr(y, x, text[:max_len], attr)
+    except curses.error:
+        pass
+
+
+class ChameleonTUI:
+    def __init__(self, stdscr):
+        self.stdscr = stdscr
+        self.cfg = load_config()
+        self.distro = get_distro_info()
+        self.tab = 1  # 1=Discover, 2=Search, 3=Updates, 4=MyApps, 5=Sources, 6=Help
+        self.items: list[AppItem] = []
+        self.updates: list[Any] = []
+        self.sources_rows: list[tuple[str, str, str]] = []
+        self.sel = 0
+        self.scroll = 0
+        self.status = f"Ready — {get_edition_summary()}"
+        self.search_query = ""
+        self.include_community = bool(self.cfg.get(f"{self.distro['community_type']}_search_enabled", False))
+        self.help_lines: list[tuple[str, int]] = []
+        self._build_help_lines()
+
+    def _build_help_lines(self) -> None:
+        self.help_lines = [
+            ("YOUR SYSTEM ENVIRONMENT", C_PURPLE_TXT),
+            (get_active_distro_help_tip(), 0),
+            ("", 0),
+        ]
+        for title, body in HELP_SECTIONS:
+            self.help_lines.append((title, C_PURPLE_TXT))
+            for para in body.splitlines():
+                self.help_lines.append((para, 0))
+            self.help_lines.append(("", 0))
+
+    def _set_status(self, msg: str) -> None:
+        self.status = msg
+        self._draw()
+
+    def _load_tab(self, tab: int) -> None:
+        self.tab = tab
+        self.sel = 0
+        self.scroll = 0
+        if tab == 1:
+            self._set_status("Loading multi-source Discover storefront…")
+            shelves = load_storefront_section("discover")
+            flat: list[AppItem] = []
+            for sh_items in shelves.values():
+                flat.extend(sh_items)
+            self.items = flat
+            self.status = f"Discover: {len(self.items)} apps (Native, Flatpak, AppImage & Community) — Enter for Details"
+        elif tab == 2:
+            if not self.items and self.search_query:
+                self._do_search(self.search_query)
+            else:
+                self.status = "Press '/' or 's' to search all sources, 'c' to toggle community packages."
+        elif tab == 3:
+            self._set_status("Checking AppImages, Flatpaks & native updates (with CVE scoring)…")
+            self.updates = check_all_updates()
+            self.status = (
+                f"Found {len(self.updates)} update(s) — Press 'u' Update All, 'a' Auto-Discover AppImages"
+                if self.updates
+                else "Everything is up to date! Press 'a' to Auto-Discover System AppImages."
+            )
+        elif tab == 4:
+            self._set_status("Loading installed AppImages, Flatpaks & native packages…")
+            ai = list_installed_appimages()
+            fp = list_installed_flatpaks()
+            nat = list_installed_native("", limit=80)
+            self.items = ai + fp + nat
+            self.status = f"My Apps: {len(ai)} AppImages · {len(fp)} Flatpaks · {len(nat)} native shown"
+        elif tab == 5:
+            rows = [
+                ("AppImage", "AppImageHub + AM / Portable Apps", "Zero-API-Limit Web CDN Updater"),
+                (self.distro["community_label"], "Community Repository", "Enabled" if self.include_community else "Disabled (press 'c' in Search)"),
+            ]
+            for r in list_flatpak_remotes():
+                rows.append(("Flatpak", f"{r['title']} ({r['scope']})", r["url"]))
+            for r in list_native_repos()[:25]:
+                rows.append((self.distro["native_label"], r.get("name") or r.get("alias", ""), r.get("url", "")))
+            self.sources_rows = rows
+            self.status = f"Showing {len(rows)} configured software sources."
+        elif tab == 6:
+            self.status = "Use Up/Down or PgUp/PgDn to scroll Help & Multi-Distro Guide."
+
+    def _prompt_input(self, prompt: str) -> str:
+        h, w = self.stdscr.getmaxyx()
+        curses.echo()
+        curses.curs_set(1)
+        _safe_addstr(self.stdscr, h - 2, 0, " " * (w - 1), curses.color_pair(C_PURPLE_HDR))
+        _safe_addstr(self.stdscr, h - 2, 1, prompt, curses.color_pair(C_PURPLE_HDR) | curses.A_BOLD)
+        self.stdscr.refresh()
+        try:
+            raw = self.stdscr.getstr(h - 2, min(w - 2, len(prompt) + 2), 120)
+            val = raw.decode("utf-8", errors="ignore").strip()
+        except Exception:
+            val = ""
+        curses.noecho()
+        curses.curs_set(0)
+        return val
+
+    def _do_search(self, query: str) -> None:
+        self.search_query = query
+        self.tab = 2
+        self.sel = 0
+        self.scroll = 0
+        sources = {self.distro["native_type"], "flatpak", "appimage"}
+        if self.include_community:
+            sources.add(self.distro["community_type"])
+        self._set_status(f"Searching {', '.join(sorted(sources))} for '{query}'…")
+        self.items = unified_search(query, sources, self.cfg)
+        self.status = f"Search '{query}': {len(self.items)} result(s) — Enter=Details, i=Install, c=Toggle {self.distro['community_label']}"
+
+    def _run_in_console(self, title: str, fn) -> None:
+        """Temporarily exit curses mode so pkexec/pacman/zypper/apt/dnf output & prompts work natively."""
+        curses.def_prog_mode()
+        curses.endwin()
+        print(f"\n\033[1;35m=== {title} ===\033[0m")
+        try:
+            fn()
+        except KeyboardInterrupt:
+            print("\n[!] Cancelled by user.")
+        except Exception as exc:
+            print(f"\n[!] Error: {exc}")
+        print("\n\033[35mPress Enter to return to Chameleon-TUI...\033[0m", end="", flush=True)
+        try:
+            input()
+        except EOFError:
+            pass
+        curses.reset_prog_mode()
+        self.stdscr.refresh()
+
+    def _install_with_yast_resolver(self, item: AppItem) -> None:
+        self._set_status(f"Running YaST-style dependency preflight for {item.name}…")
+        res = preflight_check_install(item)
+        if res.ok:
+            self._run_in_console(
+                f"Installing {item.name} [{item.badge_meta['label']}]",
+                lambda: print(execute_app_action("install", item, self.cfg, log_cb=print)[1]),
+            )
+            return
+
+        # Interactive TUI Dependency & Conflict Resolver!
+        def _resolve_interactive():
+            print(f"\033[1;33m[!] {res.summary}\033[0m")
+            if res.missing_deps:
+                print(f"  Missing dependencies: {', '.join(res.missing_deps)}")
+            if res.conflicts:
+                print(f"  Conflicts: {' | '.join(res.conflicts)}")
+            print("\n\033[1;35mChoose a resolution strategy:\033[0m")
+            for idx, opt in enumerate(res.options, 1):
+                tag = "RECOMMENDED" if opt.recommended else opt.risk.upper()
+                print(f"  [{idx}] {opt.title}  ({tag})")
+                print(f"      {opt.description}")
+            choice = input(f"\nSelect option [1-{len(res.options)}] (default 1): ").strip() or "1"
+            if choice.isdigit() and 1 <= int(choice) <= len(res.options):
+                opt = res.options[int(choice) - 1]
+                ok, msg, reb = execute_dependency_resolution(opt, item, self.cfg, log_cb=print)
+                print(f"\n[{'+' if ok else '!'}] {msg}")
+                if reb:
+                    print("[*] Reboot recommended to activate snapshot/kernel changes.")
+            else:
+                print("Cancelled (system unchanged).")
+
+        self._run_in_console(f"Dependency Resolver — {item.name}", _resolve_interactive)
+
+    def _open_detail(self, item: AppItem) -> None:
+        cur = item
+        while True:
+            self._set_status(f"Loading details, dependencies & CVE security report for {cur.name}…")
+            cur = enrich_item_detail(cur)
+            sec = cur.extra.get("security_report")
+
+            lines: list[tuple[str, int]] = [
+                (f"{cur.name}  [{cur.badge_meta['label']}]  v{cur.version or 'Latest'}", C_PURPLE_TXT),
+                (f"Developer / Origin: {cur.developer or cur.repo_or_remote or cur.source_label}", C_CYAN),
+                (f"Status: {'INSTALLED' if cur.installed else 'Available'}   |   Rating: ★ {cur.rating:.1f}   |   {cur.downloads_label}", C_GREEN if cur.installed else C_YELLOW),
+                ("", 0),
+            ]
+            if cur.alternates:
+                alt_str = "  |  ".join(f"{a.badge_meta['label']} ({a.repo_or_remote})" for a in cur.alternates[:3])
+                lines.append((f"Alternate Formats (press 'f' to switch): {alt_str}", C_PURPLE_TXT))
+                lines.append(("", 0))
+
+            if sec is not None:
+                scol = C_RED if sec.severity in ("CRITICAL", "HIGH") else (C_YELLOW if sec.severity == "MEDIUM" else C_GREEN)
+                lines.append((f"SECURITY & CVEs: {sec.urgency_title}", scol))
+                lines.append((f"  {sec.urgency_guidance}", 0))
+                for c in (sec.cves or [])[:4]:
+                    lines.append((f"  • {c.id} (CVSS {c.cvss:.1f} {c.severity}): {c.summary}", scol))
+                    lines.append((f"    Advisory: {c.url}", C_MUTED))
+                for ki in (sec.known_issues or [])[:2]:
+                    lines.append((f"  ⚠ Known Advisory ({ki.get('source')}): {ki.get('title')} ({ki.get('url')})", C_YELLOW))
+                lines.append(("", 0))
+
+            lines.append(("ABOUT:", C_PURPLE_TXT))
+            lines.append((cur.description or cur.summary, 0))
+            if cur.license_name:
+                lines.append((f"License: {cur.license_name}", C_MUTED))
+            lines.append(("", 0))
+            lines.append(("DEPENDENCIES & RUNTIME:", C_PURPLE_TXT))
+            if cur.runtime_info:
+                lines.append((f"  Runtime: {cur.runtime_info}", C_GREEN))
+            if cur.dependencies:
+                lines.append((f"  Required: {', '.join(cur.dependencies[:20])}", 0))
+            if cur.optional_dependencies:
+                lines.append((f"  Optional: {', '.join(cur.optional_dependencies[:8])}", C_MUTED))
+
+            # Render scrollable detail view
+            d_scroll = 0
+            while True:
+                self.stdscr.erase()
+                h, w = self.stdscr.getmaxyx()
+                _safe_addstr(self.stdscr, 0, 0, " " * (w - 1), curses.color_pair(C_PURPLE_HDR))
+                _safe_addstr(self.stdscr, 0, 1, f" Chameleon-TUI · App Detail: {cur.name} ", curses.color_pair(C_PURPLE_HDR) | curses.A_BOLD)
+
+                wrapped: list[tuple[str, int]] = []
+                for txt, col in lines:
+                    if not txt:
+                        wrapped.append(("", 0))
+                    else:
+                        for wl in textwrap.wrap(txt, max(30, w - 4)) or [""]:
+                            wrapped.append((wl, col))
+
+                body_h = max(3, h - 3)
+                for row_i in range(body_h):
+                    idx = d_scroll + row_i
+                    if idx >= len(wrapped):
+                        break
+                    txt, col = wrapped[idx]
+                    attr = (curses.color_pair(col) | (curses.A_BOLD if col in (C_PURPLE_TXT, C_RED) else 0)) if col else 0
+                    _safe_addstr(self.stdscr, 2 + row_i, 2, txt, attr)
+
+                footer = " [i] Install (with Dep Check)  [r] Remove  [f] Switch Format  [d] Check Deps  [Esc/b] Back "
+                _safe_addstr(self.stdscr, h - 1, 0, " " * (w - 1), curses.color_pair(C_PURPLE_HDR))
+                _safe_addstr(self.stdscr, h - 1, 0, footer, curses.color_pair(C_PURPLE_HDR))
+                self.stdscr.refresh()
+
+                ch = self.stdscr.getch()
+                if ch in (27, ord("b"), ord("q"), curses.KEY_LEFT):
+                    return
+                if ch in (curses.KEY_DOWN, ord("j")):
+                    d_scroll = min(max(0, len(wrapped) - body_h), d_scroll + 1)
+                elif ch in (curses.KEY_UP, ord("k")):
+                    d_scroll = max(0, d_scroll - 1)
+                elif ch == ord("f") and cur.alternates:
+                    cur = cur.alternates[0]
+                    break
+                elif ch == ord("i") and not cur.installed:
+                    self._install_with_yast_resolver(cur)
+                    return
+                elif ch == ord("r") and cur.installed:
+                    self._run_in_console(
+                        f"Removing {cur.name}",
+                        lambda: print(execute_app_action("remove", cur, self.cfg, log_cb=print)[1]),
+                    )
+                    return
+                elif ch == ord("d"):
+                    res = preflight_check_install(cur)
+                    self._run_in_console(
+                        f"Dependency Preflight — {cur.name}",
+                        lambda: print(f"[{'+' if res.ok else '!'}] {res.summary}\n{res.raw_output[:1200]}"),
+                    )
+
+    def _draw(self) -> None:
+        self.stdscr.erase()
+        h, w = self.stdscr.getmaxyx()
+
+        # Top Purple Header Bar
+        _safe_addstr(self.stdscr, 0, 0, " " * (w - 1), curses.color_pair(C_PURPLE_HDR))
+        hdr = f" ✦ Chameleon-TUI v{__version__}  |  {get_edition_summary()}"
+        _safe_addstr(self.stdscr, 0, 0, hdr, curses.color_pair(C_PURPLE_HDR) | curses.A_BOLD)
+
+        # Navigation Tabs
+        tabs = [(1, "1:Discover"), (2, "2:Search"), (3, "3:Updates"), (4, "4:My Apps"), (5, "5:Sources"), (6, "6:Help")]
+        tx = 1
+        for tid, tlabel in tabs:
+            attr = (curses.color_pair(C_SEL) | curses.A_BOLD) if self.tab == tid else curses.color_pair(C_PURPLE_TXT)
+            _safe_addstr(self.stdscr, 1, tx, f" {tlabel} ", attr)
+            tx += len(tlabel) + 3
+        _safe_addstr(self.stdscr, 2, 0, "─" * max(1, w - 1), curses.color_pair(C_PURPLE_TXT))
+
+        body_top = 3
+        body_h = max(3, h - 5)
+
+        if self.tab in (1, 2, 4):
+            if not self.items:
+                msg = "Press '/' to search across Native, Flatpak, AppImage & Community repos." if self.tab == 2 else "No items loaded."
+                _safe_addstr(self.stdscr, body_top + 1, 2, msg, curses.color_pair(C_MUTED))
+            else:
+                if self.sel < self.scroll:
+                    self.scroll = self.sel
+                elif self.sel >= self.scroll + body_h:
+                    self.scroll = self.sel - body_h + 1
+                for i in range(body_h):
+                    idx = self.scroll + i
+                    if idx >= len(self.items):
+                        break
+                    it = self.items[idx]
+                    is_sel = idx == self.sel
+                    badge = f"[{it.badge_meta['label']}]"
+                    alt_s = f"+{len(it.alternates)}" if it.alternates else "  "
+                    inst_s = "✓" if it.installed else " "
+                    rat = f"★{it.rating:.1f}" if it.rating > 0 else "    "
+                    line = f" {inst_s} {it.name[:24]:24s} {badge:15s} {alt_s} {rat}  {it.summary}"
+                    if is_sel:
+                        _safe_addstr(self.stdscr, body_top + i, 0, " " * (w - 1), curses.color_pair(C_SEL))
+                        _safe_addstr(self.stdscr, body_top + i, 0, line, curses.color_pair(C_SEL) | curses.A_BOLD)
+                    else:
+                        col = C_GREEN if it.installed else (C_PURPLE_TXT if it.source_type == "appimage" else (C_CYAN if it.source_type in ("flatpak", self.distro["native_type"]) else C_YELLOW))
+                        _safe_addstr(self.stdscr, body_top + i, 0, line, curses.color_pair(col))
+
+        elif self.tab == 3:
+            if not self.updates:
+                _safe_addstr(self.stdscr, body_top + 1, 2, "✓ Everything is up to date! Press 'r' to re-check or 'a' to Auto-Discover AppImages.", curses.color_pair(C_GREEN))
+            else:
+                for i in range(body_h):
+                    idx = self.scroll + i
+                    if idx >= len(self.updates):
+                        break
+                    u = self.updates[idx]
+                    sev = str(u.extra.get("severity") or "")
+                    cvss = float(u.extra.get("cvss") or 0.0)
+                    cve_tag = f"[{sev} {cvss:.1f}]" if cvss > 0 else "[Routine]"
+                    line = f" {u.name[:24]:24s} [{u.source_type:8s}] {u.current_version[:14]:14s} -> {u.new_version[:14]:14s} {cve_tag}"
+                    is_sel = idx == self.sel
+                    attr = (curses.color_pair(C_SEL) | curses.A_BOLD) if is_sel else (curses.color_pair(C_RED) if sev in ("CRITICAL", "HIGH") else curses.color_pair(C_CYAN))
+                    _safe_addstr(self.stdscr, body_top + i, 0, line, attr)
+
+        elif self.tab == 5:
+            for i in range(body_h):
+                idx = self.scroll + i
+                if idx >= len(self.sources_rows):
+                    break
+                fmt, nm, url = self.sources_rows[idx]
+                _safe_addstr(self.stdscr, body_top + i, 2, f"[{fmt:14s}] {nm[:32]:32s}  {url}", curses.color_pair(C_PURPLE_TXT if i % 2 == 0 else 0))
+
+        elif self.tab == 6:
+            wrapped: list[tuple[str, int]] = []
+            for txt, col in self.help_lines:
+                if not txt:
+                    wrapped.append(("", 0))
+                else:
+                    for wl in textwrap.wrap(txt, max(30, w - 4)) or [""]:
+                        wrapped.append((wl, col))
+            for i in range(body_h):
+                idx = self.scroll + i
+                if idx >= len(wrapped):
+                    break
+                txt, col = wrapped[idx]
+                attr = (curses.color_pair(col) | curses.A_BOLD) if col else 0
+                _safe_addstr(self.stdscr, body_top + i, 2, txt, attr)
+
+        # Status + Keybar
+        _safe_addstr(self.stdscr, h - 2, 0, " " * (w - 1), curses.color_pair(C_PURPLE_HDR))
+        _safe_addstr(self.stdscr, h - 2, 1, self.status, curses.color_pair(C_PURPLE_HDR))
+        keys = " [1-6] Tabs  [/] Search  [Enter] Details/CVEs  [i] Install  [u] Update All  [a] Discover AppImages  [q] Quit "
+        _safe_addstr(self.stdscr, h - 1, 0, keys, curses.color_pair(C_PURPLE_TXT))
+        self.stdscr.refresh()
+
+    def run(self) -> int:
+        curses.curs_set(0)
+        _init_colors()
+        self._load_tab(1)
+        while True:
+            self._draw()
+            ch = self.stdscr.getch()
+            if ch in (ord("q"), ord("Q")):
+                return 0
+            if ch in (ord("1"), ord("2"), ord("3"), ord("4"), ord("5"), ord("6")):
+                self._load_tab(int(chr(ch)))
+            elif ch in (ord("/"), ord("s")):
+                q = self._prompt_input("Search apps / repo / URL: ")
+                if q:
+                    self._do_search(q)
+            elif ch == ord("c"):
+                self.include_community = not self.include_community
+                self.cfg[f"{self.distro['community_type']}_search_enabled"] = self.include_community
+                save_config(self.cfg)
+                self.status = f"{self.distro['community_label']} search {'ENABLED' if self.include_community else 'DISABLED'}."
+                if self.search_query and self.tab == 2:
+                    self._do_search(self.search_query)
+            elif ch in (curses.KEY_DOWN, ord("j")):
+                if self.tab in (1, 2, 4) and self.items:
+                    self.sel = min(len(self.items) - 1, self.sel + 1)
+                elif self.tab == 3 and self.updates:
+                    self.sel = min(len(self.updates) - 1, self.sel + 1)
+                else:
+                    self.scroll += 1
+            elif ch in (curses.KEY_UP, ord("k")):
+                if self.tab in (1, 2, 4, 3):
+                    self.sel = max(0, self.sel - 1)
+                else:
+                    self.scroll = max(0, self.scroll - 1)
+            elif ch in (10, 13, curses.KEY_ENTER):
+                if self.tab in (1, 2, 4) and 0 <= self.sel < len(self.items):
+                    self._open_detail(self.items[self.sel])
+            elif ch == ord("i") and self.tab in (1, 2, 4) and 0 <= self.sel < len(self.items):
+                self._install_with_yast_resolver(self.items[self.sel])
+            elif ch == ord("a"):
+                self._run_in_console(
+                    "Auto-Discovering System AppImages & Upstream Repos",
+                    lambda: print(discover_system_appimages(force_retry_local=True, log_cb=print)),
+                )
+            elif ch == ord("u"):
+                self._run_in_console(
+                    "Unified System Update (AppImages + Flatpak + Native)",
+                    lambda: print(apply_selected_updates("all", log_cb=print)[1]),
+                )
+            elif ch == ord("r") and self.tab == 3:
+                self._load_tab(3)
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = argv if argv is not None else sys.argv[1:]
+    if "--help" in args or "-h" in args:
+        print(f"Chameleon-TUI v{__version__} — ImagineOS Unified Terminal App Store & Updater")
+        print("Usage: chameleon-tui [--check-deps <pkg>] [--cve <pkg> [version]] [--help]")
+        return 0
+    if "--check-deps" in args:
+        idx = args.index("--check-deps")
+        pkg = args[idx + 1] if idx + 1 < len(args) else ""
+        if not pkg:
+            print("Usage: chameleon-tui --check-deps <package>")
+            return 2
+        d = get_distro_info()
+        it = AppItem(id=f"{d['native_type']}:{pkg}", name=pkg, summary="", version="", source_type=d["native_type"], source_label=d["native_label"], install_ref=pkg)
+        res = preflight_check_install(it)
+        print(f"[{'OK' if res.ok else 'ISSUES'}] {res.summary}")
+        for i, opt in enumerate(res.options, 1):
+            print(f"  {i}. {opt.title} [{opt.risk}] — {opt.description}")
+        return 0 if res.ok else 1
+    if "--cve" in args:
+        idx = args.index("--cve")
+        pkg = args[idx + 1] if idx + 1 < len(args) else ""
+        ver = args[idx + 2] if idx + 2 < len(args) else ""
+        if not pkg:
+            print("Usage: chameleon-tui --cve <package> [version]")
+            return 2
+        rep = fetch_security_report(pkg, ver)
+        print(f"{pkg} {ver}: {rep.urgency_title}")
+        print(f"  {rep.urgency_guidance}")
+        for c in rep.cves:
+            print(f"  • {c.id} (CVSS {c.cvss:.1f} {c.severity}) — {c.summary} [{c.url}]")
+        for ki in rep.known_issues:
+            print(f"  ⚠ {ki['source']}: {ki['title']} [{ki['url']}]")
+        return 0
+
+    return curses.wrapper(lambda scr: ChameleonTUI(scr).run())
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

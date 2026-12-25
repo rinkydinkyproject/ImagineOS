@@ -75,6 +75,7 @@ INSTALL_ARGS=(
     "selinux-policy-targeted"
     "pattern:kde"
     "imagineos-updater"
+    "imagineos-chameleon"
     "imagineos-boot-optimizer"
     "imagineos-repos"
     "imagineos-tools"

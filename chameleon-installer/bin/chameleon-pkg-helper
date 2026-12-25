@@ -361,6 +361,119 @@ case "$ACTION" in
         exit "$RC"
         ;;
 
+    # --- YaST-Style Dependency Resolver Actions (Enable Missing Repo & Safe Repair) ---
+    enable-repo)
+        echo "PROGRESS:25:Enabling supplemental repository '${PKG}'..."
+        case "$PKG" in
+            packman-essentials)
+                if [[ "$IS_IMMUTABLE" -eq 1 ]]; then
+                    transactional-update --non-interactive --continue run zypper --non-interactive ar -cfp 90 https://ftp.gwdg.de/pub/linux/misc/packman/suse/openSUSE_Slowroll/Essentials/ packman-essentials 2>&1
+                    RC=$?
+                else
+                    zypper --non-interactive --gpg-auto-import-keys ar -cfp 90 https://ftp.gwdg.de/pub/linux/misc/packman/suse/openSUSE_Slowroll/Essentials/ packman-essentials 2>&1 || true
+                    zypper --non-interactive --gpg-auto-import-keys refresh packman-essentials 2>&1
+                    RC=$?
+                fi
+                ;;
+            games-tools)
+                zypper --non-interactive --gpg-auto-import-keys ar -cfp 105 https://download.opensuse.org/repositories/games:/tools/openSUSE_Slowroll/ games-tools 2>&1 || true
+                zypper --non-interactive --gpg-auto-import-keys refresh games-tools 2>&1
+                RC=$?
+                ;;
+            multimedia-libs)
+                zypper --non-interactive --gpg-auto-import-keys ar -cfp 105 https://download.opensuse.org/repositories/multimedia:/libs/openSUSE_Tumbleweed/ multimedia-libs 2>&1 || true
+                zypper --non-interactive --gpg-auto-import-keys refresh multimedia-libs 2>&1
+                RC=$?
+                ;;
+            arch-multilib)
+                wait_pacman_lock
+                if [[ -f /etc/pacman.conf ]]; then
+                    sed -i '/^#\[multilib\]/,/^#Include = \/etc\/pacman.d\/mirrorlist/ s/^#//' /etc/pacman.conf
+                    pacman -Sy --noconfirm 2>&1
+                    RC=$?
+                else
+                    RC=1
+                fi
+                ;;
+            ubuntu-universe-multiverse)
+                wait_apt_lock
+                if command -v add-apt-repository >/dev/null 2>&1; then
+                    add-apt-repository -y universe 2>&1 || true
+                    add-apt-repository -y multiverse 2>&1 || true
+                fi
+                apt-get update -qq 2>&1
+                RC=$?
+                ;;
+            rpmfusion-free-nonfree)
+                FED_VER="$(rpm -E %fedora 2>/dev/null || echo 41)"
+                dnf install -y \
+                    "https://mirrors.rpmfusion.org/free/fedora/rpmfusion-free-release-${FED_VER}.noarch.rpm" \
+                    "https://mirrors.rpmfusion.org/nonfree/fedora/rpmfusion-nonfree-release-${FED_VER}.noarch.rpm" 2>&1
+                RC=$?
+                ;;
+            gentoo-guru)
+                if command -v eselect >/dev/null 2>&1; then
+                    eselect repository enable guru 2>&1
+                    emaint sync -r guru 2>&1
+                    RC=$?
+                else
+                    echo "[!] Install app-eselect/eselect-repository first." >&2
+                    RC=1
+                fi
+                ;;
+            *)
+                echo "[!] Unknown supplemental repository id: ${PKG}" >&2
+                RC=2
+                ;;
+        esac
+        echo "PROGRESS:100:Finished enabling repo '${PKG}' (exit ${RC})."
+        exit "$RC"
+        ;;
+
+    rpm-install-vendor)
+        echo "PROGRESS:25:Installing '${PKG}' with --allow-vendor-change..."
+        if [[ "$IS_IMMUTABLE" -eq 1 ]]; then
+            transactional-update --non-interactive --continue pkg install --allow-vendor-change --auto-agree-with-licenses "$PKG" 2>&1
+            RC=$?
+            [[ "$RC" -eq 0 ]] && echo "REBOOT_RECOMMENDED=1"
+        else
+            zypper --non-interactive --gpg-auto-import-keys in --allow-vendor-change --auto-agree-with-licenses "$PKG" 2>&1
+            RC=$?
+        fi
+        echo "PROGRESS:100:Finished RPM vendor-change install (exit ${RC})."
+        exit "$RC"
+        ;;
+
+    apt-fix-and-install)
+        wait_apt_lock
+        export DEBIAN_FRONTEND=noninteractive
+        echo "PROGRESS:25:Repairing broken APT deps & installing '${PKG}'..."
+        dpkg --configure -a 2>&1 || true
+        apt-get install -f -y 2>&1 || true
+        apt-get update -qq 2>&1 || true
+        apt-get install -y "$PKG" 2>&1
+        RC=$?
+        echo "PROGRESS:100:Finished APT repair & install (exit ${RC})."
+        exit "$RC"
+        ;;
+
+    dnf-install-erasing)
+        echo "PROGRESS:25:Installing '${PKG}' with --allowerasing..."
+        dnf install -y --allowerasing "$PKG" 2>&1
+        RC=$?
+        echo "PROGRESS:100:Finished DNF install (exit ${RC})."
+        exit "$RC"
+        ;;
+
+    pacman-sync-install)
+        wait_pacman_lock
+        echo "PROGRESS:25:Syncing pacman databases & installing '${PKG}'..."
+        pacman -Sy --noconfirm --needed "$PKG" 2>&1
+        RC=$?
+        echo "PROGRESS:100:Finished pacman sync & install (exit ${RC})."
+        exit "$RC"
+        ;;
+
     *)
         echo "[!] Unsupported action: $ACTION" >&2
         exit 2

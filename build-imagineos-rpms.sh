@@ -154,8 +154,8 @@ fi
     "etc/systemd/system/imagineos-repo-refresh.timer"
 
 build_pkg "imagineos-tools" \
-    "ImagineOS Desktop Launchers and App Helpers (Cockpit PWA, BentoPDF, AM-GUI, Bazaar, Aerion Mail)" \
-    "Requires: python3
+    "ImagineOS Desktop Launchers and App Helpers (Chameleon Installer & TUI, Cockpit PWA, BentoPDF, AM-GUI, Bazaar, Aerion Mail)" \
+    "Requires: python3, imagineos-chameleon
 Recommends: opi, fastfetch" \
     "%post
 update-desktop-database /usr/share/applications >/dev/null 2>&1 || true

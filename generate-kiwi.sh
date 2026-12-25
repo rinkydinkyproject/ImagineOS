@@ -522,7 +522,7 @@ if zypper --non-interactive --gpg-auto-import-keys refresh imagineos slowroll-up
     done
     zypper --non-interactive --no-refresh dup --auto-agree-with-licenses || true
     zypper --non-interactive --no-refresh in --auto-agree-with-licenses \
-        imagineos-updater imagineos-boot-optimizer imagineos-repos imagineos-tools imagineos-branding-themes || true
+        imagineos-updater imagineos-chameleon imagineos-boot-optimizer imagineos-repos imagineos-tools imagineos-branding-themes || true
     for tlock in "\${TEMP_LOCKS[@]}"; do
         zypper --non-interactive removelock "\$tlock" >/dev/null 2>&1 || true
     done
