@@ -58,7 +58,10 @@ from PyQt6.QtWidgets import (
 from . import __app_name__, __version__
 from .appimage_engine import (
     adopt_local_appimage,
+    cleanup_duplicate_appimages,
     discover_system_appimages,
+    find_duplicate_appimages,
+    format_bytes,
     load_am_catalog,
     load_appimagehub_catalog,
     resolve_untracked_appimages,
@@ -811,6 +814,143 @@ class DependencyResolverDialog(QDialog):
 
 
 # ==============================================================================
+# Optional AppImage Duplicate & Old-Version Cleanup / Consolidation Dialog
+# ==============================================================================
+class AppImageCleanupDialog(QDialog):
+    def __init__(self, groups: list[dict], parent=None):
+        super().__init__(parent)
+        self.setWindowTitle("AppImage Duplicate & Old-Version Cleanup (Optional)")
+        self.setMinimumSize(760, 540)
+        self.groups = groups
+        self.selected_paths: list[str] = []
+        self.consolidate_kept: bool = False
+        self.permanent_delete: bool = False
+        self._checks: list[tuple[QCheckBox, str, int]] = []
+
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(20, 18, 20, 18)
+        lay.setSpacing(12)
+
+        total_dups = sum(len(g["duplicates"]) for g in groups)
+        total_bytes = sum(g["reclaimable_bytes"] for g in groups)
+
+        banner = QFrame()
+        banner.setObjectName("HeroBanner")
+        bl = QVBoxLayout(banner)
+        bl.setContentsMargins(16, 12, 16, 12)
+        bl.setSpacing(4)
+        bt = QLabel(f"Found {total_dups} Duplicate / Older AppImage(s) Across {len(groups)} App(s)")
+        bt.setStyleSheet("color: #ffffff; font-size: 12.5pt; font-weight: 800; border: none; background: transparent;")
+        bl.addWidget(bt)
+        self.summary_lbl = QLabel(
+            f"Up to <b>{format_bytes(total_bytes)}</b> can be reclaimed safely. "
+            "The newest copy of each app is automatically protected and will NEVER be deleted."
+        )
+        self.summary_lbl.setTextFormat(Qt.TextFormat.RichText)
+        self.summary_lbl.setWordWrap(True)
+        self.summary_lbl.setStyleSheet("color: #ede9fe; font-size: 9.2pt; border: none; background: transparent;")
+        bl.addWidget(self.summary_lbl)
+        lay.addWidget(banner)
+
+        sel_row = QHBoxLayout()
+        btn_all = QPushButton("Select All Duplicates")
+        btn_all.clicked.connect(lambda: self._toggle_all(True))
+        btn_none = QPushButton("Deselect All")
+        btn_none.clicked.connect(lambda: self._toggle_all(False))
+        sel_row.addWidget(btn_all)
+        sel_row.addWidget(btn_none)
+        sel_row.addStretch()
+        self.selected_lbl = QLabel("")
+        self.selected_lbl.setStyleSheet("font-weight: 700; color: #34d399;")
+        sel_row.addWidget(self.selected_lbl)
+        lay.addLayout(sel_row)
+
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        inner = QWidget()
+        inner.setObjectName("ScrollCanvas")
+        ilay = QVBoxLayout(inner)
+        ilay.setContentsMargins(2, 4, 8, 8)
+        ilay.setSpacing(10)
+
+        for g in groups:
+            card = QFrame()
+            card.setObjectName("AppCard")
+            cl = QVBoxLayout(card)
+            cl.setContentsMargins(14, 10, 14, 10)
+            cl.setSpacing(5)
+            keep = g["keep"]
+            kl = QLabel(
+                f"✓ <b>{g['app_name']}</b>  —  KEEPING newest: "
+                f"<span style='color:#34d399'>{keep['name']}</span> ({format_bytes(keep['size'])})"
+            )
+            kl.setTextFormat(Qt.TextFormat.RichText)
+            kl.setWordWrap(True)
+            kl.setStyleSheet("border: none; background: transparent;")
+            cl.addWidget(kl)
+
+            for d in g["duplicates"]:
+                chk = QCheckBox(
+                    f"Remove: {d['name']}  ({format_bytes(d['size'])})  —  {d['reason']}  [{Path(d['path']).parent.name}/]"
+                )
+                chk.setChecked(True)
+                chk.setToolTip(d["path"])
+                chk.toggled.connect(self._update_counter)
+                cl.addWidget(chk)
+                self._checks.append((chk, d["path"], int(d["size"])))
+            ilay.addWidget(card)
+
+        ilay.addStretch()
+        scroll.setWidget(inner)
+        lay.addWidget(scroll, 1)
+
+        self.chk_consolidate = QCheckBox("Also consolidate kept newest AppImages into ~/Applications (updates menu shortcuts automatically)")
+        self.chk_consolidate.setChecked(False)
+        lay.addWidget(self.chk_consolidate)
+
+        self.chk_perm = QCheckBox("Permanently delete instead of moving to Desktop Trash (unchecked = safe & recoverable)")
+        self.chk_perm.setChecked(False)
+        lay.addWidget(self.chk_perm)
+
+        btn_row = QHBoxLayout()
+        btn_row.addStretch()
+        btn_cancel = QPushButton("Cancel")
+        btn_cancel.clicked.connect(self.reject)
+        self.btn_run = QPushButton("Clean Up Selected Duplicates")
+        self.btn_run.setProperty("primary", "true")
+        self.btn_run.clicked.connect(self._confirm)
+        btn_row.addWidget(btn_cancel)
+        btn_row.addWidget(self.btn_run)
+        lay.addLayout(btn_row)
+        self._update_counter()
+
+    def _toggle_all(self, checked: bool):
+        for chk, _, _ in self._checks:
+            chk.setChecked(checked)
+        self._update_counter()
+
+    def _update_counter(self):
+        cnt = 0
+        tot = 0
+        for chk, _, sz in self._checks:
+            if chk.isChecked():
+                cnt += 1
+                tot += sz
+        self.selected_lbl.setText(f"Selected: {cnt} file(s) · {format_bytes(tot)}")
+        self.btn_run.setEnabled(cnt > 0 or self.chk_consolidate.isChecked())
+
+    def _confirm(self):
+        self.selected_paths = [p for chk, p, _ in self._checks if chk.isChecked()]
+        self.consolidate_kept = self.chk_consolidate.isChecked()
+        self.permanent_delete = self.chk_perm.isChecked()
+        if not self.selected_paths and not self.consolidate_kept:
+            self.reject()
+            return
+        self.accept()
+
+
+# ==============================================================================
 # First-Run Theme Picker Dialog (System Theme vs ImagineOS Purple)
 # ==============================================================================
 class ThemeWelcomeDialog(QDialog):
@@ -1261,6 +1401,11 @@ class ChameleonMainWindow(QMainWindow):
         btn_adopt_sb.setStyleSheet("font-size: 8.4pt; padding: 5px 8px;")
         btn_adopt_sb.clicked.connect(self._adopt_appimage_dialog)
         scl.addWidget(btn_adopt_sb)
+
+        btn_clean_sb = QPushButton("Clean Up Duplicates")
+        btn_clean_sb.setStyleSheet("font-size: 8.4pt; padding: 5px 8px;")
+        btn_clean_sb.clicked.connect(self._open_appimage_cleanup)
+        scl.addWidget(btn_clean_sb)
 
         if self.distro.get("is_imagineos"):
             btn_su = QPushButton("Open System Updater")
@@ -1995,6 +2140,10 @@ class ChameleonMainWindow(QMainWindow):
         btn_scan = QPushButton("Auto-Discover AppImages")
         btn_scan.clicked.connect(self._scan_appimages)
         sub_row.addWidget(btn_scan)
+
+        btn_clean_upd = QPushButton("Clean Up Duplicates")
+        btn_clean_upd.clicked.connect(self._open_appimage_cleanup)
+        sub_row.addWidget(btn_clean_upd)
         lay.addLayout(sub_row)
 
         self.updates_table = QTableWidget(0, 6)
@@ -2043,6 +2192,10 @@ class ChameleonMainWindow(QMainWindow):
         btn_discover_inst = QPushButton("Auto-Discover AppImages")
         btn_discover_inst.clicked.connect(self._scan_appimages)
         top.addWidget(btn_discover_inst)
+
+        btn_clean_inst = QPushButton("Clean Up Duplicates")
+        btn_clean_inst.clicked.connect(self._open_appimage_cleanup)
+        top.addWidget(btn_clean_inst)
 
         btn_refresh_inst = QPushButton("Refresh")
         btn_refresh_inst.clicked.connect(self._load_installed)
@@ -2727,6 +2880,40 @@ class ChameleonMainWindow(QMainWindow):
                     QMessageBox.information(self, __app_name__, msg2)
         else:
             QMessageBox.information(self, __app_name__, msg)
+        self._load_installed()
+
+    def _open_appimage_cleanup(self):
+        self._set_status("Scanning folders for older / duplicate AppImage versions…")
+        groups = find_duplicate_appimages()
+        if not groups:
+            QMessageBox.information(
+                self,
+                "AppImage Cleanup",
+                "No duplicate or older AppImage versions were found — your AppImages are already clean!",
+            )
+            self._set_status("AppImage Cleanup: no duplicates found.")
+            return
+        dlg = AppImageCleanupDialog(groups, parent=self)
+        if dlg.exec() != QDialog.DialogCode.Accepted:
+            self._set_status("AppImage Cleanup cancelled.")
+            return
+        res = cleanup_duplicate_appimages(
+            dlg.selected_paths,
+            consolidate_kept=dlg.consolidate_kept,
+            permanent_delete=dlg.permanent_delete,
+            log_cb=self._append_log,
+        )
+        freed = format_bytes(res["bytes_freed"])
+        verb = "permanently deleted" if dlg.permanent_delete else "moved to Trash"
+        msg = (
+            f"Cleanup complete: {res['removed']} duplicate AppImage(s) {verb} ({freed} reclaimed)"
+            + (f", {res['consolidated']} consolidated into ~/Applications." if res["consolidated"] else ".")
+        )
+        if res["errors"]:
+            msg += "\n\nNotes:\n" + "\n".join(res["errors"][:5])
+        self._append_log(f"[+] {msg}")
+        self._set_status(msg)
+        QMessageBox.information(self, "AppImage Cleanup Complete", msg)
         self._load_installed()
 
     def _background_appimage_discover(self):

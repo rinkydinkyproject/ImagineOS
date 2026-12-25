@@ -28,6 +28,7 @@
 						<li><a href="#editions">Rolling vs Immutable</a></li>
 						<li><a href="#screenshots">Screenshots</a></li>
 						<li><a href="#download">Download</a></li>
+						<li><a href="#chameleon">Chameleon Store</a></li>
 						<li><a href="#imos-cli">imos CLI</a></li>
 						<li><a href="changelog.html">Changelog</a></li>
 						<li><a href="#about">About</a></li>
@@ -400,6 +401,216 @@
 						<code id="gpg-fpr">FEFA 9A90 4235 5E9A B9BB 905D 8DAF B2A4 F8CA E008</code> ·
 						<a href="https://raw.githubusercontent.com/rinkydinkyproject/ImagineOS/main/assets/IMAGINEOS-RELEASE-KEY.asc" target="_blank" rel="noopener">Download Public Key (.asc)</a>
 					</p>
+				</div>
+			</section>
+
+			<!-- Three-A: Chameleon Installer (GUI & TUI) -->
+			<section id="chameleon" class="wrapper style2 fade-up">
+				<div class="inner">
+					<div class="chameleon-head">
+						<img src="images/chameleon-installer.svg" alt="Chameleon Installer Logo" class="chameleon-logo" />
+						<div>
+							<span class="dl-badge immutable" style="margin-bottom:0.45rem;">0.6.2-BETA · Cross-Distro Linux App Store · GUI + TUI</span>
+							<h2 style="margin:0;">Chameleon Installer &amp; Chameleon-TUI</h2>
+							<p class="chameleon-sub">One unified software store for Native Repos, Flatpak, AppImages &amp; Community Packages — with YaST-style dependency resolution, live CVE security scoring, and automatic AppImage updates &amp; cleanup.</p>
+						</div>
+					</div>
+
+					<p>
+						Built for ImagineOS and packaged natively for <strong>6 Linux distro families</strong> (openSUSE, Arch/CachyOS, Debian/Ubuntu, Fedora, Slackware &amp; Gentoo),
+						<strong>Chameleon Installer</strong> gives you a clean, source-agnostic App Store experience alongside a full-featured purple terminal edition (<strong>Chameleon-TUI</strong>)
+						for SSH, TTY, and keyboard-first workflows. Both ship automatically on ImagineOS via <code>imagineos-repo</code> updates and are available standalone on GitHub Releases.
+					</p>
+
+					<div class="chameleon-pair">
+						<div class="dl-card">
+							<span class="dl-badge">Desktop GUI · Qt6</span>
+							<h3>Chameleon Installer (<code>chameleon-installer</code>)</h3>
+							<ul class="chameleon-list">
+								<li><strong>Unified Multi-Source Storefront:</strong> Browse &amp; search Native distro packages, <strong>Flatpak</strong> (Flathub v2 ratings &amp; download stats), <strong>AppImages</strong> (live multi-source catalog with real icons), and community repos (OPI, AUR, Pacstall, COPR, SBo, GURU) with clear source badges &amp; dismissible safety disclaimers.</li>
+								<li><strong>YaST-Style Dependency Resolver:</strong> Preflights installs before touching your system, catches missing repos or version conflicts, lets you enable missing repos (Packman, Multilib, RPM Fusion, Universe, GURU) in 1 click, or offers a clean Flatpak/AppImage escape hatch.</li>
+								<li><strong>Live CVE Security Scoring (OSV.dev):</strong> Displays CVSS v3.1 severity badges (Critical/High/Medium/Low), affected versions, known-issue advisory links, and plain-English urgency guidance.</li>
+								<li><strong>Automatic AppImage Updates &amp; Duplicate Cleanup:</strong> 6-tier auto-discovery (including Gear Lever migration), zero-rate-limit GitHub CDN updates, and an optional <strong>AppImage Cleanup &amp; Consolidation</strong> tool that protects the newest complete binary and safely moves old duplicates to Trash.</li>
+								<li><strong>Adaptive Theme Engine:</strong> Defaults to ImagineOS Purple on ImagineOS, with a first-run <strong>Match Running System Theme</strong> option (KDE/Qt Palette, Catppuccin, Dracula, Nord, Adwaita Light/Dark) on other distros.</li>
+							</ul>
+						</div>
+
+						<div class="dl-card immutable-card">
+							<span class="dl-badge immutable">Terminal UI · Python curses</span>
+							<h3>Chameleon-TUI (<code>chameleon-tui</code>)</h3>
+							<ul class="chameleon-list">
+								<li><strong>Zero Extra Dependencies:</strong> Pure Python <code>curses</code> interface themed in ImagineOS purple — works over SSH, headless servers, recovery TTYs, Wayland/X11 terminals, and minimal tiling WMs.</li>
+								<li><strong>Feature Parity in the Terminal:</strong> Search across native repos, Flatpak, AppImages, and community helpers; inspect versions, dependencies, and CVE alerts before installing.</li>
+								<li><strong>Interactive Dependency &amp; Security Prompts:</strong> Runs the exact same cross-distro dependency preflight, conflict solver, repo enabler, and OSV.dev CVE advisories as the desktop GUI.</li>
+								<li><strong>1-Key Updates &amp; AppImage Cleanup:</strong> Update all native packages, Flatpaks, and AppImages together (<code>u</code>) or launch interactive duplicate AppImage consolidation (<code>x</code> or <code>chameleon-tui --cleanup-appimages</code>).</li>
+								<li><strong>Built-In Distro Help Guide:</strong> Press <code>?</code> anytime for tailored documentation covering your running distro&rsquo;s native package manager, community repo helper, and safety tips.</li>
+							</ul>
+						</div>
+					</div>
+
+					<!-- Chameleon Downloads Grid -->
+					<div class="dl-arch-group" id="chameleon-downloads">
+						<div class="dl-arch-head">
+							<div>
+								<h3>Download Chameleon Installer &amp; Chameleon-TUI &mdash; 0.6.2-BETA (2026-12-25)</h3>
+								<p class="dl-arch-sub">Every package includes <strong>both</strong> the Desktop GUI (<code>chameleon-installer</code>) and Terminal UI (<code>chameleon-tui</code>). ImagineOS users receive both automatically via System Updater / <code>imos update</code>.</p>
+							</div>
+							<a href="https://github.com/rinkydinkyproject/ImagineOS/releases/tag/chameleon-v0.6.2-BETA-20261225" class="button primary small" target="_blank" rel="noopener">GitHub Release &rarr;</a>
+						</div>
+
+						<div class="dl-grid-2">
+							<div class="dl-card">
+								<div class="dl-card-head">
+									<span class="dl-badge">RPM · zypper + OPI · dnf + COPR</span>
+									<h4>openSUSE / ImagineOS &amp; Fedora</h4>
+									<p>Native noarch RPMs with automatic <code>transactional-update</code> overlay support on Immutable editions.</p>
+								</div>
+								<div class="dl-item-list">
+									<div class="dl-item">
+										<a href="https://github.com/rinkydinkyproject/ImagineOS/releases/download/chameleon-v0.6.2-BETA-20261225/imagineos-chameleon-0.6.2.20261225-1.noarch.rpm" class="button primary fit dl-primary-btn" target="_blank" rel="noopener">
+											<span class="dl-btn-title">ImagineOS / openSUSE (.rpm)</span>
+											<span class="dl-btn-meta"><span class="dl-size-tag">100 KB</span><span class="dl-host-tag">GitHub</span></span>
+										</a>
+									</div>
+									<div class="dl-item">
+										<a href="https://github.com/rinkydinkyproject/ImagineOS/releases/download/chameleon-v0.6.2-BETA-20261225/chameleon-installer-fedora-0.6.2.20261225-1.noarch.rpm" class="button primary fit dl-primary-btn" target="_blank" rel="noopener">
+											<span class="dl-btn-title">Fedora / Nobara (.rpm)</span>
+											<span class="dl-btn-meta"><span class="dl-size-tag">100 KB</span><span class="dl-host-tag">GitHub</span></span>
+										</a>
+									</div>
+								</div>
+								<div class="dl-card-foot">
+									<span>Install: <code>sudo zypper in ./imagineos-chameleon-*.rpm</code> or <code>sudo dnf in ./chameleon-installer-fedora-*.rpm</code></span>
+								</div>
+							</div>
+
+							<div class="dl-card">
+								<div class="dl-card-head">
+									<span class="dl-badge">Arch · pacman + AUR · Debian/Ubuntu · apt + Pacstall</span>
+									<h4>Arch / CachyOS &amp; Debian / Ubuntu</h4>
+									<p>Full support for <code>yay</code>/<code>paru</code> AUR on Arch-based distros and <code>Pacstall</code> on Debian/Ubuntu.</p>
+								</div>
+								<div class="dl-item-list">
+									<div class="dl-item">
+										<a href="https://github.com/rinkydinkyproject/ImagineOS/releases/download/chameleon-v0.6.2-BETA-20261225/chameleon-installer-0.6.2.20261225-1-any.pkg.tar.zst" class="button primary fit dl-primary-btn" target="_blank" rel="noopener">
+											<span class="dl-btn-title">Arch / CachyOS (.pkg.tar.zst)</span>
+											<span class="dl-btn-meta"><span class="dl-size-tag">125 KB</span><span class="dl-host-tag">GitHub</span></span>
+										</a>
+									</div>
+									<div class="dl-item">
+										<a href="https://github.com/rinkydinkyproject/ImagineOS/releases/download/chameleon-v0.6.2-BETA-20261225/chameleon-installer_0.6.2.beta.20261225-1_all.deb" class="button primary fit dl-primary-btn" target="_blank" rel="noopener">
+											<span class="dl-btn-title">Debian / Ubuntu / Mint (.deb)</span>
+											<span class="dl-btn-meta"><span class="dl-size-tag">89 KB</span><span class="dl-host-tag">GitHub</span></span>
+										</a>
+									</div>
+								</div>
+								<div class="dl-card-foot">
+									<span>Install: <code>sudo pacman -U ./chameleon-installer-*.pkg.tar.zst</code> or <code>sudo apt install ./chameleon-installer_*.deb</code></span>
+								</div>
+							</div>
+
+							<div class="dl-card">
+								<div class="dl-card-head">
+									<span class="dl-badge">Slackware · slackpkg + SBo · Gentoo · emerge + GURU</span>
+									<h4>Slackware &amp; Gentoo</h4>
+									<p>Native Slackware <code>.txz</code> package with SlackBuilds support and Gentoo Portage <code>.ebuild</code> with GURU overlay integration.</p>
+								</div>
+								<div class="dl-item-list">
+									<div class="dl-item">
+										<a href="https://github.com/rinkydinkyproject/ImagineOS/releases/download/chameleon-v0.6.2-BETA-20261225/chameleon-installer-0.6.2_beta20261225-noarch-1_imos.txz" class="button primary fit dl-primary-btn" target="_blank" rel="noopener">
+											<span class="dl-btn-title">Slackware (.txz)</span>
+											<span class="dl-btn-meta"><span class="dl-size-tag">89 KB</span><span class="dl-host-tag">GitHub</span></span>
+										</a>
+									</div>
+									<div class="dl-item">
+										<a href="https://github.com/rinkydinkyproject/ImagineOS/releases/download/chameleon-v0.6.2-BETA-20261225/chameleon-installer-0.6.2_beta20261225.ebuild" class="button primary fit dl-primary-btn" target="_blank" rel="noopener">
+											<span class="dl-btn-title">Gentoo Portage (.ebuild)</span>
+											<span class="dl-btn-meta"><span class="dl-size-tag">1 KB</span><span class="dl-host-tag">GitHub</span></span>
+										</a>
+									</div>
+								</div>
+								<div class="dl-card-foot">
+									<span>Install: <code>sudo upgradepkg --install-new ./chameleon-*.txz</code> or drop into local Portage overlay</span>
+								</div>
+							</div>
+
+							<div class="dl-card immutable-card">
+								<div class="dl-card-head">
+									<span class="dl-badge immutable">Universal Source · Any Linux Distro</span>
+									<h4>Universal Tarball &amp; GitHub Repository</h4>
+									<p>Run or install on any Linux distribution with Python 3 (plus PyQt6 for the GUI; zero extra packages needed for <code>chameleon-tui</code>).</p>
+								</div>
+								<div class="dl-item-list">
+									<div class="dl-item">
+										<a href="https://github.com/rinkydinkyproject/ImagineOS/releases/download/chameleon-v0.6.2-BETA-20261225/chameleon-installer-0.6.2_beta20261225.tar.gz" class="button primary fit dl-primary-btn" target="_blank" rel="noopener">
+											<span class="dl-btn-title">Universal Source Tarball (.tar.gz)</span>
+											<span class="dl-btn-meta"><span class="dl-size-tag">111 KB</span><span class="dl-host-tag">GitHub</span></span>
+										</a>
+									</div>
+									<div class="dl-item">
+										<a href="https://github.com/rinkydinkyproject/ImagineOS/tree/main/chameleon-installer" class="button fit dl-primary-btn" target="_blank" rel="noopener">
+											<span class="dl-btn-title">Browse Chameleon Source on GitHub</span>
+											<span class="dl-btn-meta"><span class="dl-host-tag">Repo</span></span>
+										</a>
+									</div>
+								</div>
+								<div class="dl-card-foot">
+									<a href="https://github.com/rinkydinkyproject/ImagineOS/releases/download/chameleon-v0.6.2-BETA-20261225/SHA256SUMS.txt" target="_blank" rel="noopener">SHA256SUMS.txt</a>
+									&middot;
+									<a href="https://github.com/rinkydinkyproject/ImagineOS/releases/tag/chameleon-v0.6.2-BETA-20261225" target="_blank" rel="noopener">Full Release Notes</a>
+								</div>
+							</div>
+						</div>
+					</div>
+
+					<!-- Roadmap & Chameleon Changelog -->
+					<div class="chameleon-pair" style="margin-top:1.5rem;">
+						<div class="dl-card">
+							<span class="dl-badge">Upcoming Changes &amp; Roadmap</span>
+							<h3>What&rsquo;s Coming Next for Chameleon</h3>
+							<ul class="cl-highlights" style="margin-bottom:0;">
+								<li><span class="cl-tag cl-tag-new">Next</span><span><strong>Pre-Update Conflict Solver &amp; Snapshot Safety Hook:</strong> Automatic Snapper/Timeshift pre-transaction restore point before complex upgrades or repo switches.</span></li>
+								<li><span class="cl-tag cl-tag-improved">Security</span><span><strong>Distro Backport-Aware CVE Tracking:</strong> Cross-reference openSUSE, Arch, Debian, and Fedora security trackers alongside OSV.dev CVSS scores to eliminate false positives on patched distro builds.</span></li>
+								<li><span class="cl-tag cl-tag-new">Privacy</span><span><strong>Flatpak Permissions &amp; AppImage Sandboxing:</strong> Built-in Flatseal-style Flatpak permission toggles and optional Bubblewrap/Firejail isolation for untrusted AppImages.</span></li>
+								<li><span class="cl-tag cl-tag-visual">TUI</span><span><strong>Chameleon-TUI 2.0 Upgrades:</strong> Mouse click/scroll support, split-pane package inspection, and batch multi-select update queueing.</span></li>
+								<li><span class="cl-tag cl-tag-improved">Repos</span><span><strong>Automated Community Repo Publishing:</strong> Direct AUR PKGBUILD, openSUSE OBS, Fedora COPR, and Debian/Ubuntu Pacstall &amp; PPA feeds for effortless 1-command updates everywhere.</span></li>
+							</ul>
+						</div>
+
+						<div class="dl-card">
+							<div class="chameleon-cl-head">
+								<div>
+									<span class="dl-badge immutable">Chameleon Changelog</span>
+									<h3 style="margin-bottom:0;">Recent Releases</h3>
+								</div>
+								<a href="changelog.html" class="button small">Full Site Changelog &rarr;</a>
+							</div>
+							<div class="chameleon-cl-list">
+								<div class="chameleon-cl-item">
+									<div class="chameleon-cl-ver"><strong>0.6.2-BETA</strong><span>2026-12-25</span></div>
+									<ul>
+										<li><strong>AppImage Duplicate &amp; Old-Version Cleanup Tool (GUI + TUI + CLI):</strong> Automatically detects older/duplicate AppImage versions across all standard folders, protects the newest complete binary (rejecting partial/truncated stubs), optionally consolidates into <code>~/Applications</code> &amp; repoints <code>.desktop</code> launchers, and safely moves old versions to Trash.</li>
+										<li>Hardened <code>chameleon-tui</code> cursor handling for minimal TTYs and added <code>x</code> interactive cleanup + <code>--cleanup-appimages</code> CLI mode.</li>
+									</ul>
+								</div>
+								<div class="chameleon-cl-item">
+									<div class="chameleon-cl-ver"><strong>0.6.1-BETA</strong><span>2026-12-25</span></div>
+									<ul>
+										<li><strong>YaST-Style Cross-Distro Dependency Preflight &amp; Interactive Resolver:</strong> Detects missing dependencies, version conflicts, and unconfigured repos across all 6 distros with 1-click repo enablement or Flatpak/AppImage fallback.</li>
+										<li><strong>Live OSV.dev CVSS v3.1 CVE Security Scoring</strong> with urgency guidance and advisory links, plus initial release of <strong>Chameleon-TUI</strong> and built-in distro-aware <strong>Help &amp; Guide</strong>.</li>
+										<li>Bundled automatically into ImagineOS via <code>imagineos-tools</code> and all future Rolling &amp; Immutable ISOs.</li>
+									</ul>
+								</div>
+								<div class="chameleon-cl-item">
+									<div class="chameleon-cl-ver"><strong>0.6-BETA</strong><span>2026-12-25</span></div>
+									<ul>
+										<li>Initial public cross-distro beta across 6 Linux families (openSUSE/ImagineOS, Arch/CachyOS, Debian/Ubuntu + Pacstall, Fedora + COPR, Slackware + SBo, Gentoo + GURU).</li>
+										<li>macOS App Store-inspired Qt6 interface, real AppImage icon extraction, 6-tier auto repo discovery, zero-rate-limit GitHub CDN AppImage updater, and first-run Match System Theme picker.</li>
+									</ul>
+								</div>
+							</div>
+						</div>
+					</div>
 				</div>
 			</section>
 

@@ -1,0 +1,26 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#1e1b4b"/>
+      <stop offset="55%" stop-color="#6d28d9"/>
+      <stop offset="100%" stop-color="#10b981"/>
+    </linearGradient>
+    <linearGradient id="body" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#c084fc"/>
+      <stop offset="55%" stop-color="#38bdf8"/>
+      <stop offset="100%" stop-color="#34d399"/>
+    </linearGradient>
+  </defs>
+  <rect x="6" y="6" width="116" height="116" rx="26" fill="url(#bg)"/>
+  <rect x="10" y="10" width="108" height="108" rx="22" fill="none" stroke="#e9d5ff" stroke-opacity="0.35" stroke-width="2"/>
+  <!-- Stylized Chameleon Silhouette (curl tail + arched back + eye) -->
+  <path d="M96 54 C96 36, 78 26, 58 29 C40 32, 28 45, 28 63 C28 80, 41 93, 57 93 C68 93, 76 86, 76 77 C76 70, 70 65, 63 65 C58 65, 54 68, 54 73 C54 76, 56 79, 60 79 C62 79, 64 77, 64 75 C64 74, 63 73, 62 73 C60 73, 59 71, 61 69 C65 67, 70 71, 70 77 C70 83, 64 87, 57 87 C45 87, 36 77, 36 63 C36 49, 46 39, 61 38 C73 37, 83 43, 86 52 L100 56 C103 57, 104 61, 101 63 L85 68 L81 61 Z" fill="url(#body)"/>
+  <!-- Chameleon Eye -->
+  <circle cx="83" cy="51" r="6.5" fill="#11111b"/>
+  <circle cx="83" cy="51" r="4" fill="#f3e8ff"/>
+  <circle cx="84.5" cy="50" r="2" fill="#11111b"/>
+  <!-- Package Cube Accent -->
+  <polygon points="94,78 106,84 106,98 94,104 82,98 82,84" fill="#11111b" fill-opacity="0.6" stroke="#a7f3d0" stroke-width="2"/>
+  <polyline points="82,84 94,90 106,84" fill="none" stroke="#a7f3d0" stroke-width="2"/>
+  <line x1="94" y1="90" x2="94" y2="104" stroke="#a7f3d0" stroke-width="2"/>
+</svg>

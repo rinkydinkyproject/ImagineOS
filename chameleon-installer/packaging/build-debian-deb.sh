@@ -7,7 +7,7 @@ set -euo pipefail
 
 APP_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 DIST_DIR="${APP_DIR}/dist"
-DEB_VER="0.6.1~beta.20261225-1"
+DEB_VER="0.6.2~beta.20261225-1"
 OUT_DEB="${DIST_DIR}/chameleon-installer_${DEB_VER}_all.deb"
 
 WORK="$(mktemp -d /tmp/chameleon-deb.XXXXXX)"

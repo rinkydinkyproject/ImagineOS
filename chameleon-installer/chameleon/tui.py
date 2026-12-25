@@ -16,7 +16,12 @@ import textwrap
 from typing import Any
 
 from . import __app_name__, __version__
-from .appimage_engine import discover_system_appimages
+from .appimage_engine import (
+    cleanup_duplicate_appimages,
+    discover_system_appimages,
+    find_duplicate_appimages,
+    format_bytes,
+)
 from .backends import (
     apply_selected_updates,
     check_all_updates,
@@ -438,12 +443,15 @@ class ChameleonTUI:
         # Status + Keybar
         _safe_addstr(self.stdscr, h - 2, 0, " " * (w - 1), curses.color_pair(C_PURPLE_HDR))
         _safe_addstr(self.stdscr, h - 2, 1, self.status, curses.color_pair(C_PURPLE_HDR))
-        keys = " [1-6] Tabs  [/] Search  [Enter] Details/CVEs  [i] Install  [u] Update All  [a] Discover AppImages  [q] Quit "
+        keys = " [1-6] Tabs  [/] Search  [Enter] Details/CVEs  [i] Install  [u] Update  [a] Discover  [x] Clean AppImages  [q] Quit "
         _safe_addstr(self.stdscr, h - 1, 0, keys, curses.color_pair(C_PURPLE_TXT))
         self.stdscr.refresh()
 
     def run(self) -> int:
-        curses.curs_set(0)
+        try:
+            curses.curs_set(0)
+        except curses.error:
+            pass
         _init_colors()
         self._load_tab(1)
         while True:
@@ -486,6 +494,29 @@ class ChameleonTUI:
                     "Auto-Discovering System AppImages & Upstream Repos",
                     lambda: print(discover_system_appimages(force_retry_local=True, log_cb=print)),
                 )
+            elif ch == ord("x"):
+                def _tui_cleanup():
+                    groups = find_duplicate_appimages()
+                    if not groups:
+                        print("[+] No duplicate or older AppImages found — already clean!")
+                        return
+                    tot_f = sum(len(g["duplicates"]) for g in groups)
+                    tot_b = sum(g["reclaimable_bytes"] for g in groups)
+                    print(f"[*] Found {tot_f} duplicate/older AppImage(s) across {len(groups)} app(s) ({format_bytes(tot_b)} reclaimable):")
+                    all_dups = []
+                    for g in groups:
+                        print(f"\n  KEEP:   {g['keep']['name']} ({format_bytes(g['keep']['size'])})")
+                        for d in g["duplicates"]:
+                            print(f"  REMOVE: {d['name']} ({format_bytes(d['size'])}) — {d['reason']}")
+                            all_dups.append(d["path"])
+                    ans = input(f"\nMove all {len(all_dups)} duplicate(s) safely to Trash? [y/N]: ").strip().lower()
+                    if ans == "y":
+                        res = cleanup_duplicate_appimages(all_dups, log_cb=print)
+                        print(f"\n[+] Moved {res['removed']} file(s) to Trash ({format_bytes(res['bytes_freed'])} reclaimed)!")
+                    else:
+                        print("Cancelled (no files touched).")
+
+                self._run_in_console("Optional AppImage Duplicate Cleanup", _tui_cleanup)
             elif ch == ord("u"):
                 self._run_in_console(
                     "Unified System Update (AppImages + Flatpak + Native)",
@@ -499,7 +530,27 @@ def main(argv: list[str] | None = None) -> int:
     args = argv if argv is not None else sys.argv[1:]
     if "--help" in args or "-h" in args:
         print(f"Chameleon-TUI v{__version__} — ImagineOS Unified Terminal App Store & Updater")
-        print("Usage: chameleon-tui [--check-deps <pkg>] [--cve <pkg> [version]] [--help]")
+        print("Usage: chameleon-tui [--check-deps <pkg>] [--cve <pkg> [version]] [--cleanup-appimages [--apply]] [--help]")
+        return 0
+    if "--cleanup-appimages" in args:
+        groups = find_duplicate_appimages()
+        if not groups:
+            print("[+] No duplicate or older AppImages found.")
+            return 0
+        tot_f = sum(len(g["duplicates"]) for g in groups)
+        tot_b = sum(g["reclaimable_bytes"] for g in groups)
+        print(f"[*] Found {tot_f} duplicate/older AppImage(s) across {len(groups)} app(s) ({format_bytes(tot_b)} reclaimable):")
+        all_dups = []
+        for g in groups:
+            print(f"  KEEP:   {g['keep']['path']} ({format_bytes(g['keep']['size'])})")
+            for d in g["duplicates"]:
+                print(f"  REMOVE: {d['path']} ({format_bytes(d['size'])}) — {d['reason']}")
+                all_dups.append(d["path"])
+        if "--apply" in args:
+            res = cleanup_duplicate_appimages(all_dups, log_cb=print)
+            print(f"[+] Moved {res['removed']} duplicate AppImage(s) to Trash ({format_bytes(res['bytes_freed'])} reclaimed).")
+        else:
+            print("\nDry-run preview only. Re-run with '--cleanup-appimages --apply' (or press 'x' inside chameleon-tui) to move duplicates to Trash.")
         return 0
     if "--check-deps" in args:
         idx = args.index("--check-deps")

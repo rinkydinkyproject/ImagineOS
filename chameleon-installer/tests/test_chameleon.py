@@ -147,6 +147,37 @@ class TestChameleonModelsAndEngine(unittest.TestCase):
                 self.assertTrue(ok_man)
                 self.assertEqual(appimage_engine.load_registry()["apps"]["krita"]["discovered_via"], "manual")
 
+    def test_duplicate_appimage_detection_and_safe_cleanup(self):
+        with tempfile.TemporaryDirectory() as td:
+            td_p = Path(td)
+            apps_dir = td_p / "Applications"
+            apps_dir.mkdir()
+            old_v = apps_dir / "Krita-5.2.3-x86_64.AppImage"
+            dup_v = apps_dir / "Krita-5.2.3-x86_64-2.AppImage"
+            new_v = apps_dir / "Krita-5.2.6-x86_64.AppImage"
+            for p in (old_v, dup_v, new_v):
+                p.write_bytes(b"\x7fELF" + b"0" * 600000)
+
+            with (
+                mock.patch.object(appimage_engine, "APPIMAGE_DIR", apps_dir),
+                mock.patch.object(appimage_engine, "APPIMAGE_REGISTRY", td_p / "appimages.json"),
+                mock.patch.object(appimage_engine, "USER_DESKTOP_DIR", td_p / "applications"),
+            ):
+                groups = appimage_engine.find_duplicate_appimages(extra_dirs=[apps_dir])
+                self.assertEqual(len(groups), 1)
+                self.assertEqual(groups[0]["keep"]["name"], "Krita-5.2.6-x86_64.AppImage")
+                self.assertEqual(len(groups[0]["duplicates"]), 2)
+                # Even if someone passes the newest copy, cleanup refuses to delete it!
+                res = appimage_engine.cleanup_duplicate_appimages(
+                    [str(new_v), str(old_v), str(dup_v)],
+                    permanent_delete=True,
+                    extra_dirs=[apps_dir],
+                )
+                self.assertEqual(res["removed"], 2)
+                self.assertTrue(new_v.is_file())
+                self.assertFalse(old_v.exists())
+                self.assertFalse(dup_v.exists())
+
     def test_opi_plugin_search(self):
         hits = backends.search_opi("vscode")
         self.assertTrue(any(h.name == "vscode" and h.source_type == "opi" for h in hits))

@@ -1,6 +1,44 @@
 {
-  "updated_at": "2026-12-17",
+  "updated_at": "2026-12-25",
   "releases": [
+    {
+      "version": "Chameleon Installer & TUI 0.6.2-BETA",
+      "date": "2026-12-25",
+      "status": "Latest Beta · Cross-Distro + ImagineOS OTA",
+      "badge": "beta",
+      "release_url": "https://github.com/rinkydinkyproject/ImagineOS/releases/tag/chameleon-v0.6.2-BETA-20261225",
+      "archive_url": "",
+      "summary": "Unified cross-distro Linux App Store (Qt6 Desktop GUI + pure-curses purple Chameleon-TUI) shipped automatically to ImagineOS via imagineos-repo and packaged for openSUSE, Arch/CachyOS, Debian/Ubuntu (+ Pacstall), Fedora (+ COPR), Slackware (+ SBo), and Gentoo (+ GURU).",
+      "highlights": [
+        {
+          "tag": "new",
+          "text": "0.6.2-BETA — Optional AppImage Duplicate & Old-Version Cleanup / Consolidation Tool (GUI + TUI + CLI): finds redundant older AppImage versions across standard folders, protects the newest complete binary (rejecting partial stubs), optionally consolidates into ~/Applications with .desktop repointing, and moves duplicates safely to Trash."
+        },
+        {
+          "tag": "new",
+          "text": "0.6.1-BETA — YaST-style Cross-Distro Dependency Preflight & Interactive Resolver (missing repo auto-enablement, conflict options, and Flatpak/AppImage escape hatch) plus live OSV.dev CVSS v3.1 CVE severity badges & urgency guidance."
+        },
+        {
+          "tag": "new",
+          "text": "0.6.1-BETA — Launched Chameleon-TUI (zero-dependency purple Python curses App Store for SSH/TTY/terminal workflows) and built-in distro-aware Help & Guide."
+        },
+        {
+          "tag": "new",
+          "text": "0.6-BETA — macOS App Store-inspired Qt6 storefront unifying Native Repos, Flatpak (Flathub v2 ratings & icons), AppImages (6-tier auto-discovery, real icon extraction & zero-rate-limit GitHub CDN updater), and community helpers across 6 Linux distro families with a first-run Match Running System Theme option."
+        },
+        {
+          "tag": "improved",
+          "text": "Automatic ImagineOS delivery: imagineos-tools now pulls in imagineos-chameleon automatically on existing Rolling & Immutable installs via System Updater / imos update, and all future ISOs pre-install both GUI & TUI."
+        }
+      ],
+      "details": [
+        "0.6.2-BETA: Added find_duplicate_appimages() & cleanup_duplicate_appimages() with completeness heuristics so truncated AppImage downloads never displace working binaries.",
+        "0.6.2-BETA: Added AppImageCleanupDialog in Qt6 GUI (accessible from My Apps, Updates, and Sidebar) plus 'x' interactive key & '--cleanup-appimages [--apply]' CLI mode in Chameleon-TUI.",
+        "0.6.1-BETA: Added chameleon/dep_resolver.py (preflight for zypper, pacman/AUR, apt/Pacstall, dnf/COPR, slackpkg/SBo, emerge/GURU) and chameleon/security_cve.py (live OSV.dev CVSS v3.1 scoring with 12-hour cache).",
+        "0.6-BETA: Replaced GitHub API calls during AppImage updates with zero-rate-limit GitHub Web CDN endpoints (releases/latest redirect + releases.atom + expanded_assets), eliminating HTTP 429 rate-limit errors.",
+        "Published signed RPM to imagineos-repo alongside standalone packages for Arch/CachyOS (.pkg.tar.zst), Debian/Ubuntu (.deb), Fedora (.rpm), Slackware (.txz), Gentoo (.ebuild), and Universal (.tar.gz)."
+      ]
+    },
     {
       "version": "0.9-2026.12.17-1253",
       "date": "2026-12-17",

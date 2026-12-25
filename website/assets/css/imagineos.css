@@ -452,6 +452,7 @@ input[type="button"] {
 	border-radius: 999px;
 }
 .cl-status-latest { background: rgba(124, 58, 237, 0.35); color: #e9d5ff; border: 1px solid #a855f7; }
+.cl-status-beta { background: rgba(16, 185, 129, 0.22); color: #a7f3d0; border: 1px solid rgba(52, 211, 153, 0.55); }
 .cl-status-upcoming { background: rgba(34, 197, 94, 0.2); color: #a6e3a1; border: 1px solid rgba(166, 227, 161, 0.5); }
 .cl-status-archive { background: rgba(148, 163, 184, 0.18); color: #cbd5e1; border: 1px solid rgba(148, 163, 184, 0.35); }
 .cl-summary {
@@ -1132,4 +1133,87 @@ input[type="button"] {
 	.shot-lightbox { padding: 1rem; }
 	.shot-lb-prev { left: 0.5rem; }
 	.shot-lb-next { right: 0.5rem; }
+}
+
+/* Chameleon Installer & Chameleon-TUI Showcase Section */
+.chameleon-head {
+	display: flex;
+	align-items: center;
+	gap: 1.35rem;
+	margin-bottom: 1.25rem;
+	flex-wrap: wrap;
+}
+.chameleon-logo {
+	width: 84px;
+	height: 84px;
+	flex-shrink: 0;
+	border-radius: 18px;
+	filter: drop-shadow(0 0 18px rgba(168, 85, 247, 0.55));
+}
+.chameleon-sub {
+	margin: 0.35rem 0 0 0;
+	color: #d8cef2;
+	font-size: 0.96em;
+	max-width: 72ch;
+}
+.chameleon-pair {
+	display: grid;
+	grid-template-columns: repeat(auto-fit, minmax(min(100%, 360px), 1fr));
+	gap: 1.35rem;
+	margin: 1.25rem 0;
+}
+.chameleon-list {
+	margin: 0.5rem 0 0 0;
+	padding-left: 1.15rem;
+	color: #d8cef2;
+	font-size: 0.92em;
+	line-height: 1.55;
+}
+.chameleon-list li {
+	margin-bottom: 0.55rem;
+}
+.chameleon-cl-head {
+	display: flex;
+	flex-wrap: wrap;
+	justify-content: space-between;
+	align-items: center;
+	gap: 0.75rem;
+	margin-bottom: 0.9rem;
+}
+.chameleon-cl-list {
+	display: flex;
+	flex-direction: column;
+	gap: 0.85rem;
+}
+.chameleon-cl-item {
+	background: rgba(17, 13, 31, 0.7);
+	border: 1px solid rgba(192, 132, 252, 0.2);
+	border-radius: 8px;
+	padding: 0.85rem 1rem;
+}
+.chameleon-cl-ver {
+	display: flex;
+	justify-content: space-between;
+	align-items: baseline;
+	gap: 0.5rem;
+	margin-bottom: 0.45rem;
+}
+.chameleon-cl-ver strong {
+	color: #e9d5ff;
+	font-size: 0.96em;
+}
+.chameleon-cl-ver span {
+	font-family: monospace;
+	font-size: 0.8em;
+	color: var(--ios-muted);
+}
+.chameleon-cl-item ul {
+	margin: 0;
+	padding-left: 1.15rem;
+	color: #d8cef2;
+	font-size: 0.88em;
+	line-height: 1.5;
+}
+.chameleon-cl-item li {
+	margin-bottom: 0.35rem;
 }

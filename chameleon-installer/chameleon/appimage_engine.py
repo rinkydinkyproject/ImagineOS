@@ -2019,6 +2019,272 @@ def scan_appimage_directory(scan_dir: Path | None = None, log_cb: Callable[[str]
     return res["adopted"] + res["upgraded"], res["lines"]
 
 
+def format_bytes(num_bytes: int) -> str:
+    val = float(max(0, num_bytes))
+    for unit in ("B", "KiB", "MiB", "GiB", "TiB"):
+        if val < 1024.0 or unit == "TiB":
+            return f"{val:.1f} {unit}" if unit != "B" else f"{int(val)} B"
+        val /= 1024.0
+    return f"{num_bytes} B"
+
+
+def _move_file_to_trash(fp: Path) -> bool:
+    """Safely move a file to the desktop Trash (gio trash -> XDG Trash fallback)."""
+    if not fp.is_file():
+        return False
+    if shutil.which("gio"):
+        try:
+            r = subprocess.run(["gio", "trash", str(fp)], capture_output=True, timeout=15)
+            if r.returncode == 0 and not fp.exists():
+                return True
+        except Exception:
+            pass
+    # Pure-Python FreeDesktop.org XDG Trash fallback
+    try:
+        trash_root = Path(os.path.expanduser("~/.local/share/Trash"))
+        files_dir = trash_root / "files"
+        info_dir = trash_root / "info"
+        files_dir.mkdir(parents=True, exist_ok=True)
+        info_dir.mkdir(parents=True, exist_ok=True)
+        dest_name = fp.name
+        counter = 1
+        while (files_dir / dest_name).exists() or (info_dir / f"{dest_name}.trashinfo").exists():
+            dest_name = f"{fp.stem}.{counter}{fp.suffix}"
+            counter += 1
+        ts = time.strftime("%Y-%m-%dT%H:%M:%S")
+        (info_dir / f"{dest_name}.trashinfo").write_text(
+            f"[Trash Info]\nPath={urllib.parse.quote(str(fp.resolve()))}\nDeletionDate={ts}\n",
+            encoding="utf-8",
+        )
+        shutil.move(str(fp), str(files_dir / dest_name))
+        return True
+    except Exception:
+        return False
+
+
+def find_duplicate_appimages(extra_dirs: list[Path] | None = None) -> list[dict]:
+    """Identify apps with multiple/older .AppImage versions across user folders.
+
+    Returns a list of groups, each containing the single newest 'keep' file and all
+    older/duplicate files eligible for safe optional cleanup.
+    """
+    home = Path.home()
+    search_dirs: list[Path] = list(extra_dirs) if extra_dirs is not None else [
+        APPIMAGE_DIR,
+        home / "AppImages",
+        home / ".local" / "bin",
+        home / "bin",
+        home / "Downloads",
+    ]
+    dir_priority = {str(d.resolve()): idx for idx, d in enumerate(search_dirs) if d.exists()}
+    all_files = find_system_appimage_files(extra_dirs=extra_dirs, deduplicate=False)
+
+    grouped: dict[str, list[Path]] = {}
+    for p in all_files:
+        cname, _ = _clean_appimage_stem(p.name)
+        nkey = _normalize_match_key(cname)
+        if not nkey:
+            continue
+        grouped.setdefault(nkey, []).append(p)
+
+    results: list[dict] = []
+    for nkey, paths in sorted(grouped.items()):
+        if len(paths) < 2:
+            continue
+
+        sizes: dict[Path, int] = {}
+        for p in paths:
+            try:
+                sizes[p] = int(p.stat().st_size)
+            except Exception:
+                sizes[p] = 0
+        max_sz = max(sizes.values()) if sizes else 0
+
+        def _rank(p: Path) -> tuple:
+            _, cver = _clean_appimage_stem(p.name)
+            has_copy_suffix = 1 if re.search(r"(?:-\d+(?:-\d+)*|\s*\(\d+\))\.appimage$", p.name, re.I) else 0
+            try:
+                mtime = int(p.stat().st_mtime)
+            except Exception:
+                mtime = 0
+            sz = sizes.get(p, 0)
+            d_prio = dir_priority.get(str(p.parent.resolve()), 50)
+            # Never keep a truncated/stub file (<25% of largest sibling) over a full working AppImage!
+            is_complete = 1 if (sz > 524288 and (max_sz == 0 or sz >= max_sz * 0.25)) else 0
+            return (is_complete, _version_sort_key(cver), -has_copy_suffix, -d_prio, mtime, sz)
+
+        ranked = sorted(paths, key=_rank, reverse=True)
+        keep_p = ranked[0]
+        keep_name, keep_ver = _clean_appimage_stem(keep_p.name)
+        try:
+            keep_sz = int(keep_p.stat().st_size)
+        except Exception:
+            keep_sz = 0
+
+        dups = []
+        reclaim = 0
+        for dp in ranked[1:]:
+            _, dver = _clean_appimage_stem(dp.name)
+            try:
+                dsz = int(dp.stat().st_size)
+            except Exception:
+                dsz = 0
+            reclaim += dsz
+            if dver and keep_ver and dver != keep_ver:
+                reason = f"Older version ({dver} < {keep_ver})"
+            elif dp.parent.resolve() != keep_p.parent.resolve():
+                reason = f"Duplicate copy in {dp.parent.name}/"
+            else:
+                reason = "Duplicate copy"
+            dups.append(
+                {
+                    "path": str(dp),
+                    "name": dp.name,
+                    "version": dver or "unknown",
+                    "size": dsz,
+                    "reason": reason,
+                }
+            )
+
+        results.append(
+            {
+                "app_name": keep_name,
+                "key": nkey,
+                "keep": {
+                    "path": str(keep_p),
+                    "name": keep_p.name,
+                    "version": keep_ver or "latest",
+                    "size": keep_sz,
+                },
+                "duplicates": dups,
+                "reclaimable_bytes": reclaim,
+            }
+        )
+
+    results.sort(key=lambda g: (-g["reclaimable_bytes"], g["app_name"].lower()))
+    return results
+
+
+def _repoint_desktop_shortcuts(old_path: str, new_path: str) -> None:
+    if not USER_DESKTOP_DIR.is_dir() or old_path == new_path:
+        return
+    for df in USER_DESKTOP_DIR.glob("*.desktop"):
+        try:
+            txt = df.read_text(encoding="utf-8", errors="ignore")
+            if old_path in txt:
+                df.write_text(txt.replace(old_path, new_path), encoding="utf-8")
+        except Exception:
+            pass
+
+
+def cleanup_duplicate_appimages(
+    paths_to_remove: list[str],
+    consolidate_kept: bool = False,
+    permanent_delete: bool = False,
+    extra_dirs: list[Path] | None = None,
+    log_cb: Callable[[str], None] | None = None,
+) -> dict:
+    """Safely trash/delete selected duplicate AppImages & optionally consolidate kept copies into ~/Applications."""
+    def log(msg: str) -> None:
+        append_log_file(msg)
+        if log_cb:
+            log_cb(msg)
+
+    groups = find_duplicate_appimages(extra_dirs=extra_dirs)
+    keep_by_dup: dict[str, Path] = {}
+    protected_keeps: set[str] = set()
+    for g in groups:
+        kp = Path(g["keep"]["path"]).resolve()
+        protected_keeps.add(str(kp))
+        for d in g["duplicates"]:
+            keep_by_dup[str(Path(d["path"]).resolve())] = kp
+
+    removed = 0
+    bytes_freed = 0
+    consolidated = 0
+    errors: list[str] = []
+
+    for raw_p in paths_to_remove:
+        fp = Path(raw_p).resolve()
+        if str(fp) in protected_keeps:
+            errors.append(f"Skipped protected newest copy: {fp.name}")
+            continue
+        if not fp.is_file():
+            continue
+        try:
+            sz = int(fp.stat().st_size)
+        except Exception:
+            sz = 0
+        ok = False
+        if permanent_delete:
+            try:
+                fp.unlink()
+                ok = True
+            except Exception as exc:
+                errors.append(f"Could not delete {fp.name}: {exc}")
+        else:
+            ok = _move_file_to_trash(fp)
+            if not ok:
+                errors.append(f"Could not move {fp.name} to Trash.")
+        if ok:
+            removed += 1
+            bytes_freed += sz
+            keep_target = keep_by_dup.get(str(fp))
+            if keep_target is not None:
+                _repoint_desktop_shortcuts(str(fp), str(keep_target))
+            verb = "Deleted" if permanent_delete else "Moved to Trash"
+            log(f"[+] {verb}: {fp} ({format_bytes(sz)})")
+
+    if consolidate_kept:
+        APPIMAGE_DIR.mkdir(parents=True, exist_ok=True)
+        reg = load_registry()
+        apps = reg.get("apps") or {}
+        for g in groups:
+            kp = Path(g["keep"]["path"]).resolve()
+            if not kp.is_file():
+                continue
+            if kp.parent.resolve() == APPIMAGE_DIR.resolve():
+                continue
+            dest = APPIMAGE_DIR / kp.name
+            if dest.exists():
+                continue
+            try:
+                shutil.move(str(kp), str(dest))
+                os.chmod(dest, os.stat(dest).st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
+                _repoint_desktop_shortcuts(str(kp), str(dest))
+                for info in apps.values():
+                    if str(Path(str(info.get("path") or "")).resolve()) == str(kp):
+                        info["path"] = str(dest)
+                consolidated += 1
+                log(f"[+] Consolidated kept AppImage -> {dest}")
+            except Exception as exc:
+                errors.append(f"Could not consolidate {kp.name}: {exc}")
+        if consolidated > 0:
+            save_registry(reg)
+
+    # Sync registry & desktop DB
+    try:
+        deduplicate_registry(log_cb=log_cb)
+        reg = load_registry()
+        apps = reg.get("apps") or {}
+        stale = [k for k, v in apps.items() if v.get("path") and not Path(str(v["path"])).is_file()]
+        for k in stale:
+            apps.pop(k, None)
+        if stale:
+            save_registry(reg)
+        if shutil.which("update-desktop-database"):
+            subprocess.run(["update-desktop-database", str(USER_DESKTOP_DIR)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    except Exception:
+        pass
+
+    return {
+        "removed": removed,
+        "bytes_freed": bytes_freed,
+        "consolidated": consolidated,
+        "errors": errors,
+    }
+
+
 def remove_appimage(slug: str) -> tuple[bool, str]:
     reg = load_registry()
     apps = reg.get("apps") or {}
