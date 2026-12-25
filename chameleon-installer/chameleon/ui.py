@@ -1,0 +1,2575 @@
+"""Chameleon Installer — macOS App Store-inspired Unified PyQt6 Software & Update Center.
+
+Retains ImagineOS / Chameleon's dark-purple theme while presenting a clean, source-agnostic
+storefront with real icons, popularity/star ratings, download counts, screenshots, and clear
+format pills across openSUSE (RPM + OPI), Arch/CachyOS (Pacman + AUR/yay), Flatpak, and AppImages.
+"""
+from __future__ import annotations
+
+import os
+import shutil
+import subprocess
+import sys
+import traceback
+from pathlib import Path
+
+from PyQt6.QtCore import QRectF, QSize, Qt, QThread, QTimer, QUrl, pyqtSignal
+from PyQt6.QtGui import (
+    QBrush,
+    QColor,
+    QDesktopServices,
+    QFont,
+    QFontMetrics,
+    QIcon,
+    QLinearGradient,
+    QPainter,
+    QPainterPath,
+    QPixmap,
+)
+from PyQt6.QtWidgets import (
+    QApplication,
+    QCheckBox,
+    QComboBox,
+    QDialog,
+    QFileDialog,
+    QFrame,
+    QGridLayout,
+    QHBoxLayout,
+    QHeaderView,
+    QInputDialog,
+    QLabel,
+    QLineEdit,
+    QMainWindow,
+    QMessageBox,
+    QPlainTextEdit,
+    QProgressBar,
+    QPushButton,
+    QScrollArea,
+    QSizePolicy,
+    QStackedWidget,
+    QTableWidget,
+    QTableWidgetItem,
+    QVBoxLayout,
+    QWidget,
+)
+
+from . import __app_name__, __version__
+from .appimage_engine import (
+    adopt_local_appimage,
+    discover_system_appimages,
+    load_am_catalog,
+    load_appimagehub_catalog,
+    resolve_untracked_appimages,
+    scan_appimage_directory,
+    set_appimage_source,
+)
+from .backends import (
+    apply_selected_updates,
+    check_all_updates,
+    enrich_item_detail,
+    execute_app_action,
+    list_flatpak_remotes,
+    list_installed_appimages,
+    list_installed_flatpaks,
+    list_installed_native,
+    list_native_repos,
+    load_storefront_section,
+    unified_search,
+)
+from .metadata import fetch_cached_image, star_string
+from .models import (
+    AppItem,
+    UpdateItem,
+    append_log_file,
+    get_distro_info,
+    get_edition_summary,
+    get_source_badge,
+    is_immutable_system,
+    load_config,
+    save_config,
+)
+from .themes import THEME_LABELS, build_theme_stylesheet
+
+STYLESHEET = """
+QMainWindow, QDialog {
+    background-color: #11101d;
+    color: #e4e2f5;
+    font-family: "Inter", "Noto Sans", "SF Pro Display", "Cantarell", sans-serif;
+    font-size: 10pt;
+}
+QWidget#Sidebar {
+    background-color: #171526;
+    border-right: 1px solid #2b2744;
+}
+QLineEdit#SidebarSearch {
+    background-color: #211e36;
+    border: 1px solid #39335c;
+    border-radius: 10px;
+    padding: 7px 12px;
+    color: #f5f3ff;
+    font-size: 9.5pt;
+    selection-background-color: #7c3aed;
+}
+QLineEdit#SidebarSearch:focus {
+    border: 1px solid #c084fc;
+    background-color: #262240;
+}
+QLineEdit {
+    background-color: #1e1b30;
+    border: 1px solid #3c3561;
+    border-radius: 8px;
+    padding: 7px 11px;
+    color: #f5f3ff;
+    selection-background-color: #7c3aed;
+}
+QLineEdit:focus {
+    border: 1px solid #c084fc;
+}
+QPushButton {
+    background-color: #262240;
+    border: 1px solid #443b70;
+    border-radius: 8px;
+    padding: 6px 14px;
+    color: #e9d5ff;
+    font-weight: 600;
+}
+QPushButton:hover {
+    background-color: #352d5c;
+    border-color: #9333ea;
+    color: #ffffff;
+}
+QPushButton:disabled {
+    background-color: #1b192b;
+    border-color: #2a2740;
+    color: #6c7086;
+}
+QPushButton[primary="true"] {
+    background-color: #7c3aed;
+    border-color: #9333ea;
+    color: #ffffff;
+}
+QPushButton[primary="true"]:hover {
+    background-color: #9333ea;
+}
+QPushButton[danger="true"] {
+    background-color: #451a24;
+    border-color: #be123c;
+    color: #fecdd3;
+}
+QPushButton[danger="true"]:hover {
+    background-color: #881337;
+    color: #ffffff;
+}
+QPushButton[pill="get"] {
+    background-color: #2d1e57;
+    border: 1px solid #8b5cf6;
+    border-radius: 13px;
+    padding: 3px 15px;
+    color: #e9d5ff;
+    font-size: 8.8pt;
+    font-weight: 700;
+    min-width: 68px;
+    min-height: 26px;
+    max-height: 26px;
+}
+QPushButton[pill="get"]:hover {
+    background-color: #7c3aed;
+    border-color: #c084fc;
+    color: #ffffff;
+}
+QPushButton[pill="installed"] {
+    background-color: #103b31;
+    border: 1px solid #34d399;
+    border-radius: 13px;
+    padding: 3px 13px;
+    color: #a7f3d0;
+    font-size: 8.4pt;
+    font-weight: 700;
+    min-width: 72px;
+    min-height: 26px;
+    max-height: 26px;
+}
+QPushButton[pill="installed"]:hover {
+    background-color: #059669;
+    color: #ffffff;
+}
+QPushButton[chip="true"] {
+    border-radius: 12px;
+    padding: 3px 13px;
+    min-height: 24px;
+    max-height: 24px;
+    font-size: 8.8pt;
+    background-color: #1d1a2e;
+    border: 1px solid #383259;
+    color: #b4b2cc;
+}
+QPushButton[chip="true"][checked="true"] {
+    background-color: #6d28d9;
+    border-color: #c084fc;
+    color: #ffffff;
+}
+QPushButton[chip="community"] {
+    border-radius: 12px;
+    padding: 3px 13px;
+    min-height: 24px;
+    max-height: 24px;
+    font-size: 8.8pt;
+    background-color: #1d1a2e;
+    border: 1px solid #593b1a;
+    color: #fde68a;
+}
+QPushButton[chip="community"][checked="true"] {
+    background-color: #78350f;
+    border-color: #f59e0b;
+    color: #fef3c7;
+}
+QPushButton[hero="true"] {
+    background-color: rgba(17, 16, 29, 0.52);
+    border: 1px solid rgba(221, 214, 254, 0.42);
+    border-radius: 12px;
+    padding: 3px 13px;
+    min-height: 24px;
+    max-height: 24px;
+    color: #ffffff;
+    font-size: 8.6pt;
+    font-weight: 600;
+}
+QPushButton[hero="true"]:hover {
+    background-color: rgba(124, 58, 237, 0.72);
+    border-color: #e9d5ff;
+}
+QFrame#StoreTile {
+    background-color: #19172a;
+    border: 1px solid #2b2744;
+    border-radius: 14px;
+}
+QFrame#StoreTile:hover {
+    background-color: #201d36;
+    border-color: #7c3aed;
+}
+QFrame#HeroBanner {
+    background: qlineargradient(x1:0, y1:0, x2:1, y2:1, stop:0 #261447, stop:0.55 #4c1d95, stop:1 #164e63);
+    border: 1px solid #8b5cf6;
+    border-radius: 16px;
+}
+QFrame#DetailCard, QFrame#AppCard {
+    background-color: #19172a;
+    border: 1px solid #2e2a48;
+    border-radius: 14px;
+}
+QWidget#ScrollCanvas {
+    background-color: #11101d;
+}
+QScrollArea {
+    border: none;
+    background-color: #11101d;
+}
+QScrollBar:vertical {
+    background: transparent;
+    width: 8px;
+    margin: 4px 2px 4px 0px;
+}
+QScrollBar::handle:vertical {
+    background: #3b3561;
+    border-radius: 4px;
+    min-height: 30px;
+}
+QScrollBar::handle:vertical:hover {
+    background: #7c3aed;
+}
+QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical,
+QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical {
+    background: transparent;
+    height: 0px;
+}
+QScrollBar:horizontal {
+    background: transparent;
+    height: 8px;
+    margin: 0px 4px 2px 4px;
+}
+QScrollBar::handle:horizontal {
+    background: #3b3561;
+    border-radius: 4px;
+    min-width: 30px;
+}
+QScrollBar::add-line:horizontal, QScrollBar::sub-line:horizontal,
+QScrollBar::add-page:horizontal, QScrollBar::sub-page:horizontal {
+    background: transparent;
+    width: 0px;
+}
+QTableWidget {
+    background-color: #181628;
+    alternate-background-color: #1e1b31;
+    border: 1px solid #302c4d;
+    border-radius: 10px;
+    gridline-color: #292542;
+    color: #e4e2f5;
+    selection-background-color: #4c1d95;
+}
+QHeaderView::section {
+    background-color: #211d38;
+    color: #e9d5ff;
+    padding: 8px 10px;
+    border: none;
+    border-bottom: 1px solid #43376e;
+    font-weight: 700;
+}
+QPlainTextEdit {
+    background-color: #0d0c17;
+    border: 1px solid #302c4d;
+    border-radius: 8px;
+    color: #d8b4fe;
+    font-family: "JetBrains Mono", "DejaVu Sans Mono", monospace;
+    font-size: 9pt;
+}
+QProgressBar {
+    background-color: #1e1b30;
+    border: 1px solid #43376e;
+    border-radius: 6px;
+    text-align: center;
+    color: #ffffff;
+    height: 15px;
+}
+QProgressBar::chunk {
+    background-color: #7c3aed;
+    border-radius: 5px;
+}
+QComboBox {
+    background-color: #1e1b30;
+    border: 1px solid #43376e;
+    border-radius: 7px;
+    padding: 5px 10px;
+    color: #f3e8ff;
+}
+"""
+
+
+def find_app_icon() -> QIcon:
+    candidates = [
+        Path("/usr/share/icons/hicolor/scalable/apps/chameleon-installer.svg"),
+        Path("/usr/share/pixmaps/chameleon-installer.svg"),
+        Path(__file__).resolve().parent.parent / "assets" / "chameleon-installer.svg",
+    ]
+    for p in candidates:
+        if p.is_file():
+            return QIcon(str(p))
+    return QIcon.fromTheme("system-software-install")
+
+
+def make_squircle_pixmap(src: QPixmap, size: int, radius: int) -> QPixmap:
+    return make_rounded_rect_pixmap(src, size, size, radius)
+
+
+def make_rounded_rect_pixmap(src: QPixmap, width: int, height: int, radius: int) -> QPixmap:
+    out = QPixmap(width, height)
+    out.fill(Qt.GlobalColor.transparent)
+    scaled = src.scaled(
+        width,
+        height,
+        Qt.AspectRatioMode.KeepAspectRatioByExpanding,
+        Qt.TransformationMode.SmoothTransformation,
+    )
+    painter = QPainter(out)
+    painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+    path = QPainterPath()
+    path.addRoundedRect(QRectF(0, 0, width, height), radius, radius)
+    painter.setClipPath(path)
+    x = (width - scaled.width()) // 2
+    y = (height - scaled.height()) // 2
+    painter.drawPixmap(x, y, scaled)
+    painter.end()
+    return out
+
+
+def make_monogram_pixmap(name: str, source_type: str, size: int = 52, radius: int = 12) -> QPixmap:
+    palettes = {
+        "flatpak": ("#0f766e", "#2dd4bf"),
+        "appimage": ("#6d28d9", "#c084fc"),
+        "rpm": ("#1d4ed8", "#38bdf8"),
+        "pacman": ("#1d4ed8", "#38bdf8"),
+        "aur": ("#b45309", "#f59e0b"),
+        "opi": ("#b45309", "#f59e0b"),
+    }
+    c1, c2 = palettes.get(source_type, ("#5b21b6", "#a855f7"))
+    out = QPixmap(size, size)
+    out.fill(Qt.GlobalColor.transparent)
+    painter = QPainter(out)
+    painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+    path = QPainterPath()
+    path.addRoundedRect(QRectF(0, 0, size, size), radius, radius)
+    grad = QLinearGradient(0, 0, size, size)
+    grad.setColorAt(0.0, QColor(c1))
+    grad.setColorAt(1.0, QColor(c2))
+    painter.fillPath(path, QBrush(grad))
+    painter.setPen(QColor("#ffffff"))
+    f = QFont("Inter", max(12, int(size * 0.36)), QFont.Weight.Bold)
+    painter.setFont(f)
+    letter = (name.strip()[:1] or "A").upper()
+    painter.drawText(QRectF(0, 0, size, size), Qt.AlignmentFlag.AlignCenter, letter)
+    painter.end()
+    return out
+
+
+def resolve_initial_pixmap(item: AppItem, size: int = 52, radius: int = 12) -> QPixmap:
+    # 0. Direct local icon file path (e.g., extracted AppImage .DirIcon or GearLever .icons!)
+    if item.icon_name and "/" in item.icon_name:
+        p = Path(item.icon_name)
+        if p.is_file():
+            pm = QPixmap(str(p))
+            if not pm.isNull():
+                return make_squircle_pixmap(pm, size, radius)
+    # 1. Check local icon theme (instant for installed/native KDE/GTK apps!)
+    for cand in (item.icon_name, item.name.lower(), item.install_ref.lower()):
+        if not cand or "/" in cand:
+            continue
+        ic = QIcon.fromTheme(cand)
+        if not ic.isNull():
+            pm = ic.pixmap(QSize(size, size))
+            if not pm.isNull():
+                return make_squircle_pixmap(pm, size, radius)
+    return make_monogram_pixmap(item.name, item.source_type, size=size, radius=radius)
+
+
+def make_source_pill(source_type: str, custom_text: str = "") -> QLabel:
+    bm = get_source_badge(source_type)
+    lbl = QLabel(custom_text or bm["label"])
+    lbl.setStyleSheet(
+        f"background-color: {bm['bg']}; border: 1px solid {bm['border']}; color: {bm['fg']}; "
+        "border-radius: 8px; padding: 1px 7px; font-size: 7.8pt; font-weight: 700;"
+    )
+    return lbl
+
+
+# ==============================================================================
+# Async Workers
+# ==============================================================================
+class ImageFetchWorker(QThread):
+    loaded = pyqtSignal(str, str)  # (url, local_path)
+
+    def __init__(self, urls: list[str]):
+        super().__init__()
+        self.urls = [u for u in dict.fromkeys(urls) if u]
+
+    def run(self):
+        for url in self.urls:
+            p = fetch_cached_image(url)
+            if p and p.is_file():
+                self.loaded.emit(url, str(p))
+
+
+class StorefrontWorker(QThread):
+    finished_section = pyqtSignal(str, dict)
+
+    def __init__(self, section: str):
+        super().__init__()
+        self.section = section
+
+    def run(self):
+        try:
+            shelves = load_storefront_section(self.section)
+            self.finished_section.emit(self.section, shelves)
+        except Exception:
+            self.finished_section.emit(self.section, {})
+
+
+class DetailEnrichWorker(QThread):
+    finished_detail = pyqtSignal(object)
+
+    def __init__(self, item: AppItem):
+        super().__init__()
+        self.item = item
+
+    def run(self):
+        try:
+            enriched = enrich_item_detail(self.item)
+            self.finished_detail.emit(enriched)
+        except Exception:
+            self.finished_detail.emit(self.item)
+
+
+class SearchWorker(QThread):
+    finished_search = pyqtSignal(list, str)
+
+    def __init__(self, query: str, sources: set[str], cfg: dict):
+        super().__init__()
+        self.query = query
+        self.sources = set(sources)
+        self.cfg = dict(cfg)
+
+    def run(self):
+        try:
+            items = unified_search(self.query, self.sources, self.cfg)
+            self.finished_search.emit(items, "")
+        except Exception as exc:
+            self.finished_search.emit([], str(exc))
+
+
+class ActionWorker(QThread):
+    log_line = pyqtSignal(str)
+    progress = pyqtSignal(int)
+    finished_action = pyqtSignal(bool, str, bool)
+
+    def __init__(self, action: str, item: AppItem, cfg: dict):
+        super().__init__()
+        self.action = action
+        self.item = item
+        self.cfg = dict(cfg)
+        self._proc = None
+
+    def cancel(self):
+        if self._proc is not None and self._proc.poll() is None:
+            try:
+                self._proc.terminate()
+            except Exception:
+                pass
+
+    def run(self):
+        try:
+            ok, msg, reboot = execute_app_action(
+                self.action,
+                self.item,
+                self.cfg,
+                log_cb=self.log_line.emit,
+                pct_cb=self.progress.emit,
+                proc_cb=lambda p: setattr(self, "_proc", p),
+            )
+            self.finished_action.emit(ok, msg, reboot)
+        except Exception as exc:
+            self.log_line.emit(traceback.format_exc())
+            self.finished_action.emit(False, f"Error: {exc}", False)
+
+
+class UpdateCheckWorker(QThread):
+    log_line = pyqtSignal(str)
+    finished_check = pyqtSignal(list)
+
+    def run(self):
+        try:
+            items = check_all_updates(log_cb=self.log_line.emit)
+            self.finished_check.emit(items)
+        except Exception as exc:
+            self.log_line.emit(f"[!] Update check error: {exc}")
+            self.finished_check.emit([])
+
+
+class ApplyUpdatesWorker(QThread):
+    log_line = pyqtSignal(str)
+    progress = pyqtSignal(int)
+    finished_apply = pyqtSignal(bool, str, bool)
+
+    def __init__(self, mode: str, target_ref: str = ""):
+        super().__init__()
+        self.mode = mode
+        self.target_ref = target_ref
+        self._proc = None
+
+    def cancel(self):
+        if self._proc is not None and self._proc.poll() is None:
+            try:
+                self._proc.terminate()
+            except Exception:
+                pass
+
+    def run(self):
+        try:
+            ok, msg, reboot = apply_selected_updates(
+                self.mode,
+                target_ref=self.target_ref,
+                log_cb=self.log_line.emit,
+                pct_cb=self.progress.emit,
+                proc_cb=lambda p: setattr(self, "_proc", p),
+            )
+            self.finished_apply.emit(ok, msg, reboot)
+        except Exception as exc:
+            self.log_line.emit(traceback.format_exc())
+            self.finished_apply.emit(False, f"Update error: {exc}", False)
+
+
+class InstalledLoadWorker(QThread):
+    finished_load = pyqtSignal(list, list, list)
+
+    def __init__(self, native_filter: str = ""):
+        super().__init__()
+        self.native_filter = native_filter
+
+    def run(self):
+        ai = list_installed_appimages()
+        fp = list_installed_flatpaks()
+        native = list_installed_native(self.native_filter, limit=250)
+        self.finished_load.emit(ai, fp, native)
+
+
+class CatalogRefreshWorker(QThread):
+    finished_refresh = pyqtSignal(int, int)
+
+    def run(self):
+        hub = load_appimagehub_catalog(force_refresh=True)
+        am = load_am_catalog(force_refresh=True)
+        self.finished_refresh.emit(len(hub), len(am))
+
+
+class AppImageDiscoverWorker(QThread):
+    log_line = pyqtSignal(str)
+    finished_discover = pyqtSignal(dict)
+
+    def __init__(self, force_retry_local: bool = True, silent: bool = False):
+        super().__init__()
+        self.force_retry_local = force_retry_local
+        self.silent = silent
+
+    def run(self):
+        try:
+            res = discover_system_appimages(
+                force_retry_local=self.force_retry_local,
+                log_cb=self.log_line.emit,
+            )
+            res["silent"] = self.silent
+            self.finished_discover.emit(res)
+        except Exception as exc:
+            self.finished_discover.emit(
+                {"adopted": 0, "upgraded": 0, "already_tracked": 0, "unresolved": 0, "lines": [f"[!] Discovery error: {exc}"], "silent": self.silent}
+            )
+
+
+class AppImageAdoptWorker(QThread):
+    log_line = pyqtSignal(str)
+    finished_adopt = pyqtSignal(bool, str, str)
+
+    def __init__(self, path: str, source_spec: str = ""):
+        super().__init__()
+        self.path = path
+        self.source_spec = source_spec
+
+    def run(self):
+        try:
+            ok, msg = adopt_local_appimage(self.path, self.source_spec, log_cb=self.log_line.emit, auto_discover=True)
+            self.finished_adopt.emit(ok, msg, self.path)
+        except Exception as exc:
+            self.finished_adopt.emit(False, f"Adopt error: {exc}", self.path)
+
+
+# ==============================================================================
+# First-Run Theme Picker Dialog (System Theme vs ImagineOS Purple)
+# ==============================================================================
+class ThemeWelcomeDialog(QDialog):
+    def __init__(self, distro_name: str, parent=None):
+        super().__init__(parent)
+        self.setWindowTitle(f"Welcome to {__app_name__} — Choose Your Theme")
+        self.setMinimumWidth(500)
+        self.selected_theme = "system"
+
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(22, 20, 22, 18)
+        lay.setSpacing(12)
+
+        hdr = QLabel(f"Welcome to {__app_name__}")
+        hdr.setStyleSheet("font-size: 14.5pt; font-weight: 800;")
+        lay.addWidget(hdr)
+
+        sub = QLabel(
+            f"Running on <b>{distro_name}</b>. Would you like Chameleon to match your running desktop's "
+            "system theme, or use ImagineOS's signature dark-purple theme?<br/>"
+            "<i>You can switch themes anytime in Sources &amp; Settings.</i>"
+        )
+        sub.setTextFormat(Qt.TextFormat.RichText)
+        sub.setWordWrap(True)
+        lay.addWidget(sub)
+
+        self.combo = QComboBox()
+        self._keys = ["system", "imagineos_purple", "midnight_slate", "clean_light"]
+        for k in self._keys:
+            self.combo.addItem(THEME_LABELS[k], k)
+        lay.addWidget(self.combo)
+
+        btn_row = QHBoxLayout()
+        btn_row.addStretch()
+        btn_ok = QPushButton("Continue")
+        btn_ok.setProperty("primary", "true")
+        btn_ok.clicked.connect(self._confirm)
+        btn_row.addWidget(btn_ok)
+        lay.addLayout(btn_row)
+
+    def _confirm(self):
+        self.selected_theme = str(self.combo.currentData() or "system")
+        self.accept()
+
+
+# ==============================================================================
+# Community Repository Disclaimer Dialog (All 6 Linux Distro Families)
+# ==============================================================================
+class CommunityDisclaimerDialog(QDialog):
+    def __init__(self, parent=None, family: str | None = None):
+        super().__init__(parent)
+        d = get_distro_info()
+        self.family = family or d["family"]
+        self.is_arch = self.family == "arch"
+        aur_h = d.get("aur_helper") or "yay"
+
+        copy_map = {
+            "arch": (
+                f"AUR ({aur_h}) Community Packages — Important Disclaimer",
+                f"Unsupported Community Source — AUR (Arch User Repository via {aur_h})",
+                f"AUR packages are community-submitted PKGBUILDs built locally using <b>{aur_h}</b>.<br/><br/>"
+                "&bull; AUR packages are <b>NOT officially vetted or supported</b> by Arch, CachyOS, or ImagineOS.<br/>"
+                "&bull; Outdated or broken PKGBUILDs can cause build failures or dependency conflicts.<br/>"
+                "&bull; Prefer official repository packages (pacman), Flatpaks, or tracked AppImages whenever available.",
+                "Don't show this AUR disclaimer again (can be re-enabled in Sources && Settings)",
+            ),
+            "debian": (
+                "Pacstall Community Packages — Important Disclaimer",
+                "Unsupported Community Source — Pacstall (Debian / Ubuntu)",
+                "Pacstall installs community-maintained pacscripts (similar to the Arch AUR for Debian &amp; Ubuntu).<br/><br/>"
+                "&bull; Pacstall packages are <b>community-maintained and NOT officially supported</b> by Debian or Ubuntu.<br/>"
+                "&bull; Prefer official APT repositories, Flatpaks, or tracked AppImages whenever available.",
+                "Don't show this Pacstall disclaimer again (can be re-enabled in Sources && Settings)",
+            ),
+            "fedora": (
+                "Fedora COPR Community Repos — Important Disclaimer",
+                "Unsupported Community Source — Fedora COPR",
+                "COPR hosts third-party community RPM repositories built by individual contributors.<br/><br/>"
+                "&bull; COPR repos are <b>NOT officially reviewed or supported</b> by Fedora.<br/>"
+                "&bull; Prefer official Fedora repositories, Flatpaks, or tracked AppImages whenever available.",
+                "Don't show this COPR disclaimer again (can be re-enabled in Sources && Settings)",
+            ),
+            "gentoo": (
+                "Gentoo GURU Community Overlay — Important Disclaimer",
+                "Unsupported Community Source — Gentoo GURU Overlay",
+                "GURU is Gentoo's user-maintained community ebuild overlay.<br/><br/>"
+                "&bull; GURU ebuilds are <b>community-maintained and not covered</b> by Gentoo's official security team.<br/>"
+                "&bull; Prefer the official Gentoo Portage tree, Flatpaks, or tracked AppImages whenever available.",
+                "Don't show this GURU disclaimer again (can be re-enabled in Sources && Settings)",
+            ),
+            "slackware": (
+                "SlackBuilds.org (SBo) Community Scripts — Important Disclaimer",
+                "Unsupported Community Source — SlackBuilds.org (SBo)",
+                "SlackBuilds.org provides community build scripts compiled locally via sboinstall/sbopkg.<br/><br/>"
+                "&bull; SBo scripts are <b>third-party community builds</b> and not part of official Slackware.<br/>"
+                "&bull; Prefer official Slackware packages, Flatpaks, or tracked AppImages whenever available.",
+                "Don't show this SlackBuilds disclaimer again (can be re-enabled in Sources && Settings)",
+            ),
+            "opensuse": (
+                "OPI Community Repositories — Important Disclaimer",
+                "Unsupported Community Source — OPI (OBS Package Installer)",
+                "OPI searches and installs packages from third-party openSUSE Build Service (OBS) and "
+                "community <b>home:</b> repositories (similar to the Arch AUR).<br/><br/>"
+                "&bull; These packages are <b>NOT curated, tested, or officially supported</b> by ImagineOS.<br/>"
+                "&bull; Community repos can occasionally introduce dependency conflicts, broken upgrades, or system instability.<br/>"
+                "&bull; Prefer official openSUSE RPMs, Flatpaks, or tracked AppImages whenever available.",
+                "Don't show this OPI disclaimer again (can be re-enabled in Sources && Settings)",
+            ),
+        }
+        win_title, hdr_txt, body_txt, chk_txt = copy_map.get(self.family, copy_map["opensuse"])
+
+        self.setWindowTitle(win_title)
+        self.setMinimumWidth(540)
+        self.dont_show_again = False
+
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(20, 20, 20, 18)
+        layout.setSpacing(12)
+
+        banner = QFrame()
+        banner.setStyleSheet(
+            "background-color: #451a03; border: 1px solid #f59e0b; border-radius: 10px; padding: 12px;"
+        )
+        bl = QVBoxLayout(banner)
+
+        title = QLabel(hdr_txt)
+        title.setWordWrap(True)
+        title.setStyleSheet("font-size: 11.2pt; font-weight: 700; color: #fde68a; border: none;")
+        bl.addWidget(title)
+
+        body = QLabel(body_txt)
+        body.setTextFormat(Qt.TextFormat.RichText)
+        body.setWordWrap(True)
+        body.setStyleSheet("color: #fef3c7; border: none; margin-top: 4px;")
+        bl.addWidget(body)
+        layout.addWidget(banner)
+
+        if self.family == "opensuse" and is_immutable_system():
+            imm_note = QLabel(
+                "Immutable Safety Note: On ImagineOS Immutable, OPI installs into a separate atomic "
+                "Btrfs snapshot so you can roll back cleanly with 'imos rollback' if anything breaks."
+            )
+            imm_note.setWordWrap(True)
+            imm_note.setStyleSheet(
+                "background: #064e3b; border: 1px solid #34d399; border-radius: 6px; "
+                "padding: 8px 10px; color: #a7f3d0; font-size: 9pt;"
+            )
+            layout.addWidget(imm_note)
+
+        self.chk_dismiss = QCheckBox(chk_txt)
+        layout.addWidget(self.chk_dismiss)
+
+        btn_row = QHBoxLayout()
+        btn_row.addStretch()
+        btn_cancel = QPushButton("Cancel")
+        btn_cancel.clicked.connect(self.reject)
+        btn_ok = QPushButton("I Understand — Continue")
+        btn_ok.setProperty("primary", "true")
+        btn_ok.clicked.connect(self._accept)
+        btn_row.addWidget(btn_cancel)
+        btn_row.addWidget(btn_ok)
+        layout.addLayout(btn_row)
+
+    def _accept(self):
+        self.dont_show_again = self.chk_dismiss.isChecked()
+        self.accept()
+
+
+OpiDisclaimerDialog = CommunityDisclaimerDialog
+
+
+class ElidedLabel(QLabel):
+    """Single-line QLabel that dynamically elides with '…' so text never slices mid-character."""
+
+    def __init__(self, text: str = "", parent=None):
+        super().__init__(text, parent)
+        self._full_text = text
+        self.setMinimumWidth(0)
+        self.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+
+    def setText(self, text: str) -> None:
+        self._full_text = text
+        super().setText(text)
+        self._apply_elide()
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        self._apply_elide()
+
+    def _apply_elide(self) -> None:
+        w = max(40, self.width() - 2)
+        fm = QFontMetrics(self.font())
+        elided = fm.elidedText(self._full_text, Qt.TextElideMode.ElideRight, w)
+        super().setText(elided)
+
+
+# ==============================================================================
+# macOS App Store Unified App Tile (Source-Agnostic Card with Ratings & Pill)
+# ==============================================================================
+class StoreAppTile(QFrame):
+    clicked_detail = pyqtSignal(object)
+    action_requested = pyqtSignal(str, object)
+
+    def __init__(self, item: AppItem, parent=None):
+        super().__init__(parent)
+        self.item = item
+        self.setObjectName("StoreTile")
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.setMinimumWidth(0)
+        self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+
+        lay = QHBoxLayout(self)
+        lay.setContentsMargins(12, 11, 12, 11)
+        lay.setSpacing(11)
+
+        # 52x52 Squircle App Icon
+        self.icon_lbl = QLabel()
+        self.icon_lbl.setFixedSize(52, 52)
+        self.icon_lbl.setPixmap(resolve_initial_pixmap(item, 52, 12))
+        self.icon_lbl.setStyleSheet("background: transparent; border: none;")
+        lay.addWidget(self.icon_lbl, 0, Qt.AlignmentFlag.AlignTop)
+
+        # Middle: Title, Tagline, Rating + Downloads + Source Pill
+        mid = QVBoxLayout()
+        mid.setSpacing(3)
+
+        title_row = QHBoxLayout()
+        title_row.setSpacing(5)
+        name_txt = item.name if len(item.name) <= 24 else (item.name[:23] + "…")
+        t_lbl = QLabel(name_txt)
+        t_lbl.setMinimumWidth(0)
+        t_lbl.setSizePolicy(QSizePolicy.Policy.Maximum, QSizePolicy.Policy.Preferred)
+        t_lbl.setStyleSheet("font-size: 10.4pt; font-weight: 700; color: #f8f5ff; background: transparent; border: none;")
+        title_row.addWidget(t_lbl)
+        if item.verified:
+            v_lbl = QLabel("✓")
+            v_lbl.setToolTip("Verified publisher / official repository")
+            v_lbl.setStyleSheet(
+                "background: #1d4ed8; color: #ffffff; border-radius: 7px; font-size: 7.5pt; "
+                "font-weight: 700; padding: 0px 4px; border: none;"
+            )
+            title_row.addWidget(v_lbl)
+        title_row.addStretch()
+        mid.addLayout(title_row)
+
+        raw_sub = item.summary or item.developer or item.source_label
+        s_lbl = ElidedLabel(raw_sub)
+        s_lbl.setToolTip(raw_sub)
+        s_lbl.setStyleSheet("font-size: 8.6pt; color: #a6adc8; background: transparent; border: none;")
+        mid.addWidget(s_lbl)
+
+        # Metadata row: Star rating · Downloads/Popularity · Source Pill
+        meta_row = QHBoxLayout()
+        meta_row.setSpacing(6)
+        meta_row.setContentsMargins(0, 2, 0, 0)
+
+        if item.rating > 0:
+            r_lbl = QLabel(f"★ {item.rating:.1f}")
+            r_lbl.setToolTip("Popularity rating derived from online install/star/vote metrics")
+            r_lbl.setStyleSheet("color: #fbbf24; font-size: 8.2pt; font-weight: 700; background: transparent; border: none;")
+            meta_row.addWidget(r_lbl)
+
+        if item.downloads_label:
+            d_lbl = QLabel(item.downloads_label)
+            d_lbl.setStyleSheet("color: #9399b2; font-size: 8pt; background: transparent; border: none;")
+            meta_row.addWidget(d_lbl)
+
+        meta_row.addWidget(make_source_pill(item.source_type))
+        if item.alternates:
+            alt_lbl = QLabel(f"+{len(item.alternates)}")
+            alt_lbl.setToolTip("Available in additional package formats — click card to switch source")
+            alt_lbl.setStyleSheet(
+                "color: #c084fc; font-size: 7.8pt; font-weight: 700; background: transparent; border: none;"
+            )
+            meta_row.addWidget(alt_lbl)
+        meta_row.addStretch()
+        mid.addLayout(meta_row)
+
+        lay.addLayout(mid, 1)
+
+        # Right: macOS App Store GET / OPEN pill button
+        right_col = QVBoxLayout()
+        right_col.setAlignment(Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignRight)
+        right_col.setSpacing(3)
+
+        if item.installed:
+            btn = QPushButton("OPEN" if item.source_type == "appimage" else "INSTALLED")
+            btn.setProperty("pill", "installed")
+            btn.clicked.connect(
+                lambda: self.action_requested.emit(
+                    "launch" if item.source_type == "appimage" else "details", self.item
+                )
+            )
+        else:
+            btn = QPushButton("GET")
+            btn.setProperty("pill", "get")
+            btn.clicked.connect(lambda: self.action_requested.emit("install", self.item))
+        btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        right_col.addWidget(btn)
+
+        if item.version and item.version not in ("Latest", "Latest Release", "GitHub Latest"):
+            v_short = item.version[:12] + ("…" if len(item.version) > 12 else "")
+            vl = QLabel(v_short)
+            vl.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            vl.setStyleSheet("color: #6c7086; font-size: 7.4pt; background: transparent; border: none;")
+            right_col.addWidget(vl)
+
+        lay.addLayout(right_col)
+
+    def set_icon_from_file(self, path: str) -> None:
+        pm = QPixmap(path)
+        if not pm.isNull():
+            self.icon_lbl.setPixmap(make_squircle_pixmap(pm, 52, 12))
+
+    def mousePressEvent(self, event):
+        if event.button() == Qt.MouseButton.LeftButton:
+            self.clicked_detail.emit(self.item)
+        super().mousePressEvent(event)
+
+
+# ==============================================================================
+# Main Window (macOS App Store Architecture)
+# ==============================================================================
+class ChameleonMainWindow(QMainWindow):
+    def __init__(self, initial_tab: int = 0):
+        super().__init__()
+        self.cfg = load_config()
+        self.distro = get_distro_info()
+        self.is_arch = self.distro["family"] == "arch"
+        self.native_type = self.distro["native_type"]
+        self.community_type = self.distro["community_type"]
+
+        self._workers: list[QThread] = []
+        self._active_worker = None
+        self._section_cache: dict[str, dict[str, list[AppItem]]] = {}
+        self._icon_targets: dict[str, list[StoreAppTile]] = {}
+        self._detail_icon_label: QLabel | None = None
+        self._detail_icon_url: str = ""
+        self._detail_shot_labels: dict[str, QLabel] = {}
+        self._spotlight_icon_label: QLabel | None = None
+        self._spotlight_icon_url: str = ""
+        self._prev_page_idx: int = 0
+        self._current_detail_item: AppItem | None = None
+        self._search_results: list[AppItem] = []
+        self._pending_updates: list[UpdateItem] = []
+        self._installed_cache: tuple[list[AppItem], list[AppItem], list[AppItem]] = ([], [], [])
+
+        self.setWindowTitle(f"{__app_name__} — Unified App Store & Updater")
+        self.setWindowIcon(find_app_icon())
+        self.resize(1220, 800)
+        self.setMinimumSize(920, 620)
+
+        root = QWidget()
+        root_lay = QVBoxLayout(root)
+        root_lay.setContentsMargins(0, 0, 0, 0)
+        root_lay.setSpacing(0)
+
+        body = QWidget()
+        blay = QHBoxLayout(body)
+        blay.setContentsMargins(0, 0, 0, 0)
+        blay.setSpacing(0)
+
+        # ---- Left macOS App Store Sidebar ----
+        sidebar = QWidget()
+        sidebar.setObjectName("Sidebar")
+        sidebar.setFixedWidth(235)
+        slay = QVBoxLayout(sidebar)
+        slay.setContentsMargins(12, 16, 12, 14)
+        slay.setSpacing(8)
+
+        # Brand Header inside Sidebar
+        brand_row = QHBoxLayout()
+        brand_row.setSpacing(9)
+        ico = QLabel()
+        ico.setPixmap(find_app_icon().pixmap(32, 32))
+        brand_row.addWidget(ico)
+        b_col = QVBoxLayout()
+        b_col.setSpacing(0)
+        b_title = QLabel("Chameleon")
+        b_title.setStyleSheet("font-size: 12.5pt; font-weight: 800; color: #f5f3ff;")
+        b_sub = QLabel("Unified App Store")
+        b_sub.setStyleSheet("font-size: 8pt; color: #a855f7; font-weight: 600;")
+        b_col.addWidget(b_title)
+        b_col.addWidget(b_sub)
+        brand_row.addLayout(b_col)
+        brand_row.addStretch()
+        slay.addLayout(brand_row)
+
+        # Search input pinned at top of sidebar (classic macOS App Store!)
+        self.search_input = QLineEdit()
+        self.search_input.setObjectName("SidebarSearch")
+        self.search_input.setPlaceholderText("Search apps, repo, URL…")
+        self.search_input.returnPressed.connect(self._run_search)
+        slay.addWidget(self.search_input)
+        slay.addSpacing(4)
+
+        # Navigation items (styled dynamically via themes.py!)
+        self.nav_buttons: dict[str, QPushButton] = {}
+
+        store_nav = [
+            ("discover", "✦  Discover"),
+            ("create", "✎  Create"),
+            ("play", "▶  Play"),
+            ("work", "◈  Work && Web"),
+            ("develop", "⌘  Develop"),
+        ]
+        for key, label in store_nav:
+            b = QPushButton(label)
+            b.setProperty("nav", "true")
+            b.clicked.connect(lambda _c=False, k=key: self._open_nav(k))
+            slay.addWidget(b)
+            self.nav_buttons[key] = b
+
+        sep = QFrame()
+        sep.setFrameShape(QFrame.Shape.HLine)
+        sep.setStyleSheet("background-color: #2c2745; max-height: 1px; margin: 6px 4px;")
+        slay.addWidget(sep)
+
+        mgmt_nav = [
+            ("updates", "↻  Updates"),
+            ("installed", "✓  My Apps"),
+            ("sources", "⚙  Sources && Settings"),
+        ]
+        for key, label in mgmt_nav:
+            b = QPushButton(label)
+            b.setProperty("nav", "true")
+            b.clicked.connect(lambda _c=False, k=key: self._open_nav(k))
+            slay.addWidget(b)
+            self.nav_buttons[key] = b
+
+        slay.addStretch()
+
+        # Bottom Distro & Quick Actions Footer Card
+        sys_card = QFrame()
+        sys_card.setObjectName("SysCard")
+        scl = QVBoxLayout(sys_card)
+        scl.setSpacing(6)
+        dist_lbl = QLabel(self.distro["pretty_name"])
+        dist_lbl.setStyleSheet("font-size: 9.2pt; font-weight: 700; border: none; background: transparent;")
+        scl.addWidget(dist_lbl)
+        ed_lbl = QLabel(f"{self.distro['native_label']} + {self.distro['community_label']} · Flatpak · AppImage")
+        ed_lbl.setWordWrap(True)
+        ed_lbl.setStyleSheet("font-size: 7.8pt; opacity: 0.78; border: none; background: transparent;")
+        scl.addWidget(ed_lbl)
+
+        btn_adopt_sb = QPushButton("+ Adopt AppImage")
+        btn_adopt_sb.setStyleSheet("font-size: 8.4pt; padding: 5px 8px;")
+        btn_adopt_sb.clicked.connect(self._adopt_appimage_dialog)
+        scl.addWidget(btn_adopt_sb)
+
+        if self.distro.get("is_imagineos"):
+            btn_su = QPushButton("Open System Updater")
+            btn_su.setStyleSheet("font-size: 8.4pt; padding: 5px 8px;")
+            btn_su.clicked.connect(self._launch_system_updater)
+            scl.addWidget(btn_su)
+        slay.addWidget(sys_card)
+
+        blay.addWidget(sidebar)
+
+        # ---- Main Stacked Views ----
+        # 0: Storefront (Discover/Create/Play/Work/Develop)
+        # 1: Search Results
+        # 2: App Detail Sheet
+        # 3: Updates
+        # 4: Installed (My Apps)
+        # 5: Sources & Settings
+        self.stack = QStackedWidget()
+        self.stack.addWidget(self._build_storefront_page())  # 0
+        self.stack.addWidget(self._build_search_page())      # 1
+        self.stack.addWidget(self._build_detail_page())      # 2
+        self.stack.addWidget(self._build_updates_page())     # 3
+        self.stack.addWidget(self._build_installed_page())   # 4
+        self.stack.addWidget(self._build_sources_page())     # 5
+        blay.addWidget(self.stack, 1)
+
+        root_lay.addWidget(body, 1)
+
+        # ---- Bottom Collapsible Activity / Console Bar ----
+        drawer = QFrame()
+        drawer.setStyleSheet("background-color: #151324; border-top: 1px solid #2b2744;")
+        dlay = QVBoxLayout(drawer)
+        dlay.setContentsMargins(14, 7, 14, 7)
+        dlay.setSpacing(6)
+
+        status_row = QHBoxLayout()
+        self.status_lbl = QLabel(f"Ready — {get_edition_summary()}")
+        self.status_lbl.setStyleSheet("color: #d8b4fe; font-weight: 600; font-size: 9pt;")
+        status_row.addWidget(self.status_lbl, 1)
+
+        self.progress_bar = QProgressBar()
+        self.progress_bar.setFixedWidth(200)
+        self.progress_bar.setValue(0)
+        self.progress_bar.hide()
+        status_row.addWidget(self.progress_bar)
+
+        self.btn_cancel = QPushButton("Cancel")
+        self.btn_cancel.setProperty("danger", "true")
+        self.btn_cancel.hide()
+        self.btn_cancel.clicked.connect(self._cancel_active_worker)
+        status_row.addWidget(self.btn_cancel)
+
+        self.btn_toggle_log = QPushButton("Show Console")
+        self.btn_toggle_log.setStyleSheet("font-size: 8.5pt; padding: 4px 10px;")
+        self.btn_toggle_log.clicked.connect(self._toggle_console)
+        status_row.addWidget(self.btn_toggle_log)
+        dlay.addLayout(status_row)
+
+        self.console = QPlainTextEdit()
+        self.console.setReadOnly(True)
+        self.console.setFixedHeight(140)
+        self.console.hide()
+        dlay.addWidget(self.console)
+
+        root_lay.addWidget(drawer)
+        self.setCentralWidget(root)
+
+        # Open requested initial view
+        tab_map = {0: "discover", 1: "updates", 2: "installed", 3: "sources"}
+        self._open_nav(tab_map.get(initial_tab, "discover"))
+
+        # Quietly auto-discover any existing AppImages on the system & attach repos in the background
+        QTimer.singleShot(2500, self._background_appimage_discover)
+
+    def _community_cfg_keys(self) -> tuple[str, str]:
+        ct = self.community_type
+        return (f"{ct}_disclaimer_dismissed", f"{ct}_search_enabled")
+
+    # ------------------------------------------------------------------
+    # Page 0: Storefront (Discover / Create / Play / Work / Develop)
+    # ------------------------------------------------------------------
+    def _build_storefront_page(self) -> QWidget:
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.store_inner = QWidget()
+        self.store_inner.setObjectName("ScrollCanvas")
+        self.store_layout = QVBoxLayout(self.store_inner)
+        self.store_layout.setContentsMargins(24, 20, 24, 24)
+        self.store_layout.setSpacing(18)
+        scroll.setWidget(self.store_inner)
+        return scroll
+
+    def _load_storefront(self, section: str):
+        self._icon_targets.clear()
+        if section in self._section_cache:
+            self._render_storefront(section, self._section_cache[section])
+            return
+        self._clear_layout(self.store_layout)
+        self._add_hero_or_section_header(section)
+        loading = QLabel("Loading live apps, icons & popularity ratings…")
+        loading.setStyleSheet("color: #a6adc8; padding: 18px 4px; font-size: 10pt;")
+        self.store_layout.addWidget(loading)
+        self.store_layout.addStretch()
+
+        self.progress_bar.setRange(0, 0)
+        self.progress_bar.show()
+        w = StorefrontWorker(section)
+        w.finished_section.connect(self._on_storefront_loaded)
+        self._track_worker(w)
+        w.start()
+
+    def _on_storefront_loaded(self, section: str, shelves: dict):
+        self.progress_bar.setRange(0, 100)
+        self.progress_bar.hide()
+        self._section_cache[section] = shelves
+        if self.stack.currentIndex() == 0:
+            self._render_storefront(section, shelves)
+
+    def _add_hero_or_section_header(self, section: str, spotlight: AppItem | None = None):
+        if section == "discover":
+            hero = QFrame()
+            hero.setObjectName("HeroBanner")
+            hl = QHBoxLayout(hero)
+            hl.setContentsMargins(24, 22, 24, 22)
+            hl.setSpacing(20)
+
+            left = QVBoxLayout()
+            left.setSpacing(6)
+            eye = QLabel("FEATURED  ·  UNIFIED LINUX APP STORE")
+            eye.setStyleSheet("color: #ddd6fe; font-size: 8pt; font-weight: 800; letter-spacing: 1.5px; border: none; background: transparent;")
+            left.addWidget(eye)
+            h1 = QLabel("Every App. Every Format. One Store.")
+            h1.setStyleSheet("color: #ffffff; font-size: 18pt; font-weight: 800; border: none; background: transparent;")
+            left.addWidget(h1)
+            native_name = self.distro["native_label"]
+            comm_name = self.distro["community_label"]
+            sub = QLabel(
+                f"Discover, install, and keep apps up to date across <b>{native_name}</b>, <b>Flatpak</b>, "
+                f"<b>AppImages</b>, and <b>{comm_name}</b> — with live ratings, downloads, and clear source labels."
+            )
+            sub.setTextFormat(Qt.TextFormat.RichText)
+            sub.setWordWrap(True)
+            sub.setStyleSheet("color: #ede9fe; font-size: 9.6pt; border: none; background: transparent;")
+            left.addWidget(sub)
+
+            quick_row = QHBoxLayout()
+            quick_row.setSpacing(8)
+            for lbl, q in (("Browse Gaming", "steam"), ("Creative Apps", "blender"), ("Browsers", "firefox"), ("AppImages", "appimage")):
+                qb = QPushButton(lbl)
+                qb.setProperty("hero", "true")
+                qb.setCursor(Qt.CursorShape.PointingHandCursor)
+                qb.clicked.connect(lambda _c=False, query=q: self._quick_search(query))
+                quick_row.addWidget(qb)
+            quick_row.addStretch()
+            left.addLayout(quick_row)
+            hl.addLayout(left, 1)
+
+            if spotlight:
+                spot = QFrame()
+                spot.setFixedWidth(250)
+                spot.setStyleSheet(
+                    "background: rgba(17, 16, 29, 0.72); border: 1px solid rgba(221,214,254,0.32); border-radius: 14px;"
+                )
+                sl = QVBoxLayout(spot)
+                sl.setContentsMargins(14, 12, 14, 12)
+                sl.setSpacing(6)
+                sp_tag = QLabel("TOP PICK TODAY")
+                sp_tag.setStyleSheet("color: #a7f3d0; font-size: 7.5pt; font-weight: 800; border: none; background: transparent;")
+                sl.addWidget(sp_tag)
+                sp_row = QHBoxLayout()
+                sp_ico = QLabel()
+                sp_ico.setFixedSize(44, 44)
+                sp_ico.setPixmap(resolve_initial_pixmap(spotlight, 44, 10))
+                sp_ico.setStyleSheet("border: none; background: transparent;")
+                self._spotlight_icon_label = sp_ico
+                self._spotlight_icon_url = spotlight.icon_url
+                sp_row.addWidget(sp_ico)
+                sp_col = QVBoxLayout()
+                sp_nm = QLabel(spotlight.name)
+                sp_nm.setStyleSheet("color: #ffffff; font-weight: 700; font-size: 10.5pt; border: none; background: transparent;")
+                sp_mt = QLabel(f"★ {spotlight.rating:.1f}  ·  {spotlight.downloads_label}")
+                sp_mt.setStyleSheet("color: #fbbf24; font-size: 8.2pt; font-weight: 600; border: none; background: transparent;")
+                sp_col.addWidget(sp_nm)
+                sp_col.addWidget(sp_mt)
+                sp_row.addLayout(sp_col, 1)
+                sl.addLayout(sp_row)
+                sp_btn = QPushButton("View App")
+                sp_btn.setProperty("pill", "get")
+                sp_btn.clicked.connect(lambda: self._open_detail(spotlight))
+                sl.addWidget(sp_btn, alignment=Qt.AlignmentFlag.AlignRight)
+                hl.addWidget(spot)
+
+            self.store_layout.addWidget(hero)
+        else:
+            titles = {
+                "create": ("Create", "Design, 3D modeling, video editing, music & publishing apps."),
+                "play": ("Play", "Gaming platforms, launchers, emulators & performance overlays."),
+                "work": ("Work & Web", "Browsers, office suites, note-taking, email & communication."),
+                "develop": ("Develop", "Editors, IDEs, containers, terminals & system utilities."),
+            }
+            t, sub = titles.get(section, (section.title(), ""))
+            hdr_box = QWidget()
+            hdr_box.setStyleSheet("background: transparent;")
+            hbl = QVBoxLayout(hdr_box)
+            hbl.setContentsMargins(0, 0, 0, 2)
+            hbl.setSpacing(4)
+            hdr = QLabel(t)
+            hdr.setStyleSheet("font-size: 20pt; font-weight: 800; color: #f5f3ff; background: transparent;")
+            hbl.addWidget(hdr)
+            if sub:
+                sl = QLabel(sub)
+                sl.setWordWrap(True)
+                sl.setStyleSheet("color: #a6adc8; font-size: 10pt; background: transparent;")
+                hbl.addWidget(sl)
+            self.store_layout.addWidget(hdr_box)
+
+    def _render_storefront(self, section: str, shelves: dict[str, list[AppItem]]):
+        self._clear_layout(self.store_layout)
+        self._icon_targets.clear()
+        self._spotlight_icon_label = None
+        self._spotlight_icon_url = ""
+        first_list = next(iter(shelves.values()), []) if shelves else []
+        spotlight = first_list[0] if first_list else None
+        self._add_hero_or_section_header(section, spotlight=spotlight)
+
+        icon_urls: list[str] = []
+        if not shelves or all(len(v) == 0 for v in shelves.values()):
+            empty = QLabel(
+                "Offline or catalog temporarily unreachable — use the Search box on the left to search "
+                "your local repositories, installed Flatpaks, or paste a GitHub owner/repo!"
+            )
+            empty.setWordWrap(True)
+            empty.setStyleSheet("color: #a6adc8; padding: 20px 0;")
+            self.store_layout.addWidget(empty)
+            self.store_layout.addStretch()
+            return
+
+        for shelf_title, items in shelves.items():
+            if not items:
+                continue
+            sh_lbl = QLabel(shelf_title)
+            sh_lbl.setStyleSheet("font-size: 13pt; font-weight: 700; color: #f3e8ff; margin-top: 4px;")
+            self.store_layout.addWidget(sh_lbl)
+
+            grid_w = QWidget()
+            grid_w.setStyleSheet("background: transparent;")
+            grid = QGridLayout(grid_w)
+            grid.setContentsMargins(0, 0, 0, 0)
+            grid.setHorizontalSpacing(12)
+            grid.setVerticalSpacing(10)
+            grid.setColumnStretch(0, 1)
+            grid.setColumnStretch(1, 1)
+
+            for idx, it in enumerate(items):
+                tile = StoreAppTile(it)
+                tile.clicked_detail.connect(self._open_detail)
+                tile.action_requested.connect(self._handle_card_action)
+                grid.addWidget(tile, idx // 2, idx % 2)
+                if it.icon_url:
+                    icon_urls.append(it.icon_url)
+                    self._icon_targets.setdefault(it.icon_url, []).append(tile)
+
+            self.store_layout.addWidget(grid_w)
+
+        self.store_layout.addStretch()
+        self._start_icon_fetch(icon_urls)
+
+    # ------------------------------------------------------------------
+    # Page 1: Unified Search Results (macOS App Store Grid + Source Chips)
+    # ------------------------------------------------------------------
+    def _build_search_page(self) -> QWidget:
+        page = QWidget()
+        lay = QVBoxLayout(page)
+        lay.setContentsMargins(24, 18, 24, 14)
+        lay.setSpacing(12)
+
+        hdr_row = QHBoxLayout()
+        self.search_title_lbl = QLabel("Search Results")
+        self.search_title_lbl.setStyleSheet("font-size: 17pt; font-weight: 800; color: #f5f3ff;")
+        hdr_row.addWidget(self.search_title_lbl)
+        hdr_row.addStretch()
+        self.search_count_lbl = QLabel("")
+        self.search_count_lbl.setStyleSheet("color: #9399b2; font-size: 9.2pt;")
+        hdr_row.addWidget(self.search_count_lbl)
+        lay.addLayout(hdr_row)
+
+        # Source filter chips (clear labeling while keeping tiles uniform!)
+        chip_row = QHBoxLayout()
+        chip_row.setSpacing(8)
+        lbl_f = QLabel("Filter Sources:")
+        lbl_f.setStyleSheet("color: #a6adc8; font-weight: 600; font-size: 9pt;")
+        chip_row.addWidget(lbl_f)
+
+        _, comm_en_key = self._community_cfg_keys()
+        comm_enabled = bool(self.cfg.get(comm_en_key, False))
+
+        self.source_chips: dict[str, QPushButton] = {}
+        chip_defs = [
+            (self.native_type, self.distro["native_label"], True, "true"),
+            ("flatpak", "Flatpak", True, "true"),
+            ("appimage", "AppImage", True, "true"),
+            (self.community_type, self.distro["community_label"], comm_enabled, "community"),
+        ]
+        for key, text, initial_checked, chip_style in chip_defs:
+            btn = QPushButton(text)
+            btn.setCheckable(True)
+            btn.setChecked(initial_checked)
+            btn.setProperty("chip", chip_style)
+            btn.setProperty("checked", "true" if initial_checked else "false")
+            btn.clicked.connect(lambda checked, k=key: self._on_source_chip_toggled(k, checked))
+            chip_row.addWidget(btn)
+            self.source_chips[key] = btn
+        chip_row.addStretch()
+        lay.addLayout(chip_row)
+
+        self.opi_banner = QFrame()
+        self.opi_banner.setStyleSheet(
+            "background-color: #361d09; border: 1px solid #d97706; border-radius: 8px; padding: 6px 10px;"
+        )
+        obl = QHBoxLayout(self.opi_banner)
+        obl.setContentsMargins(6, 2, 6, 2)
+        warn_msg = (
+            f"AUR Community Search Enabled ({self.distro['aur_helper']}) — User-submitted PKGBUILDs are unsupported and can cause conflicts."
+            if self.is_arch
+            else "OPI Community Search Enabled — OBS/home: packages are community-maintained and unsupported by ImagineOS."
+        )
+        opi_txt = QLabel(warn_msg)
+        opi_txt.setStyleSheet("color: #fde68a; font-size: 8.6pt; border: none;")
+        obl.addWidget(opi_txt, 1)
+        self.opi_banner.setVisible(comm_enabled)
+        lay.addWidget(self.opi_banner)
+
+        self.results_scroll = QScrollArea()
+        self.results_scroll.setWidgetResizable(True)
+        self.results_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.results_inner = QWidget()
+        self.results_inner.setObjectName("ScrollCanvas")
+        self.results_layout = QVBoxLayout(self.results_inner)
+        self.results_layout.setContentsMargins(0, 4, 4, 12)
+        self.results_layout.setSpacing(10)
+        self.results_scroll.setWidget(self.results_inner)
+        lay.addWidget(self.results_scroll, 1)
+        return page
+
+    # ------------------------------------------------------------------
+    # Page 2: macOS App Store App Detail Sheet
+    # ------------------------------------------------------------------
+    def _build_detail_page(self) -> QWidget:
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.detail_inner = QWidget()
+        self.detail_inner.setObjectName("ScrollCanvas")
+        self.detail_layout = QVBoxLayout(self.detail_inner)
+        self.detail_layout.setContentsMargins(26, 18, 26, 24)
+        self.detail_layout.setSpacing(16)
+        scroll.setWidget(self.detail_inner)
+        return scroll
+
+    def _open_detail(self, item: AppItem):
+        if self.stack.currentIndex() != 2:
+            self._prev_page_idx = self.stack.currentIndex()
+        self._current_detail_item = item
+        self._render_detail_view(item)
+        self.stack.setCurrentIndex(2)
+
+        w = DetailEnrichWorker(item)
+        w.finished_detail.connect(self._on_detail_enriched)
+        self._track_worker(w)
+        w.start()
+
+    def _on_detail_enriched(self, enriched: AppItem):
+        if self._current_detail_item and self._current_detail_item.id == enriched.id:
+            self._current_detail_item = enriched
+            self._render_detail_view(enriched)
+
+    def _render_detail_view(self, item: AppItem):
+        self._clear_layout(self.detail_layout)
+        self._detail_shot_labels.clear()
+
+        top_bar = QHBoxLayout()
+        btn_back = QPushButton("← Back")
+        btn_back.clicked.connect(lambda: self.stack.setCurrentIndex(self._prev_page_idx))
+        top_bar.addWidget(btn_back)
+        top_bar.addStretch()
+        self.detail_layout.addLayout(top_bar)
+
+        # Header Card (macOS App Store large icon + title + developer + GET pill)
+        hdr_card = QFrame()
+        hdr_card.setObjectName("DetailCard")
+        hl = QHBoxLayout(hdr_card)
+        hl.setContentsMargins(22, 20, 22, 20)
+        hl.setSpacing(18)
+
+        self._detail_icon_label = QLabel()
+        self._detail_icon_label.setFixedSize(88, 88)
+        self._detail_icon_label.setPixmap(resolve_initial_pixmap(item, 88, 18))
+        self._detail_icon_label.setStyleSheet("background: transparent; border: none;")
+        self._detail_icon_url = item.icon_url
+        hl.addWidget(self._detail_icon_label)
+
+        mid = QVBoxLayout()
+        mid.setSpacing(5)
+        nm_row = QHBoxLayout()
+        nm = QLabel(item.name)
+        nm.setStyleSheet("font-size: 18pt; font-weight: 800; color: #ffffff; background: transparent; border: none;")
+        nm_row.addWidget(nm)
+        if item.verified:
+            vb = QLabel("✓ Verified")
+            vb.setFixedHeight(22)
+            vb.setStyleSheet(
+                "background: #1d4ed8; color: #ffffff; border-radius: 11px; padding: 0px 10px; "
+                "font-size: 8.2pt; font-weight: 700; border: none;"
+            )
+            nm_row.addWidget(vb, 0, Qt.AlignmentFlag.AlignVCenter)
+        nm_row.addStretch()
+        mid.addLayout(nm_row)
+
+        dev_txt = item.developer or item.repo_or_remote or item.source_label
+        dev_lbl = QLabel(dev_txt)
+        dev_lbl.setStyleSheet("color: #c084fc; font-size: 10pt; font-weight: 600; background: transparent; border: none;")
+        mid.addWidget(dev_lbl)
+
+        sub_lbl = QLabel(item.summary)
+        sub_lbl.setWordWrap(True)
+        sub_lbl.setStyleSheet("color: #bac2de; font-size: 9.6pt; background: transparent; border: none;")
+        mid.addWidget(sub_lbl)
+
+        act_row = QHBoxLayout()
+        act_row.setSpacing(10)
+        act_row.setContentsMargins(0, 6, 0, 0)
+        if item.installed:
+            if item.source_type == "appimage":
+                btn_run = QPushButton("OPEN")
+                btn_run.setProperty("pill", "installed")
+                btn_run.clicked.connect(lambda: self._handle_card_action("launch", item))
+                act_row.addWidget(btn_run)
+
+                if item.extra.get("source_type") == "local":
+                    btn_auto = QPushButton("Auto-Detect Repo")
+                    btn_auto.setProperty("primary", "true")
+                    btn_auto.clicked.connect(self._scan_appimages)
+                    act_row.addWidget(btn_auto)
+
+                btn_src = QPushButton("Set Update URL (Advanced)")
+                btn_src.clicked.connect(lambda: self._handle_card_action("set_source", item))
+                act_row.addWidget(btn_src)
+
+            btn_rm = QPushButton("Uninstall")
+            btn_rm.setProperty("danger", "true")
+            btn_rm.clicked.connect(lambda: self._handle_card_action("remove", item))
+            act_row.addWidget(btn_rm)
+        else:
+            btn_get = QPushButton("GET  ·  Install")
+            btn_get.setProperty("primary", "true")
+            btn_get.setStyleSheet("border-radius: 16px; padding: 7px 22px; font-size: 10pt; font-weight: 700;")
+            btn_get.clicked.connect(lambda: self._handle_card_action("install", item))
+            act_row.addWidget(btn_get)
+
+        if item.homepage_url:
+            btn_web = QPushButton("Website / Repo")
+            btn_web.clicked.connect(lambda: QDesktopServices.openUrl(QUrl(item.homepage_url)))
+            act_row.addWidget(btn_web)
+        act_row.addStretch()
+        mid.addLayout(act_row)
+        hl.addLayout(mid, 1)
+        self.detail_layout.addWidget(hdr_card)
+
+        # Cross-source format switcher (if same app exists in multiple formats!)
+        if item.alternates:
+            alt_card = QFrame()
+            alt_card.setObjectName("DetailCard")
+            al = QHBoxLayout(alt_card)
+            al.setContentsMargins(16, 10, 16, 10)
+            al.setSpacing(8)
+            al_lbl = QLabel("Switch Package Format:")
+            al_lbl.setStyleSheet("color: #a6adc8; font-weight: 600; border: none; background: transparent;")
+            al.addWidget(al_lbl)
+            def _fmt_btn_label(app_obj: AppItem, active: bool = False) -> str:
+                sub_tag = app_obj.repo_or_remote or app_obj.version
+                if len(sub_tag) > 18:
+                    sub_tag = sub_tag[:17] + "…"
+                return f"{app_obj.badge_meta['label']} · {sub_tag}" + (" ✓" if active else "")
+
+            cur_btn = QPushButton(_fmt_btn_label(item, active=True))
+            cur_btn.setProperty("primary", "true")
+            cur_btn.setEnabled(False)
+            al.addWidget(cur_btn)
+            for other in item.alternates[:3]:
+                ob = QPushButton(_fmt_btn_label(other))
+                ob.setCursor(Qt.CursorShape.PointingHandCursor)
+                ob.clicked.connect(lambda _c=False, o=other: self._open_detail(o))
+                al.addWidget(ob)
+            al.addStretch()
+            self.detail_layout.addWidget(alt_card)
+
+        # Iconic macOS App Store Horizontal Metrics Strip
+        metrics = QFrame()
+        metrics.setObjectName("DetailCard")
+        ml = QHBoxLayout(metrics)
+        ml.setContentsMargins(18, 12, 18, 12)
+        ml.setSpacing(0)
+
+        rating_val = f"{item.rating:.1f}  {star_string(item.rating)}" if item.rating > 0 else "Community"
+        dl_val = item.downloads_label or item.repo_or_remote or "Official"
+        stat_cols = [
+            ("POPULARITY", rating_val, "#fbbf24"),
+            ("DOWNLOADS / METRIC", dl_val, "#e9d5ff"),
+            ("FORMAT", item.badge_meta["label"], item.badge_meta["fg"]),
+            ("VERSION", item.version or "Latest", "#cdd6f4"),
+            ("ORIGIN", item.repo_or_remote or item.source_label, "#a6adc8"),
+        ]
+        for idx, (k, v, col) in enumerate(stat_cols):
+            if idx > 0:
+                div = QFrame()
+                div.setFrameShape(QFrame.Shape.VLine)
+                div.setStyleSheet("background-color: #2e2a48; max-width: 1px; margin: 4px 12px;")
+                ml.addWidget(div)
+            cbox = QVBoxLayout()
+            cbox.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            kl = QLabel(k)
+            kl.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            kl.setStyleSheet("color: #7f849c; font-size: 7.4pt; font-weight: 800; letter-spacing: 0.8px; border: none; background: transparent;")
+            vl = QLabel(v[:24] + ("…" if len(v) > 24 else ""))
+            vl.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            vl.setStyleSheet(f"color: {col}; font-size: 10pt; font-weight: 700; border: none; background: transparent;")
+            cbox.addWidget(kl)
+            cbox.addWidget(vl)
+            ml.addLayout(cbox, 1)
+        self.detail_layout.addWidget(metrics)
+
+        # Screenshots Row (if available from Flathub AppStream)
+        img_urls = [item.icon_url] if item.icon_url else []
+        if item.screenshots:
+            sc_hdr = QLabel("Preview Screenshots")
+            sc_hdr.setStyleSheet("font-size: 12pt; font-weight: 700; color: #f3e8ff;")
+            self.detail_layout.addWidget(sc_hdr)
+            sc_row = QHBoxLayout()
+            sc_row.setSpacing(12)
+            for sc_url in item.screenshots[:3]:
+                slbl = QLabel("Loading preview…")
+                slbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
+                slbl.setFixedSize(290, 175)
+                slbl.setStyleSheet("background: #19172a; border: 1px solid #2e2a48; border-radius: 10px; color: #6c7086;")
+                sc_row.addWidget(slbl)
+                self._detail_shot_labels[sc_url] = slbl
+                img_urls.append(sc_url)
+            sc_row.addStretch()
+            self.detail_layout.addLayout(sc_row)
+
+        # Description Card (includes Dependencies & Runtime!)
+        desc_card = QFrame()
+        desc_card.setObjectName("DetailCard")
+        dl = QVBoxLayout(desc_card)
+        dl.setContentsMargins(20, 16, 20, 16)
+        dl.setSpacing(10)
+        dh = QLabel("About this Application")
+        dh.setStyleSheet("font-size: 11.5pt; font-weight: 700; color: #f3e8ff; border: none; background: transparent;")
+        dl.addWidget(dh)
+        desc_text = item.description or item.summary
+        if item.license_name:
+            desc_text += f"\n\nLicense: {item.license_name}"
+        desc_lbl = QLabel(desc_text)
+        desc_lbl.setWordWrap(True)
+        desc_lbl.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        desc_lbl.setStyleSheet("color: #cdd6f4; font-size: 9.6pt; line-height: 1.5; border: none; background: transparent;")
+        dl.addWidget(desc_lbl)
+
+        # Dependencies & Runtime subsection right inside the description area
+        dep_sep = QFrame()
+        dep_sep.setFrameShape(QFrame.Shape.HLine)
+        dep_sep.setStyleSheet("background-color: #2e2a48; max-height: 1px; margin: 4px 0px;")
+        dl.addWidget(dep_sep)
+
+        dep_hdr = QLabel("Dependencies & Runtime")
+        dep_hdr.setStyleSheet("font-size: 10.5pt; font-weight: 700; color: #e9d5ff; border: none; background: transparent;")
+        dl.addWidget(dep_hdr)
+
+        if item.runtime_info:
+            rt_lbl = QLabel(item.runtime_info)
+            rt_lbl.setWordWrap(True)
+            rt_lbl.setStyleSheet("color: #a7f3d0; font-size: 9pt; font-weight: 600; border: none; background: transparent;")
+            dl.addWidget(rt_lbl)
+
+        if item.dependencies:
+            req_txt = "Required:  " + "  ·  ".join(item.dependencies)
+            req_lbl = QLabel(req_txt)
+            req_lbl.setWordWrap(True)
+            req_lbl.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+            req_lbl.setStyleSheet("color: #bac2de; font-size: 8.8pt; border: none; background: transparent;")
+            dl.addWidget(req_lbl)
+        elif not item.runtime_info:
+            load_dep = QLabel("Loading package dependencies & runtime details…")
+            load_dep.setStyleSheet("color: #7f849c; font-size: 8.8pt; font-style: italic; border: none; background: transparent;")
+            dl.addWidget(load_dep)
+
+        if item.optional_dependencies:
+            opt_txt = "Optional:\n  • " + "\n  • ".join(item.optional_dependencies[:10])
+            if len(item.optional_dependencies) > 10:
+                opt_txt += f"\n  … and {len(item.optional_dependencies) - 10} more"
+            opt_lbl = QLabel(opt_txt)
+            opt_lbl.setWordWrap(True)
+            opt_lbl.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+            opt_lbl.setStyleSheet("color: #9399b2; font-size: 8.5pt; border: none; background: transparent;")
+            dl.addWidget(opt_lbl)
+
+        self.detail_layout.addWidget(desc_card)
+        self.detail_layout.addStretch()
+
+        if img_urls:
+            self._start_icon_fetch(img_urls)
+
+    # ------------------------------------------------------------------
+    # Page 3: Unified Updates
+    # ------------------------------------------------------------------
+    def _build_updates_page(self) -> QWidget:
+        page = QWidget()
+        lay = QVBoxLayout(page)
+        lay.setContentsMargins(24, 18, 24, 14)
+        lay.setSpacing(12)
+
+        top = QHBoxLayout()
+        hdr_txt = (
+            f"Updates — {self.distro['pretty_name']} (Pacman + {self.distro['aur_helper']}), Flatpaks & AppImages"
+            if self.is_arch
+            else "Updates — AppImages, Flatpaks & System RPMs"
+        )
+        hdr = QLabel(hdr_txt)
+        hdr.setStyleSheet("font-size: 14.5pt; font-weight: 800; color: #f5f3ff;")
+        top.addWidget(hdr)
+        top.addStretch()
+
+        self.btn_check_upd = QPushButton("Check Updates")
+        self.btn_check_upd.clicked.connect(self._check_updates)
+        top.addWidget(self.btn_check_upd)
+
+        self.btn_upd_ai = QPushButton("Update AppImages")
+        self.btn_upd_ai.setProperty("primary", "true")
+        self.btn_upd_ai.clicked.connect(lambda: self._apply_updates("appimages_only"))
+        top.addWidget(self.btn_upd_ai)
+
+        if self.is_arch:
+            self.btn_upd_aur = QPushButton(f"Update AUR ({self.distro['aur_helper']})")
+            self.btn_upd_aur.clicked.connect(lambda: self._apply_updates("aur_only"))
+            top.addWidget(self.btn_upd_aur)
+
+        self.btn_upd_all = QPushButton("Update All")
+        self.btn_upd_all.setProperty("primary", "true")
+        self.btn_upd_all.clicked.connect(lambda: self._apply_updates("all"))
+        top.addWidget(self.btn_upd_all)
+        lay.addLayout(top)
+
+        sub_row = QHBoxLayout()
+        sub_lbl = QLabel(
+            "Automatically discovers existing AppImages & matches their upstream repos via embedded .upd_info, Electron manifests, AppStream XML, AppImageHub, AM & GitHub."
+        )
+        sub_lbl.setWordWrap(True)
+        sub_lbl.setStyleSheet("color: #a6adc8; font-size: 9pt;")
+        sub_row.addWidget(sub_lbl, 1)
+
+        btn_scan = QPushButton("Auto-Discover AppImages")
+        btn_scan.clicked.connect(self._scan_appimages)
+        sub_row.addWidget(btn_scan)
+        lay.addLayout(sub_row)
+
+        self.updates_table = QTableWidget(0, 5)
+        self.updates_table.setHorizontalHeaderLabels(["Application", "Format", "Source", "Version", "Action"])
+        self.updates_table.setAlternatingRowColors(True)
+        self.updates_table.verticalHeader().setVisible(False)
+        self.updates_table.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
+        self.updates_table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
+        hh = self.updates_table.horizontalHeader()
+        hh.setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
+        hh.setSectionResizeMode(1, QHeaderView.ResizeMode.ResizeToContents)
+        hh.setSectionResizeMode(2, QHeaderView.ResizeMode.Stretch)
+        hh.setSectionResizeMode(3, QHeaderView.ResizeMode.ResizeToContents)
+        hh.setSectionResizeMode(4, QHeaderView.ResizeMode.ResizeToContents)
+        lay.addWidget(self.updates_table, 1)
+        return page
+
+    # ------------------------------------------------------------------
+    # Page 4: Installed ("My Apps")
+    # ------------------------------------------------------------------
+    def _build_installed_page(self) -> QWidget:
+        page = QWidget()
+        lay = QVBoxLayout(page)
+        lay.setContentsMargins(24, 18, 24, 14)
+        lay.setSpacing(12)
+
+        top = QHBoxLayout()
+        hdr = QLabel("My Apps")
+        hdr.setStyleSheet("font-size: 17pt; font-weight: 800; color: #f5f3ff;")
+        top.addWidget(hdr)
+        top.addStretch()
+
+        self.inst_filter_combo = QComboBox()
+        native_filter_lbl = f"{self.distro['native_label']} & {self.distro['community_label'].split(' · ')[0]}"
+        self.inst_filter_combo.addItems(["All Installed", "AppImages (Tracked)", "Flatpaks", native_filter_lbl])
+        self.inst_filter_combo.currentIndexChanged.connect(self._render_installed_list)
+        top.addWidget(self.inst_filter_combo)
+
+        self.inst_search = QLineEdit()
+        self.inst_search.setPlaceholderText("Filter installed apps…")
+        self.inst_search.setFixedWidth(220)
+        self.inst_search.textChanged.connect(self._render_installed_list)
+        top.addWidget(self.inst_search)
+
+        btn_discover_inst = QPushButton("Auto-Discover AppImages")
+        btn_discover_inst.clicked.connect(self._scan_appimages)
+        top.addWidget(btn_discover_inst)
+
+        btn_refresh_inst = QPushButton("Refresh")
+        btn_refresh_inst.clicked.connect(self._load_installed)
+        top.addWidget(btn_refresh_inst)
+        lay.addLayout(top)
+
+        self.inst_scroll = QScrollArea()
+        self.inst_scroll.setWidgetResizable(True)
+        self.inst_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.inst_inner = QWidget()
+        self.inst_inner.setObjectName("ScrollCanvas")
+        self.inst_layout = QVBoxLayout(self.inst_inner)
+        self.inst_layout.setContentsMargins(0, 4, 4, 12)
+        self.inst_layout.setSpacing(10)
+        self.inst_scroll.setWidget(self.inst_inner)
+        lay.addWidget(self.inst_scroll, 1)
+        return page
+
+    # ------------------------------------------------------------------
+    # Page 5: Sources & Settings
+    # ------------------------------------------------------------------
+    def _build_sources_page(self) -> QWidget:
+        page = QWidget()
+        lay = QVBoxLayout(page)
+        lay.setContentsMargins(24, 18, 24, 14)
+        lay.setSpacing(12)
+
+        hdr = QLabel("Sources & Settings")
+        hdr.setStyleSheet("font-size: 17pt; font-weight: 800; color: #f5f3ff;")
+        lay.addWidget(hdr)
+
+        pref_card = QFrame()
+        pref_card.setObjectName("AppCard")
+        pl = QVBoxLayout(pref_card)
+        pl.setContentsMargins(16, 14, 16, 14)
+        pl.setSpacing(8)
+
+        row_theme = QHBoxLayout()
+        row_theme.addWidget(QLabel("Application Theme:"))
+        self.theme_combo = QComboBox()
+        self._theme_keys = ["imagineos_purple", "system", "midnight_slate", "clean_light"]
+        for tk in self._theme_keys:
+            self.theme_combo.addItem(THEME_LABELS[tk], tk)
+        cur_theme = str(self.cfg.get("theme_mode", "imagineos_purple"))
+        if cur_theme in self._theme_keys:
+            self.theme_combo.setCurrentIndex(self._theme_keys.index(cur_theme))
+        self.theme_combo.currentIndexChanged.connect(self._on_theme_changed)
+        row_theme.addWidget(self.theme_combo)
+        row_theme.addStretch()
+        pl.addLayout(row_theme)
+
+        row_fp = QHBoxLayout()
+        row_fp.addWidget(QLabel("Default Flatpak install scope:"))
+        self.fp_scope_combo = QComboBox()
+        self.fp_scope_combo.addItems(["system", "user"])
+        self.fp_scope_combo.setCurrentText(str(self.cfg.get("default_flatpak_scope", "system")))
+        self.fp_scope_combo.currentTextChanged.connect(self._save_prefs)
+        row_fp.addWidget(self.fp_scope_combo)
+        row_fp.addStretch()
+        pl.addLayout(row_fp)
+
+        self.chk_hub = QCheckBox("Search AppImageHub curated catalog (~1,400+ apps, cached locally)")
+        self.chk_hub.setChecked(bool(self.cfg.get("include_appimagehub", True)))
+        self.chk_hub.toggled.connect(self._save_prefs)
+        pl.addWidget(self.chk_hub)
+
+        self.chk_am = QCheckBox("Search AM / Portable-Linux-Apps catalog (~2,000+ apps, cached locally)")
+        self.chk_am.setChecked(bool(self.cfg.get("include_am_catalog", True)))
+        self.chk_am.toggled.connect(self._save_prefs)
+        pl.addWidget(self.chk_am)
+
+        self.chk_gh = QCheckBox("Enable fallback upstream AppImage release lookup")
+        self.chk_gh.setChecked(bool(self.cfg.get("include_github_search", True)))
+        self.chk_gh.toggled.connect(self._save_prefs)
+        pl.addWidget(self.chk_gh)
+
+        row_btns = QHBoxLayout()
+        btn_ref_cat = QPushButton("Refresh AppImage Catalog Cache")
+        btn_ref_cat.clicked.connect(self._refresh_appimage_catalogs)
+        row_btns.addWidget(btn_ref_cat)
+
+        comm_short = self.distro["community_label"].split(" · ")[0]
+        self.btn_reset_opi = QPushButton(f"Reset {comm_short} Disclaimer Warning")
+        self.btn_reset_opi.clicked.connect(self._reset_community_disclaimer)
+        row_btns.addWidget(self.btn_reset_opi)
+        row_btns.addStretch()
+        pl.addLayout(row_btns)
+        lay.addWidget(pref_card)
+
+        self.sources_table = QTableWidget(0, 4)
+        self.sources_table.setHorizontalHeaderLabels(["Format", "Repository / Remote", "Status / Priority", "URL"])
+        self.sources_table.setAlternatingRowColors(True)
+        self.sources_table.verticalHeader().setVisible(False)
+        self.sources_table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
+        sh = self.sources_table.horizontalHeader()
+        sh.setSectionResizeMode(0, QHeaderView.ResizeMode.ResizeToContents)
+        sh.setSectionResizeMode(1, QHeaderView.ResizeMode.ResizeToContents)
+        sh.setSectionResizeMode(2, QHeaderView.ResizeMode.ResizeToContents)
+        sh.setSectionResizeMode(3, QHeaderView.ResizeMode.Stretch)
+        lay.addWidget(self.sources_table, 1)
+        return page
+
+    # ------------------------------------------------------------------
+    # Navigation & Image Loader
+    # ------------------------------------------------------------------
+    def _open_nav(self, key: str):
+        for k, b in self.nav_buttons.items():
+            b.setProperty("active", "true" if k == key else "false")
+            b.style().unpolish(b)
+            b.style().polish(b)
+
+        if key in ("discover", "create", "play", "work", "develop"):
+            self.stack.setCurrentIndex(0)
+            self._load_storefront(key)
+        elif key == "updates":
+            self.stack.setCurrentIndex(3)
+            if not self._pending_updates:
+                self._check_updates()
+        elif key == "installed":
+            self.stack.setCurrentIndex(4)
+            self._load_installed()
+        elif key == "sources":
+            self.stack.setCurrentIndex(5)
+            self._load_sources_table()
+
+    def _start_icon_fetch(self, urls: list[str]):
+        uniq = [u for u in dict.fromkeys(urls) if u]
+        if not uniq:
+            return
+        w = ImageFetchWorker(uniq)
+        w.loaded.connect(self._on_image_loaded)
+        self._track_worker(w)
+        w.start()
+
+    def _on_image_loaded(self, url: str, path: str):
+        for tile in self._icon_targets.get(url, []):
+            try:
+                tile.set_icon_from_file(path)
+            except RuntimeError:
+                pass
+        if self._spotlight_icon_label is not None and url == self._spotlight_icon_url:
+            try:
+                pm = QPixmap(path)
+                if not pm.isNull():
+                    self._spotlight_icon_label.setPixmap(make_squircle_pixmap(pm, 44, 10))
+            except RuntimeError:
+                pass
+        if self._detail_icon_label is not None and url == self._detail_icon_url:
+            try:
+                pm = QPixmap(path)
+                if not pm.isNull():
+                    self._detail_icon_label.setPixmap(make_squircle_pixmap(pm, 88, 18))
+            except RuntimeError:
+                pass
+        if url in self._detail_shot_labels:
+            try:
+                lbl = self._detail_shot_labels[url]
+                pm = QPixmap(path)
+                if not pm.isNull():
+                    lbl.setPixmap(make_rounded_rect_pixmap(pm, 290, 175, 10))
+                    lbl.setText("")
+            except RuntimeError:
+                pass
+
+    # ------------------------------------------------------------------
+    # Preferences & Community Disclaimer
+    # ------------------------------------------------------------------
+    def _save_prefs(self, *_args):
+        self.cfg["default_flatpak_scope"] = self.fp_scope_combo.currentText()
+        self.cfg["include_appimagehub"] = self.chk_hub.isChecked()
+        self.cfg["include_am_catalog"] = self.chk_am.isChecked()
+        self.cfg["include_github_search"] = self.chk_gh.isChecked()
+        save_config(self.cfg)
+
+    def _ensure_community_acknowledged(self) -> bool:
+        dis_key, _ = self._community_cfg_keys()
+        if self.cfg.get(dis_key, False):
+            return True
+        dlg = CommunityDisclaimerDialog(self, family=self.distro["family"])
+        if dlg.exec() == QDialog.DialogCode.Accepted:
+            if dlg.dont_show_again:
+                self.cfg[dis_key] = True
+                save_config(self.cfg)
+            return True
+        return False
+
+    def _reset_community_disclaimer(self):
+        dis_key, _ = self._community_cfg_keys()
+        self.cfg[dis_key] = False
+        save_config(self.cfg)
+        label = "AUR" if self.is_arch else "OPI"
+        self._set_status(f"{label} community disclaimer reset — it will appear next time {label} is used.")
+
+    def _on_source_chip_toggled(self, key: str, checked: bool):
+        btn = self.source_chips[key]
+        _, comm_en_key = self._community_cfg_keys()
+        if key == self.community_type and checked:
+            if not self._ensure_community_acknowledged():
+                btn.setChecked(False)
+                btn.setProperty("checked", "false")
+                btn.style().unpolish(btn)
+                btn.style().polish(btn)
+                return
+            self.cfg[comm_en_key] = True
+            save_config(self.cfg)
+            self.opi_banner.setVisible(True)
+        elif key == self.community_type and not checked:
+            self.cfg[comm_en_key] = False
+            save_config(self.cfg)
+            self.opi_banner.setVisible(False)
+
+        btn.setProperty("checked", "true" if checked else "false")
+        btn.style().unpolish(btn)
+        btn.style().polish(btn)
+        if self.search_input.text().strip():
+            self._run_search()
+
+    # ------------------------------------------------------------------
+    # Search Flow
+    # ------------------------------------------------------------------
+    def _quick_search(self, query: str):
+        self.search_input.setText(query)
+        self._run_search()
+
+    def _run_search(self):
+        q = self.search_input.text().strip()
+        if not q:
+            return
+        active_sources = {k for k, b in self.source_chips.items() if b.isChecked()}
+        if not active_sources:
+            QMessageBox.information(self, __app_name__, "Enable at least one package source filter to search.")
+            return
+
+        for b in self.nav_buttons.values():
+            b.setProperty("active", "false")
+            b.style().unpolish(b)
+            b.style().polish(b)
+        self.stack.setCurrentIndex(1)
+        self.search_title_lbl.setText(f'Search Results for "{q}"')
+        self._set_status(f"Searching {', '.join(sorted(active_sources))} for '{q}'…")
+        self.progress_bar.setRange(0, 0)
+        self.progress_bar.show()
+
+        w = SearchWorker(q, active_sources, self.cfg)
+        w.finished_search.connect(self._on_search_done)
+        self._track_worker(w)
+        w.start()
+
+    def _on_search_done(self, items: list, err: str):
+        self.progress_bar.setRange(0, 100)
+        self.progress_bar.hide()
+        self._search_results = items
+        self._clear_layout(self.results_layout)
+        self._icon_targets.clear()
+
+        if err:
+            self._append_log(f"[!] Search error: {err}")
+        if not items:
+            comm_lbl = self.distro["community_label"]
+            empty = QLabel(
+                f"No results found for '{self.search_input.text().strip()}'.\n"
+                f"Try enabling additional sources (like {comm_lbl}) or pasting a GitHub owner/repo directly."
+            )
+            empty.setStyleSheet("color: #a6adc8; padding: 24px;")
+            empty.setWordWrap(True)
+            self.results_layout.addWidget(empty)
+            self.results_layout.addStretch()
+            self.search_count_lbl.setText("0 results")
+            self._set_status("Search finished — 0 matches.")
+            return
+
+        grid_w = QWidget()
+        grid_w.setStyleSheet("background: transparent;")
+        grid = QGridLayout(grid_w)
+        grid.setContentsMargins(0, 0, 0, 0)
+        grid.setHorizontalSpacing(12)
+        grid.setVerticalSpacing(10)
+        grid.setColumnStretch(0, 1)
+        grid.setColumnStretch(1, 1)
+
+        counts: dict[str, int] = {}
+        icon_urls: list[str] = []
+        for idx, it in enumerate(items):
+            counts[it.source_type] = counts.get(it.source_type, 0) + 1
+            tile = StoreAppTile(it)
+            tile.clicked_detail.connect(self._open_detail)
+            tile.action_requested.connect(self._handle_card_action)
+            grid.addWidget(tile, idx // 2, idx % 2)
+            if it.icon_url:
+                icon_urls.append(it.icon_url)
+                self._icon_targets.setdefault(it.icon_url, []).append(tile)
+
+        self.results_layout.addWidget(grid_w)
+        self.results_layout.addStretch()
+
+        order = (self.native_type, "rpm", "pacman", "flatpak", "appimage", self.community_type, "opi", "aur")
+        seen_o = set()
+        summary_bits = []
+        for k in order:
+            if k in counts and k not in seen_o:
+                seen_o.add(k)
+                summary_bits.append(f"{counts[k]} {get_source_badge(k)['short']}")
+        self.search_count_lbl.setText(f"{len(items)} results ({' · '.join(summary_bits)})")
+        self._set_status(f"Found {len(items)} results for '{self.search_input.text().strip()}'.")
+        self._start_icon_fetch(icon_urls)
+
+    # ------------------------------------------------------------------
+    # Actions (Install, Remove, Launch, Set Source)
+    # ------------------------------------------------------------------
+    def _handle_card_action(self, action: str, item: AppItem):
+        if action == "details":
+            self._open_detail(item)
+            return
+        if action == "launch":
+            path = item.extra.get("local_path", "")
+            if path and Path(path).is_file():
+                subprocess.Popen([path], start_new_session=True)
+                self._set_status(f"Launched {item.name}.")
+            else:
+                QMessageBox.warning(self, __app_name__, f"AppImage binary not found at: {path}")
+            return
+        if action == "set_source":
+            slug = item.extra.get("appimage_slug") or item.install_ref
+            cur = item.extra.get("repo") or item.homepage_url or ""
+            text, ok = QInputDialog.getText(
+                self,
+                "Set AppImage Update Source",
+                f"GitHub repository (owner/repo or URL) or direct .AppImage URL for {item.name}:",
+                text=cur,
+            )
+            if ok and text.strip():
+                success, msg = set_appimage_source(slug, text.strip())
+                self._append_log(f"[{'+' if success else '!'}] {msg}")
+                self._set_status(msg)
+                if success:
+                    self._load_installed()
+            return
+
+        if item.source_type in ("opi", "aur") and action == "install":
+            if not self._ensure_community_acknowledged():
+                return
+
+        if self._active_worker is not None and self._active_worker.isRunning():
+            QMessageBox.information(self, __app_name__, "Another package operation is currently running.")
+            return
+
+        self.console.show()
+        self.btn_toggle_log.setText("Hide Console")
+        self.progress_bar.setRange(0, 100)
+        self.progress_bar.setValue(5)
+        self.progress_bar.show()
+        self.btn_cancel.show()
+        verb = "Installing" if action == "install" else "Removing"
+        self._set_status(f"{verb} {item.name} ({item.source_label})…")
+        self._append_log(f"\n=== {verb} {item.name} [{item.source_label}] ===")
+
+        w = ActionWorker(action, item, self.cfg)
+        w.log_line.connect(self._append_log)
+        w.progress.connect(self.progress_bar.setValue)
+        w.finished_action.connect(self._on_action_done)
+        self._active_worker = w
+        self._track_worker(w)
+        w.start()
+
+    def _on_action_done(self, ok: bool, msg: str, needs_reboot: bool):
+        self._active_worker = None
+        self.btn_cancel.hide()
+        self.progress_bar.setValue(100 if ok else 0)
+        self._set_status(msg)
+        self._append_log(f"[{'+' if ok else '!'}] {msg}")
+        if needs_reboot:
+            QMessageBox.information(
+                self,
+                "Reboot Recommended",
+                f"{msg}\n\nReboot your system to activate the updated snapshot/kernel.",
+            )
+        elif not ok:
+            QMessageBox.warning(self, __app_name__, msg)
+        if self.stack.currentIndex() == 4:
+            self._load_installed()
+        elif self.stack.currentIndex() == 1 and self.search_input.text().strip():
+            self._run_search()
+
+    # ------------------------------------------------------------------
+    # Updates Actions
+    # ------------------------------------------------------------------
+    def _check_updates(self):
+        self.btn_check_upd.setEnabled(False)
+        target_desc = "Pacman, AUR, Flatpaks & AppImages" if self.is_arch else "AppImages, Flatpaks, RPMs & bundled apps"
+        self._set_status(f"Checking {target_desc} for updates…")
+        self.progress_bar.setRange(0, 0)
+        self.progress_bar.show()
+
+        w = UpdateCheckWorker()
+        w.log_line.connect(self._append_log)
+        w.finished_check.connect(self._on_updates_checked)
+        self._track_worker(w)
+        w.start()
+
+    def _on_updates_checked(self, updates: list):
+        self.btn_check_upd.setEnabled(True)
+        self.progress_bar.setRange(0, 100)
+        self.progress_bar.hide()
+        self._pending_updates = updates
+        self.updates_table.setRowCount(0)
+
+        self.nav_buttons["updates"].setText(f"↻  Updates ({len(updates)})" if updates else "↻  Updates")
+
+        for row_idx, upd in enumerate(updates):
+            self.updates_table.insertRow(row_idx)
+            self.updates_table.setItem(row_idx, 0, QTableWidgetItem(upd.name))
+            self.updates_table.setCellWidget(row_idx, 1, make_source_pill(upd.source_type))
+            self.updates_table.setItem(row_idx, 2, QTableWidgetItem(upd.source_label))
+            self.updates_table.setItem(
+                row_idx, 3, QTableWidgetItem(f"{upd.current_version} → {upd.new_version}")
+            )
+            if upd.source_type == "appimage":
+                btn = QPushButton("UPDATE")
+                btn.setProperty("pill", "get")
+                btn.clicked.connect(lambda _c=False, r=upd.install_ref: self._apply_updates("single_appimage", r))
+                self.updates_table.setCellWidget(row_idx, 4, btn)
+            else:
+                self.updates_table.setItem(row_idx, 4, QTableWidgetItem("Included in Update All"))
+
+        self._set_status(f"Found {len(updates)} available update(s)." if updates else "Everything is up to date!")
+
+    def _apply_updates(self, mode: str, target_ref: str = ""):
+        if mode == "aur_only" and not self._ensure_community_acknowledged():
+            return
+        if self._active_worker is not None and self._active_worker.isRunning():
+            QMessageBox.information(self, __app_name__, "Another operation is already running.")
+            return
+        self.console.show()
+        self.btn_toggle_log.setText("Hide Console")
+        self.progress_bar.setRange(0, 100)
+        self.progress_bar.setValue(5)
+        self.progress_bar.show()
+        self.btn_cancel.show()
+        self._set_status(f"Applying updates ({mode})…")
+        self._append_log(f"\n=== Running Updates ({mode}) ===")
+
+        w = ApplyUpdatesWorker(mode, target_ref)
+        w.log_line.connect(self._append_log)
+        w.progress.connect(self.progress_bar.setValue)
+        w.finished_apply.connect(self._on_apply_updates_done)
+        self._active_worker = w
+        self._track_worker(w)
+        w.start()
+
+    def _on_apply_updates_done(self, ok: bool, msg: str, needs_reboot: bool):
+        self._active_worker = None
+        self.btn_cancel.hide()
+        self.progress_bar.setValue(100 if ok else 0)
+        self._set_status(msg)
+        self._append_log(f"[{'+' if ok else '!'}] {msg}")
+        if needs_reboot:
+            QMessageBox.information(
+                self,
+                "Reboot Recommended",
+                f"{msg}\n\nA kernel or core atomic snapshot update was installed — please reboot when convenient.",
+            )
+        self._check_updates()
+
+    # ------------------------------------------------------------------
+    # Installed ("My Apps") & AppImage Adopt / Scan
+    # ------------------------------------------------------------------
+    def _load_installed(self):
+        self._set_status("Loading installed AppImages, Flatpaks & native packages…")
+        w = InstalledLoadWorker(self.inst_search.text().strip())
+        w.finished_load.connect(self._on_installed_loaded)
+        self._track_worker(w)
+        w.start()
+
+    def _on_installed_loaded(self, ai: list, fp: list, native: list):
+        self._installed_cache = (ai, fp, native)
+        self._render_installed_list()
+        n_lbl = "Pacman/AUR" if self.is_arch else "RPM"
+        self._set_status(f"Loaded {len(ai)} AppImages, {len(fp)} Flatpaks, and {len(native)} {n_lbl} packages.")
+
+    def _render_installed_list(self):
+        ai, fp, native = self._installed_cache
+        idx = self.inst_filter_combo.currentIndex()
+        q = self.inst_search.text().strip().lower()
+        items = ai if idx == 1 else (fp if idx == 2 else (native if idx == 3 else ai + fp + native[:80]))
+        if q:
+            items = [it for it in items if q in it.name.lower() or q in it.summary.lower()]
+
+        self._clear_layout(self.inst_layout)
+        if not items:
+            lbl = QLabel("No matching installed items found. Use '+ Adopt AppImage' to track existing AppImages!")
+            lbl.setStyleSheet("color: #a6adc8; padding: 20px;")
+            self.inst_layout.addWidget(lbl)
+            self.inst_layout.addStretch()
+            return
+
+        grid_w = QWidget()
+        grid_w.setStyleSheet("background: transparent;")
+        grid = QGridLayout(grid_w)
+        grid.setContentsMargins(0, 0, 0, 0)
+        grid.setHorizontalSpacing(12)
+        grid.setVerticalSpacing(10)
+        grid.setColumnStretch(0, 1)
+        grid.setColumnStretch(1, 1)
+        icon_urls: list[str] = []
+        for i, it in enumerate(items):
+            tile = StoreAppTile(it)
+            tile.clicked_detail.connect(self._open_detail)
+            tile.action_requested.connect(self._handle_card_action)
+            grid.addWidget(tile, i // 2, i % 2)
+            if it.icon_url and (not it.icon_name or "/" not in it.icon_name):
+                icon_urls.append(it.icon_url)
+                self._icon_targets.setdefault(it.icon_url, []).append(tile)
+        self.inst_layout.addWidget(grid_w)
+        self.inst_layout.addStretch()
+        if icon_urls:
+            self._start_icon_fetch(icon_urls)
+
+    def _adopt_appimage_dialog(self):
+        path, _ = QFileDialog.getOpenFileName(
+            self,
+            "Select Local AppImage to Adopt & Auto-Track",
+            os.path.expanduser("~"),
+            "AppImage Files (*.AppImage *.appimage);;All Files (*)",
+        )
+        if not path:
+            return
+        self._set_status(f"Auto-discovering upstream repository for {Path(path).name}…")
+        self.progress_bar.setRange(0, 0)
+        self.progress_bar.show()
+        self._append_log(f"\n=== Adopting & Auto-Discovering {Path(path).name} ===")
+        w = AppImageAdoptWorker(path, "")
+        w.log_line.connect(self._append_log)
+        w.finished_adopt.connect(self._on_adopt_done)
+        self._track_worker(w)
+        w.start()
+
+    def _on_adopt_done(self, success: bool, msg: str, path: str):
+        self.progress_bar.setRange(0, 100)
+        self.progress_bar.hide()
+        self._append_log(f"[{'+' if success else '!'}] {msg}")
+        self._set_status(msg)
+        if success and "(local only" in msg:
+            ans = QMessageBox.question(
+                self,
+                __app_name__,
+                f"{msg}\n\nNo upstream repository could be matched automatically.\n"
+                "Would you like to enter a manual GitHub repo or download URL now? (Advanced)",
+            )
+            if ans == QMessageBox.StandardButton.Yes:
+                src, ok = QInputDialog.getText(
+                    self,
+                    "Set Update Source (Advanced)",
+                    "Enter GitHub repo (owner/repo or https://github.com/owner/repo) or direct .AppImage URL:",
+                )
+                if ok and src.strip():
+                    ok2, msg2 = adopt_local_appimage(path, src.strip(), log_cb=self._append_log, auto_discover=False)
+                    self._append_log(f"[{'+' if ok2 else '!'}] {msg2}")
+                    self._set_status(msg2)
+                    QMessageBox.information(self, __app_name__, msg2)
+        else:
+            QMessageBox.information(self, __app_name__, msg)
+        self._load_installed()
+
+    def _background_appimage_discover(self):
+        w = AppImageDiscoverWorker(force_retry_local=False, silent=True)
+        w.log_line.connect(self._append_log)
+        w.finished_discover.connect(self._on_discover_done)
+        self._track_worker(w)
+        w.start()
+
+    def _scan_appimages(self):
+        self._set_status("Scanning system folders & auto-matching AppImage repositories…")
+        self.progress_bar.setRange(0, 0)
+        self.progress_bar.show()
+        self.console.show()
+        self.btn_toggle_log.setText("Hide Console")
+        self._append_log("\n=== Auto-Discovering System AppImages & Upstream Repos ===")
+        w = AppImageDiscoverWorker(force_retry_local=True, silent=False)
+        w.log_line.connect(self._append_log)
+        w.finished_discover.connect(self._on_discover_done)
+        self._track_worker(w)
+        w.start()
+
+    def _on_discover_done(self, res: dict):
+        silent = bool(res.get("silent", False))
+        adopted = int(res.get("adopted", 0))
+        upgraded = int(res.get("upgraded", 0))
+        unresolved = int(res.get("unresolved", 0))
+        if not silent:
+            self.progress_bar.setRange(0, 100)
+            self.progress_bar.hide()
+            for ln in res.get("lines") or []:
+                self._append_log(ln)
+            summary = (
+                f"AppImage Auto-Discovery complete: {adopted} newly adopted, "
+                f"{upgraded} existing AppImage(s) auto-linked to upstream repos"
+                + (f", {unresolved} local-only (manual override available in Details)." if unresolved else ".")
+            )
+            self._set_status(summary)
+            self._append_log(f"[+] {summary}")
+            self._load_installed()
+            if self.stack.currentIndex() == 3:
+                self._check_updates()
+        elif adopted > 0 or upgraded > 0:
+            self._set_status(
+                f"Auto-discovered {adopted} AppImage(s) & linked {upgraded} repo(s) in the background."
+            )
+            if self.stack.currentIndex() == 4:
+                self._load_installed()
+
+    def _on_theme_changed(self, idx: int):
+        if 0 <= idx < len(self._theme_keys):
+            mode = self._theme_keys[idx]
+            self.cfg["theme_mode"] = mode
+            self.cfg["theme_prompt_shown"] = True
+            save_config(self.cfg)
+            app = QApplication.instance()
+            if app is not None:
+                qss, _ = build_theme_stylesheet(mode, app=app)
+                app.setStyleSheet(qss)
+            self._set_status(f"Applied theme: {THEME_LABELS.get(mode, mode)}")
+
+    # ------------------------------------------------------------------
+    # Sources Tab & Helpers
+    # ------------------------------------------------------------------
+    def _load_sources_table(self):
+        self.sources_table.setRowCount(0)
+        rows = [
+            ("AppImage", "AppImageHub Curated Catalog", "Cached (24h)", "https://appimage.github.io/feed.json"),
+            ("AppImage", "AM / Portable-Linux-Apps", "Cached (24h)", "https://portable-linux-apps.github.io/"),
+            ("AppImage", "Upstream Web CDN Updater", "Zero-API-Limit", "https://github.com/*/releases/latest"),
+        ]
+        dis_key, _ = self._community_cfg_keys()
+        st_disc = "Disclaimer dismissed" if self.cfg.get(dis_key) else "Disclaimer active"
+        comm_rows = {
+            "arch": ("AUR", f"Arch User Repository ({self.distro['aur_helper']})", st_disc, "https://aur.archlinux.org"),
+            "debian": ("Pacstall", "Pacstall Community Packages (Debian/Ubuntu)", st_disc, "https://pacstall.dev"),
+            "fedora": ("COPR", "Fedora COPR Community Repositories", st_disc, "https://copr.fedorainfracloud.org"),
+            "gentoo": ("GURU", "Gentoo GURU Community Overlay", st_disc, "https://wiki.gentoo.org/wiki/Project:GURU"),
+            "slackware": ("SBo", "SlackBuilds.org Community Scripts", st_disc, "https://slackbuilds.org"),
+            "opensuse": ("OPI", "openSUSE Build Service (Community)", st_disc, "https://build.opensuse.org"),
+        }
+        rows.append(comm_rows.get(self.distro["family"], comm_rows["opensuse"]))
+
+        for r in list_flatpak_remotes():
+            rows.append(("Flatpak", f"{r['title']} ({r['scope']})", "Enabled", r["url"]))
+        native_lbl = self.distro["native_label"]
+        for r in list_native_repos():
+            st = f"{'Enabled' if r['enabled'] else 'Disabled'} · {r['priority']}"
+            rows.append((native_lbl, r["name"] or r["alias"], st, r["url"]))
+
+        for idx, (t, name, st, url) in enumerate(rows):
+            self.sources_table.insertRow(idx)
+            self.sources_table.setItem(idx, 0, QTableWidgetItem(t))
+            self.sources_table.setItem(idx, 1, QTableWidgetItem(name))
+            self.sources_table.setItem(idx, 2, QTableWidgetItem(st))
+            self.sources_table.setItem(idx, 3, QTableWidgetItem(url))
+
+    def _refresh_appimage_catalogs(self):
+        self._set_status("Refreshing AppImageHub & AM AppImage catalogs…")
+        self.progress_bar.setRange(0, 0)
+        self.progress_bar.show()
+        w = CatalogRefreshWorker()
+        w.finished_refresh.connect(self._on_catalogs_refreshed)
+        self._track_worker(w)
+        w.start()
+
+    def _on_catalogs_refreshed(self, hub_n: int, am_n: int):
+        self.progress_bar.setRange(0, 100)
+        self.progress_bar.hide()
+        msg = f"Refreshed AppImage catalogs: {hub_n} AppImageHub entries & {am_n} AM entries cached."
+        self._set_status(msg)
+        self._append_log(f"[+] {msg}")
+
+    def _launch_system_updater(self):
+        if not self.is_arch:
+            upd = shutil.which("imagineos-updater") or "/usr/bin/imagineos-updater"
+            if Path(upd).is_file():
+                subprocess.Popen([upd], start_new_session=True)
+                self._set_status("Launched ImagineOS System Updater.")
+                return
+        self._open_nav("updates")
+        self._check_updates()
+
+    def _toggle_console(self):
+        vis = not self.console.isVisible()
+        self.console.setVisible(vis)
+        self.btn_toggle_log.setText("Hide Console" if vis else "Show Console")
+
+    def _cancel_active_worker(self):
+        if self._active_worker is not None and hasattr(self._active_worker, "cancel"):
+            self._active_worker.cancel()
+            self._append_log("[!] Cancellation requested by user.")
+
+    def _set_status(self, msg: str):
+        self.status_lbl.setText(msg)
+
+    def _append_log(self, line: str):
+        self.console.appendPlainText(line)
+        append_log_file(line)
+
+    def _track_worker(self, w: QThread):
+        self._workers.append(w)
+        w.finished.connect(lambda: self._workers.remove(w) if w in self._workers else None)
+
+    @staticmethod
+    def _clear_layout(lay):
+        while lay.count():
+            child = lay.takeAt(0)
+            w = child.widget()
+            if w is not None:
+                w.hide()
+                w.setParent(None)
+                w.deleteLater()
+            elif child.layout() is not None:
+                ChameleonMainWindow._clear_layout(child.layout())
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = argv if argv is not None else sys.argv[1:]
+    app = QApplication(sys.argv)
+    app.setApplicationName(__app_name__)
+    app.setDesktopFileName("chameleon-installer")
+
+    cfg = load_config()
+    distro = get_distro_info()
+    # Keep ImagineOS Purple as default on ImagineOS; offer System Theme vs Purple on first run on other distros!
+    if not cfg.get("theme_prompt_shown", False):
+        if distro.get("is_imagineos"):
+            cfg["theme_mode"] = "imagineos_purple"
+            cfg["theme_prompt_shown"] = True
+            save_config(cfg)
+        elif os.environ.get("QT_QPA_PLATFORM") != "offscreen":
+            qss_init, _ = build_theme_stylesheet("system", app=app)
+            app.setStyleSheet(qss_init)
+            dlg = ThemeWelcomeDialog(distro["pretty_name"])
+            if dlg.exec() == QDialog.DialogCode.Accepted:
+                cfg["theme_mode"] = dlg.selected_theme
+            cfg["theme_prompt_shown"] = True
+            save_config(cfg)
+
+    qss, _ = build_theme_stylesheet(str(cfg.get("theme_mode", "imagineos_purple")), app=app)
+    app.setStyleSheet(qss)
+
+    initial_tab = 0
+    if "--updates" in args:
+        initial_tab = 1
+    elif "--installed" in args:
+        initial_tab = 2
+    elif "--sources" in args:
+        initial_tab = 3
+
+    win = ChameleonMainWindow(initial_tab=initial_tab)
+    if "--search" in args:
+        idx = args.index("--search")
+        if idx + 1 < len(args):
+            win.search_input.setText(args[idx + 1])
+            win._run_search()
+    win.show()
+    return app.exec()
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

@@ -1978,6 +1978,41 @@ class CheckUpdatesWorker(QThread):
                         updates.append((cols[0], "Flatpak (User)", ver))
                 except Exception:
                     pass
+
+            # Check tracked user AppImages (shared registry with Chameleon Installer & imos-appimage)
+            if os.path.exists("/usr/bin/imos-appimage"):
+                self.status_update.emit("Checking tracked AppImages for updates...")
+                try:
+                    ai_res = subprocess.run(
+                        ["/usr/bin/imos-appimage", "check"],
+                        capture_output=True,
+                        text=True,
+                        timeout=45,
+                    )
+                    for line in ai_res.stdout.splitlines():
+                        if line.startswith("APPIMAGE_UPDATE|"):
+                            parts = line.split("|", 3)
+                            if len(parts) >= 4 and parts[1]:
+                                updates.append((parts[1], "AppImage (Tracked)", parts[3]))
+                except Exception:
+                    pass
+
+            # Check bundled upstream GitHub apps (Euro-Office, Helium, ArtCraft, AM-GUI, BentoPDF)
+            if os.path.exists("/usr/sbin/imagineos-update-github-apps.sh"):
+                try:
+                    gh_res = subprocess.run(
+                        ["/usr/sbin/imagineos-update-github-apps.sh", "--check"],
+                        capture_output=True,
+                        text=True,
+                        timeout=30,
+                    )
+                    for line in gh_res.stdout.splitlines():
+                        if line.startswith("GITHUB_APP_UPDATE|"):
+                            parts = line.split("|", 3)
+                            if len(parts) >= 4 and parts[1]:
+                                updates.append((parts[1], "Bundled GitHub App", f"{parts[2]} -> {parts[3]}"))
+                except Exception:
+                    pass
         except Exception as exc:
             self.log_line.emit(traceback.format_exc())
             note = f"Check warning: {exc}"
@@ -2472,6 +2507,15 @@ class ApplyUpdatesWorker(QThread):
                 )
                 if fp.stdout.strip():
                     self.log_line.emit(fp.stdout.strip())
+            if os.path.exists("/usr/bin/imos-appimage"):
+                self.progress.emit(95, "Updating tracked user AppImages...")
+                ai = subprocess.run(
+                    ["/usr/bin/imos-appimage", "update"],
+                    capture_output=True,
+                    text=True,
+                )
+                if ai.stdout.strip():
+                    self.log_line.emit(ai.stdout.strip())
             self.progress.emit(100, "All updates installed successfully!")
             self.finished_apply.emit(True, post_info, "Your ImagineOS system is up to date.")
         except Exception as exc:
@@ -9406,17 +9450,23 @@ def gh_latest_release(owner: str, repo: str) -> dict:
 
 
 def pick_appimage_asset(assets: list[dict]) -> dict | None:
+    import platform as _plat
+    mach = _plat.machine().lower()
+    is_arm = mach in ("aarch64", "arm64")
     candidates = []
     for a in assets:
         name = str(a.get("name", ""))
         low = name.lower()
         if not low.endswith(".appimage"):
             continue
-        if any(bad in low for bad in ("arm64", "aarch64", "armv7", "i386", "i686", "32bit", "riscv", "ppc64")):
-            continue
-        score = 0
-        if "x86_64" in low or "amd64" in low or "x64" in low:
-            score += 10
+        if is_arm:
+            if any(bad in low for bad in ("x86_64", "amd64", "x64", "i386", "i686", "32bit")):
+                continue
+            score = 10 if ("aarch64" in low or "arm64" in low) else 0
+        else:
+            if any(bad in low for bad in ("arm64", "aarch64", "armv7", "i386", "i686", "32bit", "riscv", "ppc64")):
+                continue
+            score = 10 if ("x86_64" in low or "amd64" in low or "x64" in low) else 0
         if "linux" in low:
             score += 3
         candidates.append((score, a))
@@ -9688,7 +9738,26 @@ def file_sha256(path: Path) -> str:
     return h.hexdigest()
 
 
+def _try_chameleon_engine():
+    chameleon_lib = "/usr/lib/chameleon-installer"
+    if os.path.isdir(chameleon_lib):
+        if chameleon_lib not in sys.path:
+            sys.path.insert(0, chameleon_lib)
+        try:
+            from chameleon import appimage_engine  # type: ignore
+            return appimage_engine
+        except Exception:
+            return None
+    return None
+
+
 def cmd_adopt(path_str: str, source_spec: str = "") -> int:
+    eng = _try_chameleon_engine()
+    if eng is not None:
+        ok, msg = eng.adopt_local_appimage(path_str, source_spec, log_cb=print, auto_discover=True)
+        print(f"[{'+' if ok else '!'}] {msg}")
+        return 0 if ok else 1
+
     src_path = Path(os.path.expanduser(path_str)).resolve()
     if not src_path.is_file():
         print(f"[!] AppImage file not found: {src_path}", file=sys.stderr)
@@ -9775,6 +9844,19 @@ def cmd_set_source(slug: str, source_spec: str) -> int:
 
 
 def cmd_scan(scan_dir: str = "") -> int:
+    eng = _try_chameleon_engine()
+    if eng is not None:
+        dirs = [Path(os.path.expanduser(scan_dir))] if scan_dir else None
+        res = eng.discover_system_appimages(scan_dirs=dirs, force_retry_local=True, log_cb=print)
+        for ln in res.get("lines") or []:
+            print(f"  {ln}")
+        print(
+            f"[*] Auto-discovery complete: {res['adopted']} newly adopted, "
+            f"{res['upgraded']} existing AppImage(s) linked to upstream repos, "
+            f"{res['unresolved']} local-only."
+        )
+        return 0
+
     target = Path(os.path.expanduser(scan_dir or str(APP_DIR)))
     if not target.is_dir():
         print(f"[*] Directory does not exist: {target}")
@@ -10006,7 +10088,7 @@ print_help() {
     echo "  imos opi <query>                      Search/install community OBS packages via OPI (UNSUPPORTED; use at own risk)"
     echo ""
     echo -e "${CYAN}ImagineOS Helpers:${RESET}"
-    echo "  imos codecs | nvidia | mok | welcome | updater | guide"
+    echo "  imos store | chameleon | codecs | nvidia | mok | welcome | updater | guide"
     echo ""
 }
 
@@ -10394,6 +10476,14 @@ PYCL_CLI
 
     updater)
         exec /usr/bin/imagineos-updater "$@"
+        ;;
+
+    store|chameleon|gui)
+        if [[ -x /usr/bin/chameleon-installer ]]; then
+            exec /usr/bin/chameleon-installer "$@"
+        fi
+        echo -e "${YELLOW}[!] Chameleon Installer (/usr/bin/chameleon-installer) is not installed yet.${RESET}" >&2
+        exit 1
         ;;
 
     sched|scheduler|scx)

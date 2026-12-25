@@ -1,0 +1,17 @@
+#!/usr/bin/env python3
+"""Launcher for ImagineOS Chameleon Installer (works both installed and from repo checkout)."""
+import sys
+from pathlib import Path
+
+for candidate in (
+    Path("/usr/lib/chameleon-installer"),
+    Path(__file__).resolve().parent.parent,
+):
+    if (candidate / "chameleon" / "ui.py").is_file():
+        sys.path.insert(0, str(candidate))
+        break
+
+from chameleon.ui import main
+
+if __name__ == "__main__":
+    raise SystemExit(main())

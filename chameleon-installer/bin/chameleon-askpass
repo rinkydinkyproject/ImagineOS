@@ -1,0 +1,24 @@
+#!/usr/bin/env python3
+"""Minimal native PyQt6 SUDO_ASKPASS dialog for yay/AUR privilege elevation inside Chameleon Installer."""
+import sys
+from PyQt6.QtWidgets import QApplication, QInputDialog, QLineEdit
+
+
+def main() -> int:
+    app = QApplication(sys.argv)
+    prompt = " ".join(sys.argv[1:]).strip() or "Enter your password to complete AUR package installation:"
+    pwd, ok = QInputDialog.getText(
+        None,
+        "Chameleon Installer — Authentication Required",
+        prompt,
+        QLineEdit.EchoMode.Password,
+    )
+    if ok and pwd:
+        sys.stdout.write(pwd + "\n")
+        sys.stdout.flush()
+        return 0
+    return 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

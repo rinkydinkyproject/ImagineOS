@@ -7,6 +7,9 @@ cache/
 tmp/
 _legacy_backup/
 release-stage/
+chameleon-installer/dist/
+__pycache__/
+*.pyc
 
 # Raw/source media & logs
 *.iso

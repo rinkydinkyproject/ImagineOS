@@ -1,0 +1,249 @@
+#!/usr/bin/env python3
+"""Unit & offscreen PyQt6 smoke tests for Chameleon Installer."""
+import os
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+APP_ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(APP_ROOT))
+
+from chameleon import appimage_engine, backends, metadata, models  # noqa: E402
+
+
+class TestChameleonModelsAndEngine(unittest.TestCase):
+    def test_parse_github_repo(self):
+        self.assertEqual(appimage_engine.parse_github_repo("owner/repo"), ("owner", "repo"))
+        self.assertEqual(
+            appimage_engine.parse_github_repo("https://github.com/imputnet/helium-linux/releases"),
+            ("imputnet", "helium-linux"),
+        )
+        self.assertIsNone(appimage_engine.parse_github_repo("not a repo"))
+
+    def test_pick_appimage_asset_arch(self):
+        assets = [
+            {"name": "MyApp-1.0-arm64.AppImage", "browser_download_url": "https://ex/arm64"},
+            {"name": "MyApp-1.0-x86_64.AppImage", "browser_download_url": "https://ex/x86"},
+            {"name": "MyApp-1.0-x86_64.AppImage.zsync", "browser_download_url": "https://ex/zsync"},
+        ]
+        x86 = appimage_engine.pick_appimage_asset(assets, target_arch="x86_64")
+        arm = appimage_engine.pick_appimage_asset(assets, target_arch="aarch64")
+        self.assertIsNotNone(x86)
+        self.assertIsNotNone(arm)
+        self.assertIn("x86_64", x86["name"])
+        self.assertIn("arm64", arm["name"])
+
+    def test_upd_info_parsing(self):
+        self.assertEqual(
+            appimage_engine.parse_upd_info_to_source("gh-releases-zsync|owner|repo|latest|*.AppImage.zsync"),
+            ("github", "owner/repo"),
+        )
+        self.assertEqual(
+            appimage_engine.parse_upd_info_to_source("zsync|https://example.org/app.AppImage.zsync"),
+            ("url", "https://example.org/app.AppImage"),
+        )
+
+    def test_config_opi_dismissal_persistence(self):
+        with tempfile.TemporaryDirectory() as td:
+            cfg_path = Path(td) / "chameleon.json"
+            with mock.patch.object(models, "CHAMELEON_CONFIG", cfg_path):
+                cfg = models.load_config()
+                self.assertFalse(cfg["opi_disclaimer_dismissed"])
+                cfg["opi_disclaimer_dismissed"] = True
+                models.save_config(cfg)
+                reloaded = models.load_config()
+                self.assertTrue(reloaded["opi_disclaimer_dismissed"])
+
+    def test_adopt_and_remove_local_appimage(self):
+        with tempfile.TemporaryDirectory() as td:
+            td_p = Path(td)
+            fake_ai = td_p / "SampleTool.AppImage"
+            fake_ai.write_bytes(b"\x7fELFfakeappimage gh-releases-zsync|acme|sampletool|latest|Sample.AppImage.zsync\x00")
+            with (
+                mock.patch.object(appimage_engine, "APPIMAGE_DIR", td_p / "Applications"),
+                mock.patch.object(appimage_engine, "APPIMAGE_REGISTRY", td_p / "appimages.json"),
+                mock.patch.object(appimage_engine, "USER_DESKTOP_DIR", td_p / "applications"),
+                mock.patch.object(appimage_engine, "USER_ICON_DIR", td_p / "icons"),
+                mock.patch.object(appimage_engine, "extract_appimage_icon", return_value="application-x-executable"),
+            ):
+                ok, msg = appimage_engine.adopt_local_appimage(str(fake_ai))
+                self.assertTrue(ok, msg)
+                installed = appimage_engine.list_installed_appimages()
+                self.assertEqual(len(installed), 1)
+                self.assertEqual(installed[0].extra["repo"], "acme/sampletool")
+                ok_set, _ = appimage_engine.set_appimage_source("sampletool", "other/repo2")
+                self.assertTrue(ok_set)
+                installed2 = appimage_engine.list_installed_appimages()
+                self.assertEqual(installed2[0].extra["repo"], "other/repo2")
+                ok_rm, _ = appimage_engine.remove_appimage("sampletool")
+                self.assertTrue(ok_rm)
+                self.assertEqual(len(appimage_engine.list_installed_appimages()), 0)
+
+    def test_appimage_stem_electron_and_system_auto_discovery(self):
+        self.assertEqual(appimage_engine._clean_appimage_stem("Obsidian-1.7.7.AppImage"), ("Obsidian", "1.7.7"))
+        self.assertEqual(appimage_engine._clean_appimage_stem("Krita-5.2.6-x86_64.AppImage"), ("Krita", "5.2.6"))
+        self.assertEqual(appimage_engine._clean_appimage_stem("FreeTube_0.22.0_amd64.AppImage"), ("FreeTube", "0.22.0"))
+        self.assertTrue(appimage_engine._versions_equivalent("1.7.7", "v1.7.7"))
+        self.assertFalse(appimage_engine._versions_equivalent("5.2.3", "v5.2.6"))
+        self.assertEqual(
+            appimage_engine._parse_electron_app_update_yml("provider: github\nowner: obsidianmd\nrepo: obsidian-releases\n"),
+            ("github", "obsidianmd/obsidian-releases"),
+        )
+
+        # End-to-end test: system-wide discovery adopts an existing AppImage & upgrades a pre-existing 'local' entry
+        with tempfile.TemporaryDirectory() as td:
+            td_p = Path(td)
+            apps_dir = td_p / "Applications"
+            apps_dir.mkdir()
+            obs_ai = apps_dir / "Obsidian-1.7.7.AppImage"
+            obs_ai.write_bytes(b"\x7fELFfake-obsidian")
+            krita_ai = apps_dir / "Krita-5.2.3-x86_64.AppImage"
+            krita_ai.write_bytes(b"\x7fELFfake-krita")
+
+            reg_path = td_p / "appimages.json"
+            # Pre-seed Krita as an older untracked 'local' entry in appimages.json
+            reg_path.write_text(
+                '{"apps": {"krita": {"name": "Krita", "source_type": "local", "source_url": "", "tag": "adopted", "path": "'
+                + str(krita_ai)
+                + '"}}}',
+                encoding="utf-8",
+            )
+            fake_hub = [
+                {"name": "Obsidian", "repo": "obsidianmd/obsidian-releases", "description": "Notes"},
+                {"name": "Krita", "repo": "KDE/krita", "description": "Digital painting"},
+            ]
+
+            def fake_verify(repo_spec):
+                if repo_spec == "obsidianmd/obsidian-releases":
+                    return True, "v1.7.7"
+                if repo_spec == "KDE/krita":
+                    return True, "v5.2.6"
+                return False, ""
+
+            with (
+                mock.patch.object(appimage_engine, "APPIMAGE_DIR", apps_dir),
+                mock.patch.object(appimage_engine, "APPIMAGE_REGISTRY", reg_path),
+                mock.patch.object(appimage_engine, "USER_DESKTOP_DIR", td_p / "applications"),
+                mock.patch.object(appimage_engine, "USER_ICON_DIR", td_p / "icons"),
+                mock.patch.object(appimage_engine, "extract_appimage_icon", return_value="application-x-executable"),
+                mock.patch.object(appimage_engine, "load_appimagehub_catalog", return_value=fake_hub),
+                mock.patch.object(appimage_engine, "_verify_github_appimage_repo", side_effect=fake_verify),
+            ):
+                res = appimage_engine.discover_system_appimages(scan_dirs=[apps_dir], force_retry_local=True)
+                self.assertEqual(res["adopted"], 1)   # Obsidian newly adopted in-place
+                self.assertEqual(res["upgraded"], 1)  # Existing 'local' Krita auto-linked!
+                self.assertEqual(res["unresolved"], 0)
+                reg_after = appimage_engine.load_registry()["apps"]
+                self.assertEqual(reg_after["obsidian"]["repo"], "obsidianmd/obsidian-releases")
+                self.assertEqual(reg_after["obsidian"]["tag"], "1.7.7")
+                self.assertTrue(appimage_engine._versions_equivalent(reg_after["obsidian"]["tag"], "v1.7.7"))
+                self.assertEqual(reg_after["obsidian"]["discovered_via"], "appimagehub")
+                self.assertEqual(reg_after["krita"]["repo"], "KDE/krita")
+                self.assertEqual(reg_after["krita"]["tag"], "5.2.3")      # Older -> will flag v5.2.6 update!
+                # Manual override (advanced option) still works
+                ok_man, _ = appimage_engine.set_appimage_source("krita", "custom/krita-fork")
+                self.assertTrue(ok_man)
+                self.assertEqual(appimage_engine.load_registry()["apps"]["krita"]["discovered_via"], "manual")
+
+    def test_opi_plugin_search(self):
+        hits = backends.search_opi("vscode")
+        self.assertTrue(any(h.name == "vscode" and h.source_type == "opi" for h in hits))
+
+    def test_distro_detection_and_pacman_parser(self):
+        fam = models.detect_distro_family()
+        self.assertIn(fam, ("arch", "opensuse"))
+        d = models.get_distro_info()
+        self.assertIn(d["native_type"], ("rpm", "pacman"))
+        self.assertIn(d["community_type"], ("opi", "aur"))
+
+    def test_metadata_ratings_and_formatting(self):
+        self.assertEqual(metadata.format_compact_number(0), "")
+        self.assertEqual(metadata.format_compact_number(850), "850")
+        self.assertEqual(metadata.format_compact_number(15400), "15.4K")
+        self.assertEqual(metadata.format_compact_number(216000), "216K")
+        self.assertEqual(metadata.format_compact_number(12900000), "12.9M")
+
+        self.assertGreaterEqual(metadata.rating_from_monthly_installs(200000), 4.8)
+        self.assertGreaterEqual(metadata.rating_from_github_stars(25000), 4.7)
+        self.assertGreaterEqual(metadata.rating_from_aur_votes(800, 15.0), 4.6)
+        self.assertEqual(metadata.star_string(4.9), "★★★★★")
+        self.assertEqual(metadata.star_string(3.8), "★★★★☆")
+
+
+class TestChameleonUIHeadless(unittest.TestCase):
+    def test_qt6_window_and_community_dialog_render(self):
+        os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+        from PyQt6.QtWidgets import QApplication
+        from chameleon.ui import ChameleonMainWindow, CommunityDisclaimerDialog, STYLESHEET, StoreAppTile
+
+        app = QApplication.instance() or QApplication([])
+        app.setStyleSheet(STYLESHEET)
+
+        win = ChameleonMainWindow(initial_tab=0)
+        win.show()
+        app.processEvents()
+        self.assertEqual(win.stack.count(), 6)
+        self.assertIn(win.native_type, win.source_chips)
+        self.assertIn("flatpak", win.source_chips)
+        self.assertIn("appimage", win.source_chips)
+        self.assertIn(win.community_type, win.source_chips)
+
+        # Render synthetic macOS App Store shelves
+        vlc_native = models.AppItem(
+            "pacman:vlc", "VLC", "VLC media player", "3.0.21", win.native_type, "Native Repo", "extra", "vlc",
+            installed=True, developer="VideoLAN", rating=4.9, downloads_label="180K/mo", verified=True,
+        )
+        vlc_fp = models.AppItem(
+            "flatpak:org.videolan.VLC", "VLC", "VLC Flatpak", "3.0.21", "flatpak", "Flatpak · flathub", "flathub",
+            "org.videolan.VLC", developer="VideoLAN", rating=4.9, downloads_label="180K/mo", verified=True,
+            description="VLC is a free and open source cross-platform multimedia player.", license_name="GPL-2.0",
+        )
+        vlc_native.alternates = [vlc_fp]
+        sample = [
+            vlc_native,
+            vlc_fp,
+            models.AppItem("appimage:hub:acme/tool", "SampleAI", "AppImage tool", "v2.0", "appimage", "AppImageHub (GitHub)", "acme/tool", "acme/tool", rating=4.6, downloads_label="★ 4.2K"),
+            models.AppItem("aur:yay-pkg", "yay-pkg", "Community package", "1.0", win.community_type, "Community", "AUR", "yay-pkg", rating=4.4, downloads_label="320 votes"),
+        ]
+        win._render_storefront("discover", {"Popular & Top Rated": sample})
+        app.processEvents()
+        tile = StoreAppTile(vlc_native)
+        self.assertEqual(tile.item.name, "VLC")
+
+        # Render inline detail sheet with cross-source alternates
+        win._render_detail_view(vlc_native)
+        app.processEvents()
+        self.assertGreater(win.detail_layout.count(), 3)
+
+        # Render unified search results
+        win._on_search_done(sample, "")
+        app.processEvents()
+        self.assertIn("4 results", win.search_count_lbl.text())
+
+        # Verify ALL 6 Linux distro community disclaimer dialogs & theme presets!
+        from chameleon.themes import THEME_LABELS, build_theme_stylesheet
+        from chameleon.ui import ThemeWelcomeDialog
+
+        for fam in ("opensuse", "arch", "debian", "fedora", "gentoo", "slackware"):
+            dlg = CommunityDisclaimerDialog(win, family=fam)
+            self.assertFalse(dlg.chk_dismiss.isChecked())
+            dlg.chk_dismiss.setChecked(True)
+            dlg._accept()
+            self.assertTrue(dlg.dont_show_again)
+
+        for mode in THEME_LABELS:
+            qss, tok = build_theme_stylesheet(mode, app=app)
+            self.assertIn("QMainWindow", qss)
+            self.assertIn("bg", tok)
+
+        tw = ThemeWelcomeDialog("CachyOS Linux", win)
+        self.assertEqual(tw.combo.count(), 4)
+        tw._confirm()
+        self.assertIn(tw.selected_theme, THEME_LABELS)
+        win.close()
+
+
+if __name__ == "__main__":
+    unittest.main()

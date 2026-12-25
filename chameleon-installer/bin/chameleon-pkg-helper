@@ -1,0 +1,368 @@
+#!/usr/bin/env bash
+# ==============================================================================
+# Chameleon Installer Privileged Package Helper (invoked via pkexec)
+# Universal Multi-Distro Support:
+#   - openSUSE / ImagineOS : zypper / transactional-update + OPI
+#   - Arch / CachyOS       : pacman (+ AUR via non-root yay/paru)
+#   - Debian / Ubuntu      : apt-get + Pacstall
+#   - Fedora / RHEL        : dnf / dnf5 / rpm-ostree + COPR
+#   - Gentoo               : emerge / Portage + GURU overlay
+#   - Slackware            : slackpkg / removepkg + SlackBuilds (sboinstall/sbopkg)
+# ==============================================================================
+set -uo pipefail
+
+ACTION="${1:-}"
+PKG="${2:-}"
+EXTRA="${3:-}"
+
+if [[ -z "$ACTION" ]]; then
+    echo "Usage: $0 <action> [package] [extra]" >&2
+    exit 2
+fi
+
+case "$ACTION" in
+    pacman-upgrade|apt-upgrade|dnf-upgrade|portage-upgrade|slackpkg-upgrade|rpm-upgrade|pacstall-upgrade)
+        ;;
+    *)
+        if [[ -z "$PKG" || ! "$PKG" =~ ^[A-Za-z0-9@._+:/-]+$ ]]; then
+            echo "[!] Invalid package identifier: ${PKG}" >&2
+            exit 2
+        fi
+        ;;
+esac
+
+wait_pacman_lock() {
+    local waited=0
+    while [[ -f /var/lib/pacman/db.lck ]]; do
+        echo "PROGRESS:8:Waiting for another pacman process (/var/lib/pacman/db.lck)... (${waited}s)"
+        sleep 2
+        waited=$((waited + 2))
+        if [[ "$waited" -ge 180 ]]; then
+            echo "[!] /var/lib/pacman/db.lck is still locked after 3 minutes." >&2
+            exit 1
+        fi
+    done
+}
+
+wait_apt_lock() {
+    local waited=0
+    while fuser /var/lib/dpkg/lock-frontend /var/lib/apt/lists/lock >/dev/null 2>&1; do
+        echo "PROGRESS:8:Waiting for another APT/dpkg process... (${waited}s)"
+        sleep 2
+        waited=$((waited + 2))
+        if [[ "$waited" -ge 180 ]]; then
+            echo "[!] APT/dpkg is still locked after 3 minutes." >&2
+            exit 1
+        fi
+    done
+}
+
+# Yield background openSUSE repo refresh if present
+if systemctl is-active --quiet imagineos-repo-refresh.service 2>/dev/null; then
+    echo "PROGRESS:10:Pausing background repository refresh for Chameleon Installer..."
+    systemctl stop imagineos-repo-refresh.service >/dev/null 2>&1 || true
+    sleep 1
+fi
+
+IS_IMMUTABLE=0
+if command -v transactional-update >/dev/null 2>&1 && { [[ -f /etc/imagineos-immutable ]] || findmnt -n -o OPTIONS / 2>/dev/null | grep -qw ro; }; then
+    IS_IMMUTABLE=1
+fi
+IS_OSTREE=0
+if command -v rpm-ostree >/dev/null 2>&1 && [[ -e /run/ostree-booted ]]; then
+    IS_OSTREE=1
+fi
+
+case "$ACTION" in
+    # --- openSUSE / ImagineOS ---
+    rpm-install)
+        echo "PROGRESS:25:Installing RPM package '${PKG}'..."
+        if [[ "$IS_IMMUTABLE" -eq 1 ]]; then
+            transactional-update --non-interactive --continue pkg install --auto-agree-with-licenses "$PKG" 2>&1
+            RC=$?
+            [[ "$RC" -eq 0 ]] && echo "REBOOT_RECOMMENDED=1"
+        else
+            zypper --non-interactive --gpg-auto-import-keys in --auto-agree-with-licenses "$PKG" 2>&1
+            RC=$?
+        fi
+        echo "PROGRESS:100:Finished RPM install (exit ${RC})."
+        exit "$RC"
+        ;;
+    rpm-remove)
+        echo "PROGRESS:25:Removing RPM package '${PKG}'..."
+        if [[ "$IS_IMMUTABLE" -eq 1 ]]; then
+            transactional-update --non-interactive --continue pkg remove "$PKG" 2>&1
+            RC=$?
+            [[ "$RC" -eq 0 ]] && echo "REBOOT_RECOMMENDED=1"
+        else
+            zypper --non-interactive rm "$PKG" 2>&1
+            RC=$?
+        fi
+        echo "PROGRESS:100:Finished RPM removal (exit ${RC})."
+        exit "$RC"
+        ;;
+    rpm-upgrade)
+        echo "PROGRESS:25:Running openSUSE / ImagineOS system upgrade..."
+        if [[ "$IS_IMMUTABLE" -eq 1 ]]; then
+            transactional-update --non-interactive --continue dup 2>&1
+            RC=$?
+            [[ "$RC" -eq 0 ]] && echo "REBOOT_RECOMMENDED=1"
+        else
+            zypper --non-interactive --gpg-auto-import-keys dup --auto-agree-with-licenses 2>&1
+            RC=$?
+        fi
+        echo "PROGRESS:100:Finished openSUSE upgrade (exit ${RC})."
+        exit "$RC"
+        ;;
+    opi-install)
+        if ! command -v /usr/bin/opi >/dev/null 2>&1; then
+            echo "[!] 'opi' is not installed yet. Install 'opi' from openSUSE RPMs first." >&2
+            exit 1
+        fi
+        echo "PROGRESS:25:Installing community OPI package '${PKG}' (unsupported OBS source)..."
+        if [[ "$IS_IMMUTABLE" -eq 1 ]]; then
+            transactional-update --non-interactive --continue run /usr/bin/opi -n "$PKG" 2>&1
+            RC=$?
+            [[ "$RC" -eq 0 ]] && echo "REBOOT_RECOMMENDED=1"
+        else
+            /usr/bin/opi -n "$PKG" 2>&1
+            RC=$?
+        fi
+        echo "PROGRESS:100:Finished OPI install (exit ${RC})."
+        exit "$RC"
+        ;;
+
+    # --- Arch / CachyOS ---
+    pacman-install)
+        wait_pacman_lock
+        echo "PROGRESS:25:Installing '${PKG}' via pacman..."
+        pacman -S --noconfirm --needed "$PKG" 2>&1
+        RC=$?
+        echo "PROGRESS:100:Finished pacman install (exit ${RC})."
+        exit "$RC"
+        ;;
+    pacman-remove)
+        wait_pacman_lock
+        echo "PROGRESS:25:Removing '${PKG}' via pacman..."
+        pacman -Rs --noconfirm "$PKG" 2>&1 || pacman -R --noconfirm "$PKG" 2>&1
+        RC=$?
+        echo "PROGRESS:100:Finished pacman removal (exit ${RC})."
+        exit "$RC"
+        ;;
+    pacman-upgrade)
+        wait_pacman_lock
+        echo "PROGRESS:25:Running full Arch/CachyOS system upgrade (pacman -Syu)..."
+        pacman -Syu --noconfirm 2>&1
+        RC=$?
+        if [[ "$RC" -eq 0 && ! -d "/usr/lib/modules/$(uname -r)" ]]; then
+            echo "REBOOT_RECOMMENDED=1"
+            echo "REBOOT_REASON:Linux kernel was updated — reboot recommended."
+        fi
+        echo "PROGRESS:100:Finished pacman system upgrade (exit ${RC})."
+        exit "$RC"
+        ;;
+
+    # --- Debian / Ubuntu (APT + Pacstall) ---
+    apt-install)
+        wait_apt_lock
+        export DEBIAN_FRONTEND=noninteractive
+        echo "PROGRESS:25:Installing '${PKG}' via APT..."
+        apt-get update -qq 2>&1 || true
+        apt-get install -y "$PKG" 2>&1
+        RC=$?
+        echo "PROGRESS:100:Finished APT install (exit ${RC})."
+        exit "$RC"
+        ;;
+    apt-remove)
+        wait_apt_lock
+        export DEBIAN_FRONTEND=noninteractive
+        echo "PROGRESS:25:Removing '${PKG}' via APT..."
+        apt-get remove -y "$PKG" 2>&1
+        RC=$?
+        echo "PROGRESS:100:Finished APT removal (exit ${RC})."
+        exit "$RC"
+        ;;
+    apt-upgrade)
+        wait_apt_lock
+        export DEBIAN_FRONTEND=noninteractive
+        echo "PROGRESS:25:Running Debian/Ubuntu APT system upgrade..."
+        apt-get update -qq 2>&1
+        apt-get dist-upgrade -y 2>&1
+        RC=$?
+        if [[ "$RC" -eq 0 && -f /var/run/reboot-required ]]; then
+            echo "REBOOT_RECOMMENDED=1"
+            echo "REBOOT_REASON:System upgrade requires a reboot (/var/run/reboot-required)."
+        fi
+        echo "PROGRESS:100:Finished APT system upgrade (exit ${RC})."
+        exit "$RC"
+        ;;
+    pacstall-install)
+        if ! command -v pacstall >/dev/null 2>&1; then
+            echo "[!] Pacstall is not installed yet. Install it from https://pacstall.dev/ or run:" >&2
+            echo "    sudo bash -c \"\$(curl -fsSL https://pacstall.dev/q/install)\"" >&2
+            exit 1
+        fi
+        echo "PROGRESS:25:Installing community Pacstall package '${PKG}'..."
+        pacstall -P -I "$PKG" 2>&1
+        RC=$?
+        echo "PROGRESS:100:Finished Pacstall install (exit ${RC})."
+        exit "$RC"
+        ;;
+    pacstall-remove)
+        if ! command -v pacstall >/dev/null 2>&1; then
+            exit 1
+        fi
+        echo "PROGRESS:25:Removing Pacstall package '${PKG}'..."
+        pacstall -P -R "$PKG" 2>&1
+        RC=$?
+        echo "PROGRESS:100:Finished Pacstall removal (exit ${RC})."
+        exit "$RC"
+        ;;
+    pacstall-upgrade)
+        if ! command -v pacstall >/dev/null 2>&1; then
+            exit 0
+        fi
+        echo "PROGRESS:25:Upgrading Pacstall community packages..."
+        pacstall -P -Up 2>&1
+        RC=$?
+        echo "PROGRESS:100:Finished Pacstall upgrade (exit ${RC})."
+        exit "$RC"
+        ;;
+
+    # --- Fedora / RHEL / Nobara / Bazzite (DNF / rpm-ostree + COPR) ---
+    dnf-install)
+        echo "PROGRESS:25:Installing '${PKG}'..."
+        if [[ "$IS_OSTREE" -eq 1 ]]; then
+            rpm-ostree install --idempotent "$PKG" 2>&1
+            RC=$?
+            [[ "$RC" -eq 0 ]] && echo "REBOOT_RECOMMENDED=1"
+        else
+            dnf install -y "$PKG" 2>&1
+            RC=$?
+        fi
+        echo "PROGRESS:100:Finished Fedora install (exit ${RC})."
+        exit "$RC"
+        ;;
+    dnf-remove)
+        echo "PROGRESS:25:Removing '${PKG}'..."
+        if [[ "$IS_OSTREE" -eq 1 ]]; then
+            rpm-ostree uninstall "$PKG" 2>&1
+            RC=$?
+            [[ "$RC" -eq 0 ]] && echo "REBOOT_RECOMMENDED=1"
+        else
+            dnf remove -y "$PKG" 2>&1
+            RC=$?
+        fi
+        echo "PROGRESS:100:Finished Fedora removal (exit ${RC})."
+        exit "$RC"
+        ;;
+    dnf-upgrade)
+        echo "PROGRESS:25:Running Fedora system upgrade..."
+        if [[ "$IS_OSTREE" -eq 1 ]]; then
+            rpm-ostree upgrade 2>&1
+            RC=$?
+            [[ "$RC" -eq 0 ]] && echo "REBOOT_RECOMMENDED=1"
+        else
+            dnf upgrade -y 2>&1
+            RC=$?
+            if [[ "$RC" -eq 0 ]] && command -v needs-restarting >/dev/null 2>&1; then
+                needs-restarting -r >/dev/null 2>&1 || echo "REBOOT_RECOMMENDED=1"
+            fi
+        fi
+        echo "PROGRESS:100:Finished Fedora upgrade (exit ${RC})."
+        exit "$RC"
+        ;;
+    copr-install)
+        # PKG format: owner/project (and optional EXTRA package name)
+        echo "PROGRESS:25:Enabling Fedora COPR '${PKG}' & installing package..."
+        COPR_REPO="$PKG"
+        COPR_PKG="${EXTRA:-${PKG##*/}}"
+        dnf copr enable -y "$COPR_REPO" 2>&1
+        RC=$?
+        if [[ "$RC" -eq 0 ]]; then
+            dnf install -y "$COPR_PKG" 2>&1
+            RC=$?
+        fi
+        echo "PROGRESS:100:Finished COPR install (exit ${RC})."
+        exit "$RC"
+        ;;
+
+    # --- Gentoo (Portage + GURU Overlay) ---
+    portage-install)
+        echo "PROGRESS:25:Emerging '${PKG}' via Portage..."
+        emerge --ask=n --getbinpkg=y "$PKG" 2>&1
+        RC=$?
+        echo "PROGRESS:100:Finished Portage emerge (exit ${RC})."
+        exit "$RC"
+        ;;
+    portage-remove)
+        echo "PROGRESS:25:Unmerging '${PKG}' via Portage..."
+        emerge --ask=n --depclean "$PKG" 2>&1
+        RC=$?
+        echo "PROGRESS:100:Finished Portage unmerge (exit ${RC})."
+        exit "$RC"
+        ;;
+    portage-upgrade)
+        echo "PROGRESS:25:Syncing Portage & upgrading @world..."
+        emerge --sync 2>&1 || true
+        emerge --ask=n --update --deep --newuse --getbinpkg=y @world 2>&1
+        RC=$?
+        echo "PROGRESS:100:Finished Gentoo @world upgrade (exit ${RC})."
+        exit "$RC"
+        ;;
+    guru-install)
+        echo "PROGRESS:25:Enabling Gentoo GURU community overlay & emerging '${PKG}'..."
+        if command -v eselect >/dev/null 2>&1; then
+            eselect repository enable guru 2>&1 || true
+            emaint sync -r guru 2>&1 || true
+        fi
+        emerge --ask=n --getbinpkg=y "$PKG" 2>&1
+        RC=$?
+        echo "PROGRESS:100:Finished GURU emerge (exit ${RC})."
+        exit "$RC"
+        ;;
+
+    # --- Slackware (slackpkg + SlackBuilds SBo) ---
+    slackpkg-install)
+        echo "PROGRESS:25:Installing '${PKG}' via slackpkg..."
+        slackpkg -batch=on -default_answer=y install "$PKG" 2>&1
+        RC=$?
+        echo "PROGRESS:100:Finished slackpkg install (exit ${RC})."
+        exit "$RC"
+        ;;
+    slackpkg-remove)
+        echo "PROGRESS:25:Removing '${PKG}' via removepkg..."
+        removepkg "$PKG" 2>&1
+        RC=$?
+        echo "PROGRESS:100:Finished Slackware removal (exit ${RC})."
+        exit "$RC"
+        ;;
+    slackpkg-upgrade)
+        echo "PROGRESS:25:Updating Slackware packages via slackpkg..."
+        slackpkg -batch=on -default_answer=y update 2>&1
+        slackpkg -batch=on -default_answer=y upgrade-all 2>&1
+        RC=$?
+        echo "PROGRESS:100:Finished slackpkg upgrade (exit ${RC})."
+        exit "$RC"
+        ;;
+    sbo-install)
+        echo "PROGRESS:25:Building & installing SlackBuild '${PKG}' (SBo)..."
+        if command -v sboinstall >/dev/null 2>&1; then
+            sboinstall -r "$PKG" 2>&1
+            RC=$?
+        elif command -v sbopkg >/dev/null 2>&1; then
+            sbopkg -B -i "$PKG" 2>&1
+            RC=$?
+        else
+            echo "[!] Neither 'sboinstall' (sbotools) nor 'sbopkg' is installed. Install sbotools or sbopkg first." >&2
+            exit 1
+        fi
+        echo "PROGRESS:100:Finished SlackBuilds install (exit ${RC})."
+        exit "$RC"
+        ;;
+
+    *)
+        echo "[!] Unsupported action: $ACTION" >&2
+        exit 2
+        ;;
+esac

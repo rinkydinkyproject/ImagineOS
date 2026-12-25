@@ -1,0 +1,2115 @@
+"""Unified multi-distro package backends for Chameleon Installer:
+- openSUSE / ImagineOS: zypper / transactional-update RPMs + OPI (OBS Community)
+- Arch / CachyOS / Manjaro / EndeavourOS: pacman + yay/paru (AUR Community)
+- Universal: Flatpak (all configured remotes) + AppImage (AppImageHub + AM + GitHub + Local Tracker)
+"""
+from __future__ import annotations
+
+import json
+import os
+import re
+import shutil
+import subprocess
+import time
+import urllib.parse
+import urllib.request
+import xml.etree.ElementTree as ET
+from concurrent.futures import ThreadPoolExecutor, as_completed
+from pathlib import Path
+from typing import Callable
+
+from .appimage_engine import (
+    USER_AGENT,
+    check_appimage_updates,
+    install_appimage,
+    list_installed_appimages,
+    load_am_catalog,
+    load_appimagehub_catalog,
+    remove_appimage,
+    search_appimages,
+    update_appimage,
+)
+from .distro_backends import (
+    check_apt_updates,
+    check_dnf_updates,
+    check_pacstall_updates,
+    check_portage_updates,
+    get_apt_dependencies,
+    get_dnf_dependencies,
+    list_apt_repos,
+    list_dnf_repos,
+    list_installed_apt,
+    list_installed_portage,
+    list_installed_slackpkg,
+    search_apt,
+    search_copr,
+    search_dnf,
+    search_guru,
+    search_pacstall,
+    search_portage,
+    search_sbo,
+    search_slackpkg,
+)
+from .metadata import (
+    fetch_flathub_app_detail,
+    fetch_flathub_collection,
+    format_compact_number,
+    rating_from_aur_votes,
+    rating_from_monthly_installs,
+    search_flathub_metadata,
+)
+from .models import (
+    CACHE_DIR,
+    AppItem,
+    UpdateItem,
+    detect_aur_helper,
+    detect_distro_family,
+    get_distro_info,
+    get_system_arch,
+    is_immutable_system,
+)
+
+PKG_HELPER_PATHS = [
+    Path("/usr/lib/chameleon-installer/chameleon-pkg-helper"),
+    Path("/usr/sbin/chameleon-pkg-helper"),
+    Path(__file__).resolve().parent.parent / "bin" / "chameleon-pkg-helper",
+]
+
+ASKPASS_PATHS = [
+    Path("/usr/bin/chameleon-askpass"),
+    Path(__file__).resolve().parent.parent / "bin" / "chameleon-askpass",
+]
+
+OPI_KNOWN_PLUGINS: list[tuple[str, str]] = [
+    ("codecs", "Packman multimedia codecs (H.264/HEVC/AAC) via OPI"),
+    ("vscode", "Microsoft Visual Studio Code (official Microsoft repo via OPI)"),
+    ("vscodium", "VSCodium open-source VS Code build via OPI"),
+    ("chrome", "Google Chrome browser via OPI"),
+    ("brave", "Brave Privacy Browser via OPI"),
+    ("msedge", "Microsoft Edge browser via OPI"),
+    ("vivaldi", "Vivaldi Browser via OPI"),
+    ("slack", "Slack desktop messaging via OPI"),
+    ("zoom", "Zoom Workplace video conferencing via OPI"),
+    ("teams-for-linux", "Microsoft Teams for Linux community client via OPI"),
+    ("sublime", "Sublime Text editor via OPI"),
+    ("plex", "Plex Media Server via OPI"),
+    ("megasync", "MEGA Cloud Sync desktop client via OPI"),
+    ("dotnet", "Microsoft .NET SDK via OPI"),
+    ("anydesk", "AnyDesk remote desktop via OPI"),
+    ("teamviewer", "TeamViewer remote desktop via OPI"),
+    ("mullvad", "Mullvad VPN client via OPI"),
+    ("yandex-browser", "Yandex Browser via OPI"),
+    ("yandex-disk", "Yandex Disk client via OPI"),
+]
+
+
+def find_pkg_helper() -> str:
+    for p in PKG_HELPER_PATHS:
+        if p.is_file():
+            return str(p)
+    return "/usr/sbin/chameleon-pkg-helper"
+
+
+def find_askpass_helper() -> str:
+    for p in ASKPASS_PATHS:
+        if p.is_file():
+            return str(p)
+    return "/usr/bin/chameleon-askpass"
+
+
+# ==============================================================================
+# 1A. openSUSE RPM / Zypper Backend
+# ==============================================================================
+def list_zypper_repos() -> list[dict]:
+    if not shutil.which("zypper"):
+        return []
+    try:
+        res = subprocess.run(
+            ["zypper", "--non-interactive", "--xmlout", "lr", "-d"],
+            capture_output=True,
+            text=True,
+            timeout=20,
+        )
+        idx = res.stdout.find("<stream>")
+        if idx < 0:
+            return []
+        root = ET.fromstring(res.stdout[idx:])
+        repos = []
+        for node in root.findall(".//repo"):
+            repos.append(
+                {
+                    "alias": node.attrib.get("alias", ""),
+                    "name": node.attrib.get("name", ""),
+                    "enabled": node.attrib.get("enabled", "0") == "1",
+                    "priority": node.attrib.get("priority", "99"),
+                    "url": (node.findtext("url") or "").strip(),
+                }
+            )
+        return repos
+    except Exception:
+        return []
+
+
+def search_rpms(query: str, limit: int = 40) -> list[AppItem]:
+    q = query.strip()
+    if not q or not shutil.which("zypper"):
+        return []
+    try:
+        res = subprocess.run(
+            ["zypper", "--non-interactive", "--no-refresh", "--xmlout", "search", "-s", q],
+            capture_output=True,
+            text=True,
+            timeout=35,
+        )
+        idx = res.stdout.find("<stream>")
+        if idx < 0:
+            return []
+        root = ET.fromstring(res.stdout[idx:])
+        best_by_name: dict[str, AppItem] = {}
+        arch = get_system_arch()
+        qlow = q.lower()
+        for node in root.findall(".//solvable"):
+            if node.attrib.get("kind", "package") != "package":
+                continue
+            name = node.attrib.get("name", "").strip()
+            if not name:
+                continue
+            nlow = name.lower()
+            if ("-debuginfo" in nlow or "-debugsource" in nlow) and "debug" not in qlow:
+                continue
+            status = node.attrib.get("status", "")
+            installed = status in ("installed", "other-version")
+            edition = node.attrib.get("edition", "")
+            pkg_arch = node.attrib.get("arch", arch)
+            repo = node.attrib.get("repository", "") or "openSUSE Repo"
+            summary = node.attrib.get("summary", "").strip()
+            existing = best_by_name.get(name)
+            if existing is None or (installed and not existing.installed):
+                best_by_name[name] = AppItem(
+                    id=f"rpm:{name}",
+                    name=name,
+                    summary=summary or f"RPM package from {repo}",
+                    version=edition,
+                    source_type="rpm",
+                    source_label=f"openSUSE · {repo}",
+                    repo_or_remote=repo,
+                    install_ref=name,
+                    installed=installed,
+                    icon_name=name,
+                    downloads_label=f"Official · {repo}",
+                    arch=pkg_arch,
+                )
+        items = list(best_by_name.values())
+        items.sort(
+            key=lambda it: (
+                0 if it.name.lower() == qlow else (1 if it.name.lower().startswith(qlow) else 2),
+                0 if it.installed else 1,
+                len(it.name),
+                it.name.lower(),
+            )
+        )
+        return items[:limit]
+    except Exception:
+        return []
+
+
+def list_installed_rpms(filter_text: str = "", limit: int = 200) -> list[AppItem]:
+    if not shutil.which("rpm"):
+        return []
+    try:
+        res = subprocess.run(
+            ["rpm", "-qa", "--qf", "%{NAME}\t%{VERSION}-%{RELEASE}\t%{ARCH}\t%{SUMMARY}\n"],
+            capture_output=True,
+            text=True,
+            timeout=20,
+        )
+        ft = filter_text.strip().lower()
+        items = []
+        for line in res.stdout.splitlines():
+            cols = line.split("\t")
+            if len(cols) < 4:
+                continue
+            name, ver, arch, summ = cols[0], cols[1], cols[2], cols[3]
+            if ft and ft not in name.lower() and ft not in summ.lower():
+                continue
+            items.append(
+                AppItem(
+                    id=f"rpm:{name}",
+                    name=name,
+                    summary=summ,
+                    version=ver,
+                    source_type="rpm",
+                    source_label="openSUSE RPM (Installed)",
+                    repo_or_remote="Installed RPM",
+                    install_ref=name,
+                    installed=True,
+                    arch=arch,
+                )
+            )
+        items.sort(key=lambda x: x.name.lower())
+        return items[:limit]
+    except Exception:
+        return []
+
+
+def check_rpm_updates() -> list[UpdateItem]:
+    if not shutil.which("zypper"):
+        return []
+    try:
+        res = subprocess.run(
+            ["zypper", "--non-interactive", "--no-refresh", "--xmlout", "list-updates"],
+            capture_output=True,
+            text=True,
+            timeout=45,
+        )
+        idx = res.stdout.find("<stream>")
+        if idx < 0:
+            return []
+        root = ET.fromstring(res.stdout[idx:])
+        updates = []
+        seen = set()
+        for node in root.findall(".//update"):
+            if node.attrib.get("kind", "package") != "package":
+                continue
+            name = node.attrib.get("name", "").strip()
+            if not name or name in seen:
+                continue
+            seen.add(name)
+            updates.append(
+                UpdateItem(
+                    id=f"rpm:{name}",
+                    name=name,
+                    source_type="rpm",
+                    source_label="openSUSE RPM",
+                    current_version=node.attrib.get("edition-old", ""),
+                    new_version=node.attrib.get("edition", ""),
+                    install_ref=name,
+                )
+            )
+        updates.sort(key=lambda u: u.name.lower())
+        return updates
+    except Exception:
+        return []
+
+
+# ==============================================================================
+# 1B. Arch / CachyOS Pacman Backend
+# ==============================================================================
+def list_pacman_repos() -> list[dict]:
+    if not shutil.which("pacman"):
+        return []
+    repos = []
+    if shutil.which("pacman-conf"):
+        try:
+            r = subprocess.run(["pacman-conf", "--repo-list"], capture_output=True, text=True, timeout=10)
+            for repo_name in [x.strip() for x in r.stdout.splitlines() if x.strip()]:
+                sr = subprocess.run(["pacman-conf", f"--repo={repo_name}", "Server"], capture_output=True, text=True, timeout=10)
+                first_url = next((x.strip() for x in sr.stdout.splitlines() if x.strip()), "mirrorlist")
+                repos.append(
+                    {
+                        "alias": repo_name,
+                        "name": repo_name,
+                        "enabled": True,
+                        "priority": "official",
+                        "url": first_url,
+                    }
+                )
+            return repos
+        except Exception:
+            pass
+    # Fallback parse /etc/pacman.conf
+    try:
+        for line in Path("/etc/pacman.conf").read_text(encoding="utf-8", errors="ignore").splitlines():
+            m = re.match(r"^\s*\[([^\]]+)\]\s*$", line)
+            if m and m.group(1) != "options":
+                repos.append({"alias": m.group(1), "name": m.group(1), "enabled": True, "priority": "official", "url": "/etc/pacman.conf"})
+    except Exception:
+        pass
+    return repos
+
+
+def search_pacman(query: str, limit: int = 40) -> list[AppItem]:
+    q = query.strip()
+    if not q or not shutil.which("pacman"):
+        return []
+    try:
+        res = subprocess.run(["pacman", "-Ss", q], capture_output=True, text=True, timeout=20)
+        lines = res.stdout.splitlines()
+        best: dict[str, AppItem] = {}
+        arch = get_system_arch()
+        qlow = q.lower()
+        i = 0
+        while i < len(lines):
+            hdr = lines[i]
+            if not hdr or hdr.startswith(" "):
+                i += 1
+                continue
+            desc = lines[i + 1].strip() if (i + 1 < len(lines) and lines[i + 1].startswith(" ")) else ""
+            i += 2 if desc else 1
+            # Format: repo/pkgname version [groups] [installed(: ver)]
+            m = re.match(r"^([^/\s]+)/(\S+)\s+(\S+)(.*)$", hdr.strip())
+            if not m:
+                continue
+            repo, name, ver, tail = m.group(1), m.group(2), m.group(3), m.group(4)
+            installed = "[installed" in tail.lower()
+            if name not in best or (installed and not best[name].installed):
+                best[name] = AppItem(
+                    id=f"pacman:{name}",
+                    name=name,
+                    summary=desc or f"Official {repo} package",
+                    version=ver,
+                    source_type="pacman",
+                    source_label=f"Pacman · {repo}",
+                    repo_or_remote=repo,
+                    install_ref=name,
+                    installed=installed,
+                    icon_name=name,
+                    downloads_label=f"Official · {repo}",
+                    arch=arch,
+                )
+        items = list(best.values())
+        items.sort(
+            key=lambda it: (
+                0 if it.name.lower() == qlow else (1 if it.name.lower().startswith(qlow) else 2),
+                0 if it.installed else 1,
+                len(it.name),
+                it.name.lower(),
+            )
+        )
+        return items[:limit]
+    except Exception:
+        return []
+
+
+def list_installed_pacman(filter_text: str = "", limit: int = 250) -> list[AppItem]:
+    if not shutil.which("pacman"):
+        return []
+    ft = filter_text.strip().lower()
+    aur_names: set[str] = set()
+    try:
+        r_m = subprocess.run(["pacman", "-Qqm"], capture_output=True, text=True, timeout=10)
+        aur_names = {x.strip() for x in r_m.stdout.splitlines() if x.strip()}
+    except Exception:
+        pass
+    try:
+        # Prefer explicitly installed packages (-Qe) so the list is user-relevant & snappy
+        res = subprocess.run(["pacman", "-Qe"], capture_output=True, text=True, timeout=15)
+        items = []
+        arch = get_system_arch()
+        aur_h = detect_aur_helper()
+        for line in res.stdout.splitlines():
+            parts = line.strip().split()
+            if len(parts) < 2:
+                continue
+            name, ver = parts[0], parts[1]
+            if ft and ft not in name.lower():
+                continue
+            is_aur = name in aur_names
+            items.append(
+                AppItem(
+                    id=f"{'aur' if is_aur else 'pacman'}:{name}",
+                    name=name,
+                    summary="Installed AUR community package" if is_aur else "Explicitly installed official repository package",
+                    version=ver,
+                    source_type="aur" if is_aur else "pacman",
+                    source_label=f"AUR · {aur_h} (Installed)" if is_aur else "Pacman (Installed)",
+                    repo_or_remote="AUR" if is_aur else "Official Repo",
+                    install_ref=name,
+                    installed=True,
+                    arch=arch,
+                )
+            )
+        items.sort(key=lambda x: x.name.lower())
+        return items[:limit]
+    except Exception:
+        return []
+
+
+def check_pacman_updates() -> list[UpdateItem]:
+    if not shutil.which("pacman"):
+        return []
+    updates = []
+    # Prefer checkupdates (from pacman-contrib) — safe non-root check without touching sync DB!
+    cmd = ["checkupdates"] if shutil.which("checkupdates") else ["pacman", "-Qu"]
+    try:
+        res = subprocess.run(cmd, capture_output=True, text=True, timeout=45)
+        for line in res.stdout.splitlines():
+            # Format: pkgname oldver -> newver
+            m = re.match(r"^(\S+)\s+(\S+)\s+->\s+(\S+)", line.strip())
+            if not m:
+                continue
+            name, cur, new = m.group(1), m.group(2), m.group(3)
+            updates.append(
+                UpdateItem(
+                    id=f"pacman:{name}",
+                    name=name,
+                    source_type="pacman",
+                    source_label="Arch / CachyOS (pacman)",
+                    current_version=cur,
+                    new_version=new,
+                    install_ref=name,
+                )
+            )
+    except Exception:
+        pass
+    updates.sort(key=lambda u: u.name.lower())
+    return updates
+
+
+# ==============================================================================
+# 1C. Arch AUR (yay / paru) Community Backend
+# ==============================================================================
+def _installed_foreign_pacman() -> set[str]:
+    if not shutil.which("pacman"):
+        return set()
+    try:
+        r = subprocess.run(["pacman", "-Qqm"], capture_output=True, text=True, timeout=8)
+        return {x.strip() for x in r.stdout.splitlines() if x.strip()}
+    except Exception:
+        return set()
+
+
+def search_aur(query: str, limit: int = 25) -> list[AppItem]:
+    """Search Arch User Repository via official AUR RPC v5 API (with local installed status)."""
+    q = query.strip()
+    if not q:
+        return []
+    installed_aur = _installed_foreign_pacman()
+    aur_helper = detect_aur_helper()
+    items: list[AppItem] = []
+
+    try:
+        url = f"https://aur.archlinux.org/rpc/v5/search/{urllib.parse.quote(q)}?by=name-desc"
+        req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
+        with urllib.request.urlopen(req, timeout=12) as resp:
+            data = json.loads(resp.read().decode("utf-8", errors="replace"))
+        raw = data.get("results") or [] if isinstance(data, dict) else []
+        qlow = q.lower()
+        raw.sort(
+            key=lambda r: (
+                0 if str(r.get("Name", "")).lower() == qlow else (1 if str(r.get("Name", "")).lower().startswith(qlow) else 2),
+                -float(r.get("Popularity") or 0.0),
+                -int(r.get("NumVotes") or 0),
+            )
+        )
+        for r in raw[:limit]:
+            name = str(r.get("Name") or "").strip()
+            if not name:
+                continue
+            ver = str(r.get("Version") or "")
+            desc = str(r.get("Description") or "").strip()
+            votes = int(r.get("NumVotes") or 0)
+            pop = float(r.get("Popularity") or 0.0)
+            ood = " [Out-of-date]" if r.get("OutOfDate") else ""
+            maint = str(r.get("Maintainer") or "Community")
+            items.append(
+                AppItem(
+                    id=f"aur:{name}",
+                    name=name,
+                    summary=f"{desc}{ood}" if desc else f"AUR community package{ood}",
+                    version=ver,
+                    source_type="aur",
+                    source_label=f"AUR · {aur_helper}",
+                    repo_or_remote="AUR",
+                    install_ref=name,
+                    installed=name in installed_aur,
+                    homepage_url=str(r.get("URL") or f"https://aur.archlinux.org/packages/{name}"),
+                    icon_name=re.sub(r"-(git|bin|appimage)$", "", name),
+                    developer=maint,
+                    rating=rating_from_aur_votes(votes, pop),
+                    downloads=votes,
+                    downloads_label=f"▲ {format_compact_number(votes)} votes" if votes else "AUR",
+                    extra={"votes": votes, "popularity": pop, "maintainer": maint},
+                )
+            )
+        return items
+    except Exception:
+        return []
+
+
+def check_aur_updates() -> list[UpdateItem]:
+    helper = detect_aur_helper()
+    if not shutil.which(helper):
+        return []
+    updates = []
+    try:
+        res = subprocess.run([helper, "-Qua"], capture_output=True, text=True, timeout=35)
+        for line in res.stdout.splitlines():
+            m = re.match(r"^(\S+)\s+(\S+)\s+->\s+(\S+)", line.strip())
+            if not m:
+                continue
+            name, cur, new = m.group(1), m.group(2), m.group(3)
+            updates.append(
+                UpdateItem(
+                    id=f"aur:{name}",
+                    name=name,
+                    source_type="aur",
+                    source_label=f"AUR ({helper})",
+                    current_version=cur,
+                    new_version=new,
+                    install_ref=name,
+                )
+            )
+    except Exception:
+        pass
+    updates.sort(key=lambda u: u.name.lower())
+    return updates
+
+
+# ==============================================================================
+# Unified Native Helpers (Dispatches openSUSE vs Arch automatically)
+# ==============================================================================
+def get_native_pkg_details(item: AppItem) -> str:
+    if item.source_type == "rpm" and shutil.which("zypper"):
+        try:
+            r = subprocess.run(["zypper", "--non-interactive", "--no-refresh", "info", item.install_ref], capture_output=True, text=True, timeout=15)
+            return r.stdout.strip()
+        except Exception:
+            return item.summary
+    if item.source_type == "pacman" and shutil.which("pacman"):
+        for flag in ("-Si", "-Qi"):
+            try:
+                r = subprocess.run(["pacman", flag, item.install_ref], capture_output=True, text=True, timeout=12)
+                if r.returncode == 0 and r.stdout.strip():
+                    return r.stdout.strip()
+            except Exception:
+                pass
+    if item.source_type == "aur":
+        helper = detect_aur_helper()
+        if shutil.which(helper):
+            try:
+                r = subprocess.run([helper, "-Si", item.install_ref], capture_output=True, text=True, timeout=15)
+                if r.stdout.strip():
+                    return r.stdout.strip()
+            except Exception:
+                pass
+    return item.summary
+
+
+def list_native_repos() -> list[dict]:
+    fam = detect_distro_family()
+    if fam == "arch":
+        return list_pacman_repos()
+    if fam == "debian":
+        return list_apt_repos()
+    if fam == "fedora":
+        return list_dnf_repos()
+    if fam == "gentoo":
+        return [{"alias": "gentoo", "name": "Gentoo Portage Tree", "enabled": True, "priority": "Portage", "url": "/var/db/repos/gentoo"}]
+    if fam == "slackware":
+        return [{"alias": "slackpkg", "name": "Slackware Official Mirror", "enabled": True, "priority": "slackpkg", "url": "/etc/slackpkg/mirrors"}]
+    return list_zypper_repos()
+
+
+def list_installed_native(filter_text: str = "", limit: int = 250) -> list[AppItem]:
+    fam = detect_distro_family()
+    if fam == "arch":
+        return list_installed_pacman(filter_text, limit=limit)
+    if fam == "debian":
+        return list_installed_apt(filter_text, limit=limit)
+    if fam == "gentoo":
+        return list_installed_portage(filter_text, limit=limit)
+    if fam == "slackware":
+        return list_installed_slackpkg(filter_text, limit=limit)
+    return list_installed_rpms(filter_text, limit=limit)
+
+
+# ==============================================================================
+# 2. Flatpak Backend (All Configured System & User Remotes)
+# ==============================================================================
+def list_flatpak_remotes() -> list[dict]:
+    if not shutil.which("flatpak"):
+        return []
+    remotes = []
+    for scope in ("--system", "--user"):
+        try:
+            res = subprocess.run(
+                ["flatpak", "remotes", scope, "--columns=name,title,url"],
+                capture_output=True,
+                text=True,
+                timeout=10,
+            )
+            for line in res.stdout.splitlines():
+                cols = [c.strip() for c in line.split("\t")]
+                if cols and cols[0]:
+                    remotes.append(
+                        {
+                            "name": cols[0],
+                            "title": cols[1] if len(cols) > 1 and cols[1] else cols[0],
+                            "url": cols[2] if len(cols) > 2 else "",
+                            "scope": scope.lstrip("-"),
+                        }
+                    )
+        except Exception:
+            pass
+    return remotes
+
+
+def _installed_flatpak_ids() -> dict[str, tuple[str, str]]:
+    out: dict[str, tuple[str, str]] = {}
+    if not shutil.which("flatpak"):
+        return out
+    for scope in ("--system", "--user"):
+        try:
+            res = subprocess.run(
+                ["flatpak", "list", "--app", scope, "--columns=application,version"],
+                capture_output=True,
+                text=True,
+                timeout=12,
+            )
+            for line in res.stdout.splitlines():
+                cols = [c.strip() for c in line.split("\t")]
+                if cols and cols[0]:
+                    out[cols[0]] = (cols[1] if len(cols) > 1 else "", scope.lstrip("-"))
+        except Exception:
+            pass
+    return out
+
+
+def search_flatpaks(query: str, limit: int = 30) -> list[AppItem]:
+    q = query.strip()
+    if not q or not shutil.which("flatpak"):
+        return []
+    installed_map = _installed_flatpak_ids()
+    try:
+        res = subprocess.run(
+            ["flatpak", "search", "--columns=name,description,application,version,branch,remotes", q],
+            capture_output=True,
+            text=True,
+            timeout=25,
+        )
+        items = []
+        seen = set()
+        for line in res.stdout.splitlines():
+            cols = [c.strip() for c in line.split("\t")]
+            if len(cols) < 3:
+                continue
+            name, desc, app_id = cols[0], cols[1], cols[2]
+            if not app_id or app_id in seen or app_id.lower() == "application id":
+                continue
+            if any(skip in app_id for skip in (".BaseApp", ".Plugin.", ".Locale", ".Debug", ".Extension.")):
+                continue
+            seen.add(app_id)
+            ver = cols[3] if len(cols) > 3 else ""
+            remotes = cols[5] if len(cols) > 5 and cols[5] else "flathub"
+            remote_list = [r.strip() for r in remotes.split(",") if r.strip()]
+            primary_remote = "flathub" if "flathub" in remote_list else (remote_list[0] if remote_list else "flathub")
+            inst_info = installed_map.get(app_id)
+            items.append(
+                AppItem(
+                    id=f"flatpak:{app_id}",
+                    name=name or app_id,
+                    summary=desc or f"Flatpak app ({app_id})",
+                    version=ver or (inst_info[0] if inst_info else "Latest"),
+                    source_type="flatpak",
+                    source_label=f"Flatpak · {primary_remote}",
+                    repo_or_remote=primary_remote,
+                    install_ref=app_id,
+                    installed=inst_info is not None,
+                    homepage_url=f"https://flathub.org/apps/{app_id}" if "flathub" in remotes.lower() else "",
+                    extra={"remotes": remotes, "scope": inst_info[1] if inst_info else "system"},
+                )
+            )
+        return items[:limit]
+    except Exception:
+        return []
+
+
+def list_installed_flatpaks() -> list[AppItem]:
+    if not shutil.which("flatpak"):
+        return []
+    items = []
+    seen = set()
+    for scope in ("--system", "--user"):
+        try:
+            res = subprocess.run(
+                ["flatpak", "list", "--app", scope, "--columns=name,application,version,origin,description"],
+                capture_output=True,
+                text=True,
+                timeout=15,
+            )
+            for line in res.stdout.splitlines():
+                cols = [c.strip() for c in line.split("\t")]
+                if len(cols) < 2 or not cols[1]:
+                    continue
+                name, app_id = cols[0], cols[1]
+                key = (app_id, scope)
+                if key in seen:
+                    continue
+                seen.add(key)
+                ver = cols[2] if len(cols) > 2 else ""
+                origin = cols[3] if len(cols) > 3 and cols[3] else "flathub"
+                desc = cols[4] if len(cols) > 4 and cols[4] else f"Flatpak ({app_id})"
+                sc_label = scope.lstrip("-")
+                items.append(
+                    AppItem(
+                        id=f"flatpak:{sc_label}:{app_id}",
+                        name=name or app_id,
+                        summary=desc,
+                        version=ver or "Installed",
+                        source_type="flatpak",
+                        source_label=f"Flatpak · {origin} ({sc_label})",
+                        repo_or_remote=origin,
+                        install_ref=app_id,
+                        installed=True,
+                        extra={"scope": sc_label},
+                    )
+                )
+        except Exception:
+            pass
+    items.sort(key=lambda x: x.name.lower())
+    return items
+
+
+def check_flatpak_updates() -> list[UpdateItem]:
+    if not shutil.which("flatpak"):
+        return []
+    updates = []
+    seen = set()
+    for scope in ("--system", "--user"):
+        sc_label = scope.lstrip("-")
+        try:
+            res = subprocess.run(
+                ["flatpak", "remote-ls", scope, "--updates", "--columns=name,application,version,origin"],
+                capture_output=True,
+                text=True,
+                timeout=35,
+            )
+            for line in res.stdout.splitlines():
+                cols = [c.strip() for c in line.split("\t")]
+                if len(cols) < 2 or not cols[1]:
+                    continue
+                name, app_id = cols[0], cols[1]
+                key = (app_id, sc_label)
+                if key in seen:
+                    continue
+                seen.add(key)
+                ver = cols[2] if len(cols) > 2 and cols[2] else "Latest"
+                origin = cols[3] if len(cols) > 3 and cols[3] else "flathub"
+                updates.append(
+                    UpdateItem(
+                        id=f"flatpak:{sc_label}:{app_id}",
+                        name=name or app_id,
+                        source_type="flatpak",
+                        source_label=f"Flatpak · {origin} ({sc_label})",
+                        current_version="Installed",
+                        new_version=ver,
+                        install_ref=app_id,
+                        extra={"scope": sc_label},
+                    )
+                )
+        except Exception:
+            pass
+    return updates
+
+
+# ==============================================================================
+# 3. OPI (openSUSE Build Service Community) Backend
+# ==============================================================================
+def search_opi(query: str, limit: int = 20) -> list[AppItem]:
+    q = query.strip()
+    if not q:
+        return []
+    qlow = q.lower()
+    items: list[AppItem] = []
+    seen: set[str] = set()
+
+    for pname, pdesc in OPI_KNOWN_PLUGINS:
+        if qlow in pname.lower() or qlow in pdesc.lower():
+            seen.add(pname.lower())
+            items.append(
+                AppItem(
+                    id=f"opi:plugin:{pname}",
+                    name=pname,
+                    summary=pdesc,
+                    version="OPI Plugin",
+                    source_type="opi",
+                    source_label="OPI · 3rd-Party Plugin",
+                    repo_or_remote="OPI Plugin",
+                    install_ref=pname,
+                    installed=False,
+                    extra={"opi_kind": "plugin"},
+                )
+            )
+
+    obs_found = False
+    try:
+        import opi as opi_mod  # type: ignore
+
+        binaries = opi_mod.search_published_binary("openSUSE", q)
+        if binaries:
+            obs_found = True
+            for b in binaries[:limit]:
+                bname = str(b.get("name") or "")
+                proj = str(b.get("project") or "")
+                ver = str(b.get("version") or "")
+                arch = str(b.get("arch") or "")
+                if not bname or bname.lower() in seen:
+                    continue
+                seen.add(bname.lower())
+                items.append(
+                    AppItem(
+                        id=f"opi:obs:{proj}:{bname}",
+                        name=bname,
+                        summary=f"Community OBS package from {proj} (unsupported third-party repository)",
+                        version=ver,
+                        source_type="opi",
+                        source_label=f"OPI · {proj or 'OBS Community'}",
+                        repo_or_remote=proj,
+                        install_ref=bname,
+                        installed=False,
+                        arch=arch,
+                        extra={"opi_kind": "obs", "obs_project": proj},
+                    )
+                )
+    except Exception:
+        pass
+
+    if not obs_found:
+        try:
+            url = (
+                "https://opi-proxy.opensuse.org/?obs_api_link=https://api.opensuse.org"
+                f"&obs_instance=openSUSE&query={urllib.parse.quote(q)}"
+            )
+            req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
+            with urllib.request.urlopen(req, timeout=10) as resp:
+                xml_data = resp.read().decode("utf-8", errors="replace")
+            root = ET.fromstring(xml_data)
+            sys_arch = get_system_arch()
+            for node in root.findall(".//binary"):
+                bname = node.attrib.get("name", "").strip()
+                proj = node.attrib.get("project", "").strip()
+                ver = node.attrib.get("version", "").strip()
+                arch = node.attrib.get("arch", "").strip()
+                if not bname or bname.lower() in seen:
+                    continue
+                if arch and arch not in (sys_arch, "noarch", "src"):
+                    continue
+                if "-debuginfo" in bname or "-debugsource" in bname:
+                    continue
+                seen.add(bname.lower())
+                items.append(
+                    AppItem(
+                        id=f"opi:obs:{proj}:{bname}",
+                        name=bname,
+                        summary=f"Community OBS package from {proj} (unsupported third-party repository)",
+                        version=ver,
+                        source_type="opi",
+                        source_label=f"OPI · {proj or 'OBS Community'}",
+                        repo_or_remote=proj,
+                        install_ref=bname,
+                        installed=False,
+                        arch=arch,
+                        extra={"opi_kind": "obs", "obs_project": proj},
+                    )
+                )
+                if len(items) >= limit:
+                    break
+        except Exception:
+            pass
+
+    return items[:limit]
+
+
+# ==============================================================================
+# 4. Bundled GitHub Apps Update Check (ImagineOS)
+# ==============================================================================
+def check_bundled_github_updates() -> list[UpdateItem]:
+    helper = Path("/usr/sbin/imagineos-update-github-apps.sh")
+    if not helper.is_file():
+        return []
+    try:
+        res = subprocess.run([str(helper), "--check"], capture_output=True, text=True, timeout=30)
+        updates = []
+        for line in res.stdout.splitlines():
+            if line.startswith("GITHUB_APP_UPDATE|"):
+                parts = line.split("|")
+                if len(parts) >= 4:
+                    updates.append(
+                        UpdateItem(
+                            id=f"bundled:{parts[1]}",
+                            name=parts[1],
+                            source_type="github_bundled",
+                            source_label="ImagineOS Bundled GitHub App",
+                            current_version=parts[2],
+                            new_version=parts[3],
+                            install_ref=parts[1],
+                        )
+                    )
+        return updates
+    except Exception:
+        return []
+
+
+# ==============================================================================
+# 5. Parallel Unified Search & Action Execution
+# ==============================================================================
+def _enrich_items_with_flathub(items: list[AppItem], fh_meta: dict[str, dict]) -> None:
+    """Enrich Flatpak & cross-matched native/AppImage/AUR items with icons, ratings & monthly downloads."""
+    if not fh_meta:
+        return
+    # Also index by normalized alphanumeric name for better cross-format matching
+    norm_meta: dict[str, dict] = {}
+    for k, v in fh_meta.items():
+        nk = re.sub(r"[^a-z0-9]+", "", k.lower())
+        if len(nk) >= 3 and nk not in norm_meta:
+            norm_meta[nk] = v
+
+    for it in items:
+        clean_n = re.sub(r"-(git|bin|appimage|desktop|qt)$", "", it.name.lower())
+        hit = (
+            fh_meta.get(it.install_ref.lower())
+            or fh_meta.get(it.name.lower())
+            or fh_meta.get(clean_n)
+            or norm_meta.get(re.sub(r"[^a-z0-9]+", "", clean_n))
+        )
+        if not hit and "-" in it.name:
+            hit = fh_meta.get(it.name.split("-")[0].lower())
+        if not hit:
+            continue
+        inst_m = int(hit.get("installs_last_month") or 0)
+        verif = bool(hit.get("verification_verified"))
+        if not it.icon_url and hit.get("icon"):
+            it.icon_url = str(hit["icon"])
+        if not it.developer and hit.get("developer_name"):
+            it.developer = str(hit["developer_name"])
+        if hit.get("app_id") and not it.extra.get("flathub_app_id"):
+            it.extra["flathub_app_id"] = str(hit["app_id"])
+        if it.source_type == "flatpak":
+            it.verified = verif
+            it.downloads = inst_m
+            if inst_m > 0:
+                it.downloads_label = f"{format_compact_number(inst_m)}/mo"
+            it.rating = rating_from_monthly_installs(inst_m, verified=verif)
+            if not it.description and hit.get("description"):
+                it.description = str(hit["description"])
+            cats = hit.get("main_categories") or []
+            if isinstance(cats, list) and cats and not it.category:
+                it.category = str(cats[0])
+        elif it.source_type in ("rpm", "pacman") and it.rating <= 0 and inst_m > 0:
+            it.rating = rating_from_monthly_installs(inst_m, verified=True)
+            it.downloads = inst_m
+            it.verified = True
+        elif it.source_type == "appimage" and inst_m > 0:
+            if it.downloads <= 0:
+                it.downloads = inst_m
+                it.rating = max(it.rating, rating_from_monthly_installs(inst_m, verified=verif))
+            if not it.description and hit.get("description"):
+                it.description = str(hit["description"])
+        elif it.source_type in ("aur", "opi") and inst_m > 0:
+            if not it.description and hit.get("description"):
+                it.description = str(hit["description"])
+
+
+def _attach_cross_source_alternates(items: list[AppItem]) -> None:
+    """Link same-app entries across distinct formats so the Detail page has a clean format switcher."""
+    by_norm: dict[str, list[AppItem]] = {}
+    for it in items:
+        norm = re.sub(r"[^a-z0-9]+", "", re.sub(r"-(git|bin|appimage|desktop|qt)$", "", it.name.lower()))
+        if len(norm) >= 3:
+            by_norm.setdefault(norm, []).append(it)
+    for group in by_norm.values():
+        if len(group) > 1:
+            ranked = sorted(group, key=lambda x: (-x.downloads, -x.rating, 0 if x.installed else 1))
+            for it in group:
+                seen_types = {it.source_type}
+                alts = []
+                for other in ranked:
+                    if other.id == it.id or other.source_type in seen_types:
+                        continue
+                    seen_types.add(other.source_type)
+                    alts.append(other)
+                it.alternates = alts
+
+
+# ==============================================================================
+# 5B. Multi-Source Storefront Indexers (Pacman/RPM + AppImage + AUR + Flatpak)
+# ==============================================================================
+_NATIVE_INDEX_CACHE: tuple[float, dict[str, tuple[str, str, bool]]] | None = None
+
+# Map normalized app names -> native Arch/openSUSE package names & popular AUR names
+KNOWN_NATIVE_PKG_ALIASES: dict[str, list[str]] = {
+    "firefox": ["firefox"],
+    "vlc": ["vlc"],
+    "steam": ["steam"],
+    "blender": ["blender"],
+    "krita": ["krita"],
+    "gimp": ["gimp"],
+    "gnuimagemanipulationprogram": ["gimp"],
+    "inkscape": ["inkscape"],
+    "obsstudio": ["obs-studio"],
+    "libreoffice": ["libreoffice-fresh", "libreoffice-still", "libreoffice"],
+    "discord": ["discord"],
+    "telegram": ["telegram-desktop"],
+    "telegramdesktop": ["telegram-desktop"],
+    "obsidian": ["obsidian"],
+    "lutris": ["lutris"],
+    "retroarch": ["retroarch"],
+    "ppsspp": ["ppsspp"],
+    "prismlauncher": ["prismlauncher"],
+    "okular": ["okular"],
+    "kate": ["kate"],
+    "pinta": ["pinta"],
+    "freecad": ["freecad"],
+    "kdenlive": ["kdenlive"],
+    "audacity": ["audacity"],
+    "calibre": ["calibre"],
+    "godotengine": ["godot"],
+    "zed": ["zed"],
+    "thunderbird": ["thunderbird"],
+    "bitwarden": ["bitwarden"],
+    "nextcloud": ["nextcloud-client"],
+    "keepassxc": ["keepassxc"],
+    "dbeavercommunity": ["dbeaver"],
+    "foliate": ["foliate"],
+    "pdfarranger": ["pdfarranger"],
+    "brave": ["brave-bin", "brave"],
+    "bottles": ["bottles"],
+    "goverlay": ["goverlay"],
+    "mangohud": ["mangohud"],
+}
+
+KNOWN_AUR_PKG_ALIASES: dict[str, str] = {
+    "googlechrome": "google-chrome",
+    "visualstudioCode": "visual-studio-code-bin",
+    "visualstudiocode": "visual-studio-code-bin",
+    "vscodium": "vscodium-bin",
+    "spotify": "spotify",
+    "brave": "brave-bin",
+    "heroic": "heroic-games-launcher-bin",
+    "heroicgameslauncher": "heroic-games-launcher-bin",
+    "protonupqt": "protonup-qt",
+    "bambustudio": "bambustudio-bin",
+    "orcaslicer": "orca-slicer-bin",
+    "onlyofficedesktopeditors": "onlyoffice-bin",
+    "wpsoffice": "wps-office",
+    "androidstudio": "android-studio",
+    "arduinoidev2": "arduino-ide-bin",
+    "podmandesktop": "podman-desktop-bin",
+    "upscayl": "upscayl-bin",
+    "balenaetcher": "balena-etcher",
+    "zenbrowser": "zen-browser-bin",
+    "cursor": "cursor-bin",
+    "1password": "1password",
+    "logseq": "logseq-desktop-bin",
+    "vesktop": "vesktop-bin",
+    "vencord": "vesktop-bin",
+    "bottles": "bottles",
+}
+
+CURATED_AUR_POOL: list[str] = sorted(set(KNOWN_AUR_PKG_ALIASES.values()))
+
+# Preferred primary source hints so storefront shelves naturally present a rich multi-source mix!
+PREFER_NATIVE_KEYS = {
+    "firefox", "vlc", "steam", "blender", "gimp", "gnuimagemanipulationprogram",
+    "libreoffice", "inkscape", "kate", "okular", "lutris", "retroarch", "kdenlive",
+    "audacity", "obsstudio", "zed", "godotengine", "calibre", "keepassxc", "thunderbird",
+}
+PREFER_APPIMAGE_KEYS = {
+    "obsidian", "krita", "freecad", "orcaslicer", "bambustudio", "upscayl",
+    "balenaetcher", "logseq", "coolretroterm", "freetube", "joplin", "standardnotes",
+    "appflowy", "githubdesktop", "beeper", "arcademanager",
+}
+PREFER_AUR_KEYS = {
+    "googlechrome", "visualstudiocode", "spotify", "brave", "vscodium",
+    "onlyofficedesktopeditors", "wpsoffice", "androidstudio", "arduinoidev2",
+    "podmandesktop", "cursor", "zenbrowser",
+}
+
+
+def _norm_store_key(name: str) -> str:
+    return re.sub(r"[^a-z0-9]+", "", name.lower())
+
+
+def _get_native_package_index() -> dict[str, tuple[str, str, bool]]:
+    """Fast local index of native repository packages -> {pkg_name_lower: (repo, version, installed)}."""
+    global _NATIVE_INDEX_CACHE
+    now = time.time()
+    if _NATIVE_INDEX_CACHE is not None and (now - _NATIVE_INDEX_CACHE[0]) < 300:
+        return _NATIVE_INDEX_CACHE[1]
+
+    idx: dict[str, tuple[str, str, bool]] = {}
+    fam = detect_distro_family()
+    if fam == "arch" and shutil.which("pacman"):
+        try:
+            r = subprocess.run(["pacman", "-Sl"], capture_output=True, text=True, timeout=8)
+            for line in r.stdout.splitlines():
+                parts = line.split()
+                if len(parts) >= 3:
+                    repo, pkg, ver = parts[0], parts[1].lower(), parts[2]
+                    inst = len(parts) >= 4 and "installed" in parts[3]
+                    # Prefer cachyos/extra repo or installed status
+                    prev = idx.get(pkg)
+                    if prev is None or (inst and not prev[2]) or ("cachyos" in repo and "cachyos" not in prev[0]):
+                        idx[pkg] = (repo, ver, inst)
+        except Exception:
+            pass
+    elif fam == "opensuse" and shutil.which("rpm"):
+        try:
+            r = subprocess.run(["rpm", "-qa", "--qf", "%{NAME}\t%{VERSION}\n"], capture_output=True, text=True, timeout=8)
+            for line in r.stdout.splitlines():
+                if "\t" in line:
+                    n, v = line.split("\t", 1)
+                    idx[n.strip().lower()] = ("openSUSE", v.strip(), True)
+        except Exception:
+            pass
+
+    _NATIVE_INDEX_CACHE = (now, idx)
+    return idx
+
+
+def _get_appimage_catalog_index() -> dict[str, dict]:
+    """Build normalized index from cached AppImageHub + AM catalogs (~3,400 apps, ~20ms)."""
+    idx: dict[str, dict] = {}
+    try:
+        for it in load_appimagehub_catalog(ttl_hours=24):
+            nk = _norm_store_key(str(it.get("name") or ""))
+            if len(nk) >= 3 and nk not in idx:
+                idx[nk] = {
+                    "kind": "hub",
+                    "name": it["name"],
+                    "repo": it["repo"],
+                    "desc": it.get("description") or "",
+                    "icon": it.get("icon") or "",
+                    "homepage": it.get("homepage") or f"https://github.com/{it['repo']}",
+                }
+    except Exception:
+        pass
+    try:
+        for it in load_am_catalog(ttl_hours=24):
+            nk = _norm_store_key(str(it.get("name") or ""))
+            if len(nk) >= 3 and nk not in idx:
+                idx[nk] = {
+                    "kind": "am",
+                    "name": it["name"],
+                    "am_name": it["name"],
+                    "desc": it.get("description") or "",
+                    "icon": "",
+                    "homepage": "https://portable-linux-apps.github.io/",
+                }
+    except Exception:
+        pass
+    return idx
+
+
+def _fetch_curated_aur_map() -> dict[str, AppItem]:
+    """Fetch real AUR votes, versions & deps for curated popular AUR apps in ONE fast RPC call (cached 12h)."""
+    if detect_distro_family() != "arch":
+        return {}
+    CACHE_DIR.mkdir(parents=True, exist_ok=True)
+    cache_file = CACHE_DIR / "aur_featured.json"
+    raw_list: list[dict] = []
+    if cache_file.is_file() and (time.time() - cache_file.stat().st_mtime) < 43200:
+        try:
+            cached = json.loads(cache_file.read_text(encoding="utf-8"))
+            if isinstance(cached, list):
+                raw_list = cached
+        except Exception:
+            pass
+    if not raw_list:
+        try:
+            qs = "&".join(f"arg[]={urllib.parse.quote(p)}" for p in CURATED_AUR_POOL)
+            url = f"https://aur.archlinux.org/rpc/v5/info?{qs}"
+            req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
+            with urllib.request.urlopen(req, timeout=10) as resp:
+                data = json.loads(resp.read().decode("utf-8", errors="replace"))
+            raw_list = data.get("results") or [] if isinstance(data, dict) else []
+            if raw_list:
+                cache_file.write_text(json.dumps(raw_list), encoding="utf-8")
+        except Exception:
+            raw_list = []
+
+    installed_aur = _installed_foreign_pacman()
+    aur_h = detect_aur_helper()
+    out: dict[str, AppItem] = {}
+    for r in raw_list:
+        pname = str(r.get("Name") or "")
+        if not pname:
+            continue
+        votes = int(r.get("NumVotes") or 0)
+        pop = float(r.get("Popularity") or 0.0)
+        ver = str(r.get("Version") or "")
+        desc = str(r.get("Description") or f"AUR package ({pname})")
+        url_hp = str(r.get("URL") or f"https://aur.archlinux.org/packages/{pname}")
+        out[pname.lower()] = AppItem(
+            id=f"aur:{pname}",
+            name=pname,
+            summary=desc,
+            version=ver,
+            source_type="aur",
+            source_label=f"AUR · {aur_h}",
+            repo_or_remote="AUR",
+            install_ref=pname,
+            installed=pname in installed_aur,
+            homepage_url=url_hp,
+            icon_name=re.sub(r"-(bin|git|appimage)$", "", pname.lower()),
+            developer=str(r.get("Maintainer") or "AUR Community"),
+            rating=rating_from_aur_votes(votes, pop),
+            downloads=votes,
+            downloads_label=f"▲ {format_compact_number(votes)} votes" if votes else "AUR",
+            dependencies=list(r.get("Depends") or []),
+            optional_dependencies=list(r.get("OptDepends") or []),
+            license_name=", ".join(r.get("License") or []) if isinstance(r.get("License"), list) else "",
+            arch=get_system_arch(),
+            extra={"votes": votes, "popularity": pop},
+        )
+    return out
+
+
+def _build_mixed_storefront_shelf(
+    fp_items: list[AppItem],
+    native_idx: dict[str, tuple[str, str, bool]],
+    ai_idx: dict[str, dict],
+    aur_map: dict[str, AppItem],
+) -> list[AppItem]:
+    """Attach Native/AppImage/AUR alternates to each shelf app & mix primary formats naturally."""
+    d = get_distro_info()
+    native_type = d["native_type"]
+    native_label = d["native_label"]
+    mixed: list[AppItem] = []
+
+    for fp in fp_items:
+        nk = _norm_store_key(fp.name)
+        fp_tail = _norm_store_key(fp.install_ref.rsplit(".", 1)[-1]) if fp.install_ref else ""
+
+        # 1) Find matching Native package (Pacman / CachyOS or openSUSE)
+        native_item: AppItem | None = None
+        cand_names = list(KNOWN_NATIVE_PKG_ALIASES.get(nk, []))
+        if fp_tail and fp_tail not in cand_names:
+            cand_names.append(fp_tail)
+        if nk and nk not in cand_names:
+            cand_names.append(nk)
+        for cn in cand_names:
+            hit = native_idx.get(cn.lower())
+            if hit:
+                repo, ver, inst = hit
+                native_item = AppItem(
+                    id=f"{native_type}:{cn}",
+                    name=fp.name,
+                    summary=fp.summary,
+                    version=ver,
+                    source_type=native_type,
+                    source_label=f"{native_label} · {repo}",
+                    repo_or_remote=repo,
+                    install_ref=cn,
+                    installed=inst,
+                    homepage_url=fp.homepage_url,
+                    icon_url=fp.icon_url,
+                    icon_name=cn,
+                    developer=fp.developer,
+                    rating=max(fp.rating, 4.6),
+                    downloads=fp.downloads,
+                    downloads_label=fp.downloads_label or f"Official · {repo}",
+                    verified=True,
+                    category=fp.category,
+                    license_name=fp.license_name,
+                    description=fp.description,
+                    arch=get_system_arch(),
+                    extra={"flathub_app_id": fp.install_ref},
+                )
+                break
+
+        # 2) Find matching AppImage (AppImageHub / AM)
+        ai_item: AppItem | None = None
+        ai_hit = ai_idx.get(nk) or ai_idx.get(fp_tail)
+        if ai_hit:
+            if ai_hit["kind"] == "hub":
+                ai_item = AppItem(
+                    id=f"appimage:hub:{ai_hit['repo'].lower()}",
+                    name=fp.name,
+                    summary=fp.summary or ai_hit["desc"],
+                    version="Latest",
+                    source_type="appimage",
+                    source_label="AppImage · AppImageHub",
+                    repo_or_remote="AppImageHub",
+                    install_ref=ai_hit["repo"],
+                    installed=False,
+                    homepage_url=ai_hit["homepage"],
+                    icon_url=fp.icon_url or ai_hit["icon"],
+                    icon_name=fp.icon_name or nk,
+                    developer=fp.developer or ai_hit["repo"].split("/")[0],
+                    rating=fp.rating or 4.6,
+                    downloads=fp.downloads,
+                    downloads_label=fp.downloads_label or "AppImageHub",
+                    verified=fp.verified,
+                    category=fp.category,
+                    license_name=fp.license_name,
+                    description=fp.description,
+                    arch=get_system_arch(),
+                    extra={"flathub_app_id": fp.install_ref, "repo": ai_hit["repo"]},
+                )
+            else:
+                am_n = ai_hit["am_name"]
+                ai_item = AppItem(
+                    id=f"appimage:am:{am_n.lower()}",
+                    name=fp.name,
+                    summary=fp.summary or ai_hit["desc"],
+                    version="Latest",
+                    source_type="appimage",
+                    source_label="AppImage · Portable Apps",
+                    repo_or_remote="Portable Apps",
+                    install_ref=f"am:{am_n}",
+                    installed=False,
+                    homepage_url=fp.homepage_url or ai_hit["homepage"],
+                    icon_url=fp.icon_url,
+                    icon_name=fp.icon_name or am_n.lower(),
+                    developer=fp.developer or "Portable Linux Apps",
+                    rating=fp.rating or 4.5,
+                    downloads=fp.downloads,
+                    downloads_label=fp.downloads_label or "Portable Apps",
+                    verified=fp.verified,
+                    category=fp.category,
+                    license_name=fp.license_name,
+                    description=fp.description,
+                    arch=get_system_arch(),
+                    extra={"flathub_app_id": fp.install_ref, "am_name": am_n},
+                )
+
+        # 3) Find matching AUR package (on Arch/CachyOS)
+        aur_item: AppItem | None = None
+        aur_pkg = KNOWN_AUR_PKG_ALIASES.get(nk) or KNOWN_AUR_PKG_ALIASES.get(fp_tail)
+        if aur_pkg and aur_pkg.lower() in aur_map:
+            base_aur = aur_map[aur_pkg.lower()]
+            aur_item = AppItem(
+                id=base_aur.id,
+                name=fp.name,
+                summary=fp.summary or base_aur.summary,
+                version=base_aur.version,
+                source_type="aur",
+                source_label=base_aur.source_label,
+                repo_or_remote="AUR",
+                install_ref=base_aur.install_ref,
+                installed=base_aur.installed,
+                homepage_url=base_aur.homepage_url,
+                icon_url=fp.icon_url,
+                icon_name=base_aur.icon_name,
+                developer=fp.developer or base_aur.developer,
+                rating=max(fp.rating, base_aur.rating),
+                downloads=fp.downloads or base_aur.downloads,
+                downloads_label=base_aur.downloads_label or fp.downloads_label,
+                verified=False,
+                category=fp.category,
+                license_name=base_aur.license_name or fp.license_name,
+                description=fp.description or base_aur.summary,
+                dependencies=list(base_aur.dependencies),
+                optional_dependencies=list(base_aur.optional_dependencies),
+                arch=get_system_arch(),
+                extra={**base_aur.extra, "flathub_app_id": fp.install_ref},
+            )
+
+        # Pick the best primary display format so shelves show a natural multi-source mix!
+        variants = [v for v in (native_item, fp, ai_item, aur_item) if v is not None]
+        primary = fp
+        if nk in PREFER_APPIMAGE_KEYS and ai_item is not None:
+            primary = ai_item
+        elif nk in PREFER_AUR_KEYS and aur_item is not None:
+            primary = aur_item
+        elif native_item is not None and (nk in PREFER_NATIVE_KEYS or (native_item.installed and not fp.installed)):
+            primary = native_item
+
+        # Wire all sibling formats as alternates on EVERY variant so switching back & forth works!
+        for v in variants:
+            v.alternates = [o for o in variants if o.id != v.id]
+        mixed.append(primary)
+    return mixed
+
+
+def _build_curated_appimage_shelf(ai_idx: dict[str, dict], native_idx: dict[str, tuple[str, str, bool]], aur_map: dict[str, AppItem]) -> list[AppItem]:
+    """Build a dedicated curated AppImages shelf with reliable crisp icons from Flathub CDN & AppImageHub."""
+    featured = [
+        ("Obsidian", "obsidian", "Markdown knowledge base & second brain", 4.9, "AppImageHub", "https://dl.flathub.org/media/icons/128x128/md.obsidian.Obsidian.png"),
+        ("Upscayl", "upscayl", "Free and open-source AI image upscaler", 4.8, "AppImageHub", "https://dl.flathub.org/media/icons/128x128/org.upscayl.Upscayl.png"),
+        ("OrcaSlicer", "orcaslicer", "G-code generator for modern 3D printers", 4.8, "AppImageHub", "https://dl.flathub.org/media/icons/128x128/io.github.softfever.OrcaSlicer.png"),
+        ("FreeCAD", "freecad", "Open-source parametric 3D CAD modeler", 4.8, "AppImageHub", "https://dl.flathub.org/media/icons/128x128/org.freecad.FreeCAD.png"),
+        ("balenaEtcher", "etcher", "Flash OS images to SD cards & USB drives safely", 4.7, "AppImageHub", ""),
+        ("Krita", "krita", "Professional digital painting & illustration studio", 4.8, "AppImageHub", "https://dl.flathub.org/media/icons/128x128/org.kde.krita.png"),
+        ("FreeTube", "freetube", "Private desktop YouTube client without tracking", 4.8, "AppImageHub", "https://dl.flathub.org/media/icons/128x128/io.freetubeapp.FreeTube.png"),
+        ("Cool Retro Term", "coolretroterm", "CRT terminal emulator with vintage effects", 4.7, "AppImageHub", ""),
+        ("Joplin", "joplin", "Encrypted note-taking & to-do application", 4.7, "AppImageHub", "https://dl.flathub.org/media/icons/128x128/net.cozic.joplin_desktop.png"),
+        ("Logseq", "logseq", "Privacy-first outliner & knowledge graph", 4.7, "AppImageHub", "https://dl.flathub.org/media/icons/128x128/com.logseq.Logseq.png"),
+    ]
+    items: list[AppItem] = []
+    for display, key, fallback_desc, rating, tag, fallback_icon in featured:
+        hit = ai_idx.get(key) or ai_idx.get(_norm_store_key(display))
+        if not hit:
+            continue
+        is_hub = hit["kind"] == "hub"
+        it = AppItem(
+            id=f"appimage:{'hub' if is_hub else 'am'}:{hit.get('repo', hit.get('am_name', key)).lower()}",
+            name=display,
+            summary=hit.get("desc") or fallback_desc,
+            version="Latest",
+            source_type="appimage",
+            source_label="AppImage · AppImageHub" if is_hub else "AppImage · Portable Apps",
+            repo_or_remote="AppImageHub" if is_hub else "Portable Apps",
+            install_ref=hit["repo"] if is_hub else f"am:{hit['am_name']}",
+            installed=False,
+            homepage_url=hit.get("homepage") or "",
+            icon_url=fallback_icon or hit.get("icon") or "",
+            icon_name=key,
+            developer=(hit.get("repo", "").split("/")[0] if is_hub else "Portable Linux Apps"),
+            rating=rating,
+            downloads_label=tag,
+            arch=get_system_arch(),
+            extra={"repo": hit.get("repo", ""), "am_name": hit.get("am_name", "")},
+        )
+        # Attach AUR/Native alternates if available
+        alts: list[AppItem] = []
+        nk = _norm_store_key(display)
+        for cn in KNOWN_NATIVE_PKG_ALIASES.get(nk, [key]):
+            nh = native_idx.get(cn.lower())
+            if nh:
+                d = get_distro_info()
+                alts.append(
+                    AppItem(
+                        id=f"{d['native_type']}:{cn}",
+                        name=display,
+                        summary=it.summary,
+                        version=nh[1],
+                        source_type=d["native_type"],
+                        source_label=f"{d['native_label']} · {nh[0]}",
+                        repo_or_remote=nh[0],
+                        install_ref=cn,
+                        installed=nh[2],
+                        icon_url=it.icon_url,
+                        icon_name=cn,
+                        rating=rating,
+                        downloads_label=f"Official · {nh[0]}",
+                        verified=True,
+                    )
+                )
+                break
+        aur_pkg = KNOWN_AUR_PKG_ALIASES.get(nk)
+        if aur_pkg and aur_pkg.lower() in aur_map:
+            alts.append(aur_map[aur_pkg.lower()])
+        it.alternates = alts
+        items.append(it)
+    return items[:8]
+
+
+def load_storefront_section(section: str) -> dict[str, list[AppItem]]:
+    """Load rich multi-source macOS App Store shelves (Native + Flatpak + AppImage + AUR)."""
+    installed_fp = _installed_flatpak_ids()
+    native_idx = _get_native_package_index()
+    ai_idx = _get_appimage_catalog_index()
+    aur_map = _fetch_curated_aur_map()
+
+    raw_shelves: dict[str, list[AppItem]] = {}
+    if section == "discover":
+        with ThreadPoolExecutor(max_workers=3) as pool:
+            f_pop = pool.submit(fetch_flathub_collection, "popular", 12, 12, installed_fp)
+            f_tr = pool.submit(fetch_flathub_collection, "trending", 12, 12, installed_fp)
+            f_game = pool.submit(fetch_flathub_collection, "category/Game", 8, 12, installed_fp)
+            raw_shelves["Popular Right Now"] = f_pop.result()
+            raw_shelves["Trending This Week"] = f_tr.result()
+            raw_shelves["Top Gaming Picks"] = f_game.result()
+    elif section == "create":
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            f_g = pool.submit(fetch_flathub_collection, "category/Graphics", 12, 12, installed_fp)
+            f_av = pool.submit(fetch_flathub_collection, "category/AudioVideo", 12, 12, installed_fp)
+            raw_shelves["Graphics & Design"] = f_g.result()
+            raw_shelves["Audio, Video & Streaming"] = f_av.result()
+    elif section == "play":
+        raw_shelves["Games & Launchers"] = fetch_flathub_collection("category/Game", 20, 12, installed_fp)
+    elif section == "work":
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            f_o = pool.submit(fetch_flathub_collection, "category/Office", 12, 12, installed_fp)
+            f_n = pool.submit(fetch_flathub_collection, "category/Network", 12, 12, installed_fp)
+            raw_shelves["Office & Productivity"] = f_o.result()
+            raw_shelves["Browsers, Mail & Communication"] = f_n.result()
+    elif section == "develop":
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            f_d = pool.submit(fetch_flathub_collection, "category/Development", 12, 12, installed_fp)
+            f_u = pool.submit(fetch_flathub_collection, "category/Utility", 12, 12, installed_fp)
+            raw_shelves["Developer Tools & IDEs"] = f_d.result()
+            raw_shelves["System Utilities"] = f_u.result()
+
+    shelves: dict[str, list[AppItem]] = {}
+    for title, items in raw_shelves.items():
+        shelves[title] = _build_mixed_storefront_shelf(items, native_idx, ai_idx, aur_map)
+
+    if section == "discover":
+        ai_shelf = _build_curated_appimage_shelf(ai_idx, native_idx, aur_map)
+        if ai_shelf:
+            # Place Popular AppImages prominently right after Popular Right Now!
+            ordered: dict[str, list[AppItem]] = {}
+            for k, v in shelves.items():
+                ordered[k] = v
+                if k == "Popular Right Now":
+                    ordered["Featured Portable AppImages"] = ai_shelf
+            shelves = ordered
+    return shelves
+
+
+def get_item_dependencies(item: AppItem) -> tuple[list[str], list[str], str]:
+    """Fetch (required_deps, optional_deps, runtime_info) for Pacman, AUR, RPM, Flatpak, or AppImage."""
+    req_deps: list[str] = list(item.dependencies)
+    opt_deps: list[str] = list(item.optional_dependencies)
+    runtime_info: str = item.runtime_info
+
+    if item.source_type == "pacman" and shutil.which("pacman") and not req_deps:
+        try:
+            r = subprocess.run(["pacman", "-Si", item.install_ref], capture_output=True, text=True, timeout=8)
+            cur_field = ""
+            for line in r.stdout.splitlines():
+                if ":" in line and not line.startswith(" "):
+                    k, v = line.split(":", 1)
+                    cur_field = k.strip()
+                    val = v.strip()
+                    if cur_field == "Depends On" and val and val != "None":
+                        req_deps.extend(val.split())
+                    elif cur_field == "Optional Deps" and val and val != "None":
+                        opt_deps.append(val)
+                elif line.startswith(" ") and cur_field == "Optional Deps":
+                    val = line.strip()
+                    if val:
+                        opt_deps.append(val)
+            runtime_info = f"Native Arch / CachyOS package ({item.repo_or_remote or 'official repo'})"
+        except Exception:
+            pass
+
+    elif item.source_type == "aur" and not req_deps:
+        try:
+            url = f"https://aur.archlinux.org/rpc/v5/info?arg[]={urllib.parse.quote(item.install_ref)}"
+            req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
+            with urllib.request.urlopen(req, timeout=8) as resp:
+                data = json.loads(resp.read().decode("utf-8", errors="replace"))
+            res = (data.get("results") or [])
+            if res and isinstance(res[0], dict):
+                r0 = res[0]
+                req_deps = list(r0.get("Depends") or [])
+                opt_deps = list(r0.get("OptDepends") or [])
+                mdeps = list(r0.get("MakeDepends") or [])
+                if mdeps:
+                    opt_deps.extend([f"{m} (build dependency)" for m in mdeps[:8]])
+            runtime_info = f"AUR community build via {detect_aur_helper()} (built & installed as native package)"
+        except Exception:
+            pass
+
+    elif item.source_type == "rpm" and shutil.which("zypper") and not req_deps:
+        try:
+            r = subprocess.run(
+                ["zypper", "--non-interactive", "info", "--requires", item.install_ref],
+                capture_output=True,
+                text=True,
+                timeout=10,
+            )
+            in_req = False
+            for line in r.stdout.splitlines():
+                if line.strip().startswith("Requires"):
+                    in_req = True
+                    continue
+                if in_req:
+                    s = line.strip()
+                    if not s or ":" in s:
+                        in_req = False
+                        continue
+                    if not s.startswith(("rpmlib(", "/")):
+                        req_deps.append(s)
+            runtime_info = f"Native openSUSE RPM ({item.repo_or_remote or 'openSUSE'})"
+        except Exception:
+            pass
+
+    elif item.source_type == "flatpak" and shutil.which("flatpak") and not runtime_info:
+        try:
+            remote = item.repo_or_remote or "flathub"
+            r = subprocess.run(
+                ["flatpak", "remote-info", remote, item.install_ref],
+                capture_output=True,
+                text=True,
+                timeout=10,
+            )
+            rt = ""
+            dl_sz = ""
+            inst_sz = ""
+            for line in r.stdout.splitlines():
+                s = line.strip()
+                if s.startswith("Runtime:"):
+                    rt = s.split(":", 1)[1].strip()
+                elif s.startswith("Download:"):
+                    dl_sz = s.split(":", 1)[1].strip()
+                elif s.startswith("Installed:"):
+                    inst_sz = s.split(":", 1)[1].strip()
+            if rt:
+                req_deps.append(f"Flatpak Runtime: {rt}")
+            parts = [p for p in (f"Download: {dl_sz}" if dl_sz else "", f"Installed: {inst_sz}" if inst_sz else "") if p]
+            runtime_info = "Sandboxed Flatpak container" + (f" ({', '.join(parts)})" if parts else "")
+        except Exception:
+            runtime_info = "Sandboxed Flatpak container (runtime managed automatically by Flatpak)"
+
+    elif item.source_type == "apt" and not req_deps:
+        req_deps, opt_deps, runtime_info = get_apt_dependencies(item.install_ref)
+
+    elif item.source_type == "dnf" and not req_deps:
+        req_deps, opt_deps, runtime_info = get_dnf_dependencies(item.install_ref)
+
+    elif item.source_type == "pacstall" and not runtime_info:
+        runtime_info = "Community Pacstall pacscript (built & installed as native .deb on Debian/Ubuntu)"
+
+    elif item.source_type == "copr" and not runtime_info:
+        runtime_info = f"Fedora COPR community repository ({item.repo_or_remote})"
+
+    elif item.source_type in ("portage", "guru") and not runtime_info:
+        runtime_info = f"Gentoo Portage ebuild ({item.install_ref}) — supports binary packages (--getbinpkg=y)"
+
+    elif item.source_type in ("slackpkg", "sbo") and not runtime_info:
+        runtime_info = "Slackware package / SlackBuilds.org script"
+
+    elif item.source_type == "appimage":
+        if not req_deps:
+            req_deps = [
+                "Self-contained bundle (libraries included inside the AppImage)",
+                "fuse2 / libfuse2 (optional — Chameleon automatically falls back to extract-and-run)",
+            ]
+        if not runtime_info:
+            origin = item.extra.get("repo") or item.repo_or_remote or "Portable AppImage"
+            runtime_info = f"Portable single-file AppImage ({origin}) — no system library conflicts"
+
+    return req_deps[:28], opt_deps[:20], runtime_info
+
+
+def enrich_item_detail(item: AppItem) -> AppItem:
+    """Populate full description, dependencies, total downloads, license & screenshots for Detail view."""
+    fh_id = item.install_ref if item.source_type == "flatpak" else str(item.extra.get("flathub_app_id") or "")
+    if not fh_id:
+        for alt in item.alternates:
+            if alt.source_type == "flatpak" and alt.install_ref:
+                fh_id = alt.install_ref
+                break
+    if fh_id:
+        det = fetch_flathub_app_detail(fh_id)
+        if det:
+            if det.get("description") and not item.description:
+                item.description = det["description"]
+            if det.get("screenshots"):
+                item.screenshots = det["screenshots"]
+            if det.get("developer") and not item.developer:
+                item.developer = det["developer"]
+            if det.get("license") and not item.license_name:
+                item.license_name = det["license"]
+            if det.get("version") and item.version in ("", "Latest"):
+                item.version = det["version"]
+            if det.get("installs_total"):
+                item.extra["installs_total"] = det["installs_total"]
+                if item.source_type == "flatpak" or not item.downloads_label:
+                    item.downloads_label = f"{format_compact_number(det['installs_total'])} total"
+            if det.get("installs_last_month"):
+                item.downloads = det["installs_last_month"]
+                if item.rating <= 0:
+                    item.rating = rating_from_monthly_installs(det["installs_last_month"], verified=True)
+
+    # Always populate package dependencies & runtime info!
+    req_d, opt_d, rt = get_item_dependencies(item)
+    if req_d:
+        item.dependencies = req_d
+    if opt_d:
+        item.optional_dependencies = opt_d
+    if rt:
+        item.runtime_info = rt
+
+    if not item.description and item.source_type in ("rpm", "pacman", "aur"):
+        item.description = get_native_pkg_details(item) or item.summary
+    return item
+
+
+def unified_search(query: str, sources: set[str], cfg: dict) -> list[AppItem]:
+    q = query.strip()
+    if not q:
+        return []
+
+    futures = {}
+    results: list[AppItem] = []
+    fh_meta: dict[str, dict] = {}
+    with ThreadPoolExecutor(max_workers=5) as pool:
+        f_fh_meta = pool.submit(search_flathub_metadata, q, 24)
+        if "rpm" in sources:
+            futures[pool.submit(search_rpms, q)] = "rpm"
+        if "pacman" in sources:
+            futures[pool.submit(search_pacman, q)] = "pacman"
+        if "apt" in sources:
+            futures[pool.submit(search_apt, q)] = "apt"
+        if "dnf" in sources:
+            futures[pool.submit(search_dnf, q)] = "dnf"
+        if "portage" in sources:
+            futures[pool.submit(search_portage, q)] = "portage"
+        if "slackpkg" in sources:
+            futures[pool.submit(search_slackpkg, q)] = "slackpkg"
+        if "flatpak" in sources:
+            futures[pool.submit(search_flatpaks, q)] = "flatpak"
+        if "appimage" in sources:
+            futures[
+                pool.submit(
+                    search_appimages,
+                    q,
+                    bool(cfg.get("include_appimagehub", True)),
+                    bool(cfg.get("include_am_catalog", True)),
+                    bool(cfg.get("include_github_search", True)),
+                    int(cfg.get("cache_ttl_hours", 24)),
+                )
+            ] = "appimage"
+        if "opi" in sources:
+            futures[pool.submit(search_opi, q)] = "opi"
+        if "aur" in sources:
+            futures[pool.submit(search_aur, q)] = "aur"
+        if "pacstall" in sources:
+            futures[pool.submit(search_pacstall, q)] = "pacstall"
+        if "copr" in sources:
+            futures[pool.submit(search_copr, q)] = "copr"
+        if "guru" in sources:
+            futures[pool.submit(search_guru, q)] = "guru"
+        if "sbo" in sources:
+            futures[pool.submit(search_sbo, q)] = "sbo"
+
+        for fut in as_completed(futures):
+            try:
+                results.extend(fut.result())
+            except Exception:
+                pass
+        try:
+            fh_meta = f_fh_meta.result(timeout=8)
+        except Exception:
+            fh_meta = {}
+
+    _enrich_items_with_flathub(results, fh_meta)
+    _attach_cross_source_alternates(results)
+
+    qlow = q.lower()
+    type_order = {"rpm": 0, "pacman": 0, "flatpak": 1, "appimage": 2, "opi": 3, "aur": 3}
+
+    def sort_key(it: AppItem):
+        nlow = it.name.lower()
+        exact = 0 if nlow == qlow else (1 if nlow.startswith(qlow) else (2 if qlow in nlow else 3))
+        return (exact, -it.downloads, type_order.get(it.source_type, 9), 0 if it.installed else 1, nlow)
+
+    results.sort(key=sort_key)
+    return results
+
+
+def _stream_cmd(
+    cmd: list[str],
+    log_cb: Callable[[str], None] | None = None,
+    pct_cb: Callable[[int], None] | None = None,
+    proc_cb: Callable[[subprocess.Popen], None] | None = None,
+    env: dict[str, str] | None = None,
+    reboot_flag: list[bool] | None = None,
+) -> int:
+    if log_cb:
+        log_cb(f"$ {' '.join(cmd)}")
+    proc = subprocess.Popen(
+        cmd,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        text=True,
+        bufsize=1,
+        env=env,
+    )
+    if proc_cb:
+        proc_cb(proc)
+    assert proc.stdout is not None
+    for raw in proc.stdout:
+        line = raw.rstrip("\r\n")
+        if line.startswith("PROGRESS:"):
+            parts = line.split(":", 2)
+            if len(parts) >= 2 and parts[1].isdigit() and pct_cb:
+                pct_cb(int(parts[1]))
+            if len(parts) == 3 and log_cb:
+                log_cb(parts[2])
+        elif line == "REBOOT_RECOMMENDED=1":
+            if reboot_flag is not None:
+                reboot_flag[0] = True
+        elif line.strip() and log_cb:
+            log_cb(line)
+    return proc.wait()
+
+
+def _yay_env() -> dict[str, str]:
+    env = os.environ.copy()
+    askpass = find_askpass_helper()
+    if Path(askpass).is_file():
+        env["SUDO_ASKPASS"] = askpass
+    return env
+
+
+def execute_app_action(
+    action: str,  # install | remove
+    item: AppItem,
+    cfg: dict,
+    log_cb: Callable[[str], None] | None = None,
+    pct_cb: Callable[[int], None] | None = None,
+    proc_cb: Callable[[subprocess.Popen], None] | None = None,
+) -> tuple[bool, str, bool]:
+    stype = item.source_type
+
+    if stype == "appimage":
+        if action == "install":
+            ok, msg = install_appimage(item.install_ref, display_name=item.name, log_cb=log_cb, pct_cb=pct_cb)
+            return ok, msg, False
+        slug = item.extra.get("appimage_slug") or item.install_ref
+        ok, msg = remove_appimage(slug)
+        if log_cb:
+            log_cb(f"[{'+' if ok else '!'}] {msg}")
+        return ok, msg, False
+
+    if stype == "flatpak":
+        if not shutil.which("flatpak"):
+            return False, "Flatpak is not installed on this system.", False
+        scope = item.extra.get("scope") or cfg.get("default_flatpak_scope", "system")
+        scope_flag = "--user" if scope == "user" else "--system"
+        if action == "install":
+            remote = item.repo_or_remote or "flathub"
+            cmd = ["flatpak", "install", scope_flag, "-y", "--noninteractive", remote, item.install_ref]
+            rc = _stream_cmd(cmd, log_cb=log_cb, pct_cb=pct_cb, proc_cb=proc_cb)
+            if rc != 0 and scope_flag == "--system":
+                if log_cb:
+                    log_cb("[*] Retrying Flatpak install in --user scope...")
+                rc = _stream_cmd(
+                    ["flatpak", "install", "--user", "-y", "--noninteractive", item.install_ref],
+                    log_cb=log_cb,
+                    pct_cb=pct_cb,
+                    proc_cb=proc_cb,
+                )
+            return rc == 0, (f"Installed Flatpak {item.name}" if rc == 0 else f"Flatpak install failed (exit {rc})"), False
+        cmd = ["flatpak", "uninstall", scope_flag, "-y", "--noninteractive", item.install_ref]
+        rc = _stream_cmd(cmd, log_cb=log_cb, pct_cb=pct_cb, proc_cb=proc_cb)
+        if rc != 0:
+            rc = _stream_cmd(
+                ["flatpak", "uninstall", "-y", "--noninteractive", item.install_ref],
+                log_cb=log_cb,
+                pct_cb=pct_cb,
+                proc_cb=proc_cb,
+            )
+        return rc == 0, (f"Removed Flatpak {item.name}" if rc == 0 else f"Flatpak removal failed (exit {rc})"), False
+
+    if stype == "aur":
+        if action == "remove":
+            pkexec = shutil.which("pkexec")
+            helper = find_pkg_helper()
+            if not pkexec:
+                return False, "pkexec is required to remove packages.", False
+            rc = _stream_cmd([pkexec, helper, "pacman-remove", item.install_ref], log_cb=log_cb, pct_cb=pct_cb, proc_cb=proc_cb)
+            return rc == 0, (f"Removed {item.name}" if rc == 0 else f"Removal failed (exit {rc})"), False
+        aur_helper = detect_aur_helper()
+        if not shutil.which(aur_helper):
+            return False, f"Neither yay nor paru is installed for AUR builds.", False
+        env = _yay_env()
+        if aur_helper == "yay":
+            cmd = [
+                "yay",
+                "-S",
+                "--noconfirm",
+                "--needed",
+                "--answerdiff=None",
+                "--answerclean=None",
+                "--sudoflags=-A",
+                item.install_ref,
+            ]
+        else:
+            cmd = ["paru", "-S", "--noconfirm", "--needed", "--skipreview", "--sudoflags=-A", item.install_ref]
+        rc = _stream_cmd(cmd, log_cb=log_cb, pct_cb=pct_cb, proc_cb=proc_cb, env=env)
+        return rc == 0, (f"Installed AUR package {item.name} via {aur_helper}" if rc == 0 else f"AUR install failed (exit {rc})"), False
+
+    if stype in ("rpm", "opi", "pacman", "apt", "pacstall", "dnf", "copr", "portage", "guru", "slackpkg", "sbo"):
+        pkexec = shutil.which("pkexec")
+        helper = find_pkg_helper()
+        if not pkexec:
+            return False, "pkexec is required for system package administration.", False
+        action_map = {
+            ("pacman", "install"): "pacman-install",
+            ("pacman", "remove"): "pacman-remove",
+            ("rpm", "install"): "rpm-install",
+            ("rpm", "remove"): "rpm-remove",
+            ("opi", "install"): "opi-install",
+            ("opi", "remove"): "rpm-remove",
+            ("apt", "install"): "apt-install",
+            ("apt", "remove"): "apt-remove",
+            ("pacstall", "install"): "pacstall-install",
+            ("pacstall", "remove"): "pacstall-remove",
+            ("dnf", "install"): "dnf-install",
+            ("dnf", "remove"): "dnf-remove",
+            ("copr", "install"): "copr-install",
+            ("copr", "remove"): "dnf-remove",
+            ("portage", "install"): "portage-install",
+            ("portage", "remove"): "portage-remove",
+            ("guru", "install"): "guru-install",
+            ("guru", "remove"): "portage-remove",
+            ("slackpkg", "install"): "slackpkg-install",
+            ("slackpkg", "remove"): "slackpkg-remove",
+            ("sbo", "install"): "sbo-install",
+            ("sbo", "remove"): "slackpkg-remove",
+        }
+        sub = action_map.get((stype, action), "rpm-install")
+        cmd = [pkexec, helper, sub, item.install_ref]
+        if stype == "copr" and action == "install" and item.extra.get("copr_pkg"):
+            cmd.append(str(item.extra["copr_pkg"]))
+        reboot_flag = [False]
+        rc = _stream_cmd(cmd, log_cb=log_cb, pct_cb=pct_cb, proc_cb=proc_cb, reboot_flag=reboot_flag)
+        if rc == 0:
+            needs_reboot = reboot_flag[0] or ((stype in ("rpm", "opi", "dnf")) and is_immutable_system())
+            suffix = " (staged in new atomic snapshot — reboot to activate)" if needs_reboot else ""
+            verb = "Installed" if action == "install" else "Removed"
+            return True, f"{verb} {item.name}{suffix}", needs_reboot
+        return False, f"Package operation failed (exit {rc})", False
+
+    return False, f"Unknown package source type: {stype}", False
+
+
+def check_all_updates(log_cb: Callable[[str], None] | None = None) -> list[UpdateItem]:
+    """Check AppImage, Flatpak, native system (zypper OR pacman+AUR), and bundled updates concurrently."""
+    family = detect_distro_family()
+    updates: list[UpdateItem] = []
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        futs = [
+            pool.submit(check_appimage_updates, log_cb),
+            pool.submit(check_flatpak_updates),
+        ]
+        if family == "arch":
+            futs.append(pool.submit(check_pacman_updates))
+            futs.append(pool.submit(check_aur_updates))
+        elif family == "debian":
+            futs.append(pool.submit(check_apt_updates))
+            futs.append(pool.submit(check_pacstall_updates))
+        elif family == "fedora":
+            futs.append(pool.submit(check_dnf_updates))
+        elif family == "gentoo":
+            futs.append(pool.submit(check_portage_updates))
+        elif family == "opensuse":
+            futs.append(pool.submit(check_rpm_updates))
+            futs.append(pool.submit(check_bundled_github_updates))
+
+        for fut in as_completed(futs):
+            try:
+                updates.extend(fut.result())
+            except Exception:
+                pass
+    order = {"appimage": 0, "github_bundled": 1, "flatpak": 2, "pacman": 3, "rpm": 3, "apt": 3, "dnf": 3, "portage": 3, "slackpkg": 3, "aur": 4, "pacstall": 4}
+    updates.sort(key=lambda u: (order.get(u.source_type, 9), u.name.lower()))
+    return updates
+
+
+def apply_selected_updates(
+    mode: str,  # appimages_only | flatpaks_only | single_appimage | aur_only | all
+    target_ref: str = "",
+    log_cb: Callable[[str], None] | None = None,
+    pct_cb: Callable[[int], None] | None = None,
+    proc_cb: Callable[[subprocess.Popen], None] | None = None,
+) -> tuple[bool, str, bool]:
+    family = detect_distro_family()
+    reboot_flag = [False]
+
+    if mode == "single_appimage":
+        upd, fail = update_appimage(target_ref, log_cb=log_cb, pct_cb=pct_cb)
+        return fail == 0, f"AppImage update complete ({upd} updated, {fail} failed).", False
+
+    if mode == "appimages_only":
+        upd, fail = update_appimage("", log_cb=log_cb, pct_cb=pct_cb)
+        return fail == 0, f"Updated {upd} AppImage(s) ({fail} failed).", False
+
+    if mode == "flatpaks_only":
+        ok = True
+        if shutil.which("flatpak"):
+            for scope in ("--user", "--system"):
+                rc = _stream_cmd(["flatpak", "update", scope, "-y", "--noninteractive"], log_cb=log_cb, pct_cb=pct_cb, proc_cb=proc_cb)
+                if rc != 0 and scope == "--user":
+                    ok = False
+        return ok, "Flatpak updates finished.", False
+
+    if mode == "aur_only" and family == "arch":
+        helper = detect_aur_helper()
+        if not shutil.which(helper):
+            return False, "Neither yay nor paru is installed.", False
+        env = _yay_env()
+        cmd = (
+            ["yay", "-Sua", "--noconfirm", "--answerdiff=None", "--answerclean=None", "--sudoflags=-A"]
+            if helper == "yay"
+            else ["paru", "-Sua", "--noconfirm", "--skipreview", "--sudoflags=-A"]
+        )
+        rc = _stream_cmd(cmd, log_cb=log_cb, pct_cb=pct_cb, proc_cb=proc_cb, env=env)
+        return rc == 0, (f"AUR updates via {helper} complete!" if rc == 0 else f"AUR update exited with code {rc}"), False
+
+    # --- Full unified update (mode == "all") ---
+    if log_cb:
+        log_cb("[*] Step 1: Checking & updating tracked AppImages...")
+    upd_ai, fail_ai = update_appimage("", log_cb=log_cb, pct_cb=lambda p: pct_cb(int(p * 0.2)) if pct_cb else None)
+
+    if shutil.which("flatpak"):
+        if log_cb:
+            log_cb("[*] Step 2: Updating Flatpak applications (user & system)...")
+        _stream_cmd(["flatpak", "update", "--user", "-y", "--noninteractive"], log_cb=log_cb, proc_cb=proc_cb)
+        if family == "arch":
+            _stream_cmd(["flatpak", "update", "--system", "-y", "--noninteractive"], log_cb=log_cb, proc_cb=proc_cb)
+
+    pkexec = shutil.which("pkexec")
+    if family == "arch":
+        if pkexec:
+            if log_cb:
+                log_cb("[*] Step 3: Running Arch/CachyOS system upgrade (pacman -Syu)...")
+            rc = _stream_cmd(
+                [pkexec, find_pkg_helper(), "pacman-upgrade"],
+                log_cb=log_cb,
+                pct_cb=pct_cb,
+                proc_cb=proc_cb,
+                reboot_flag=reboot_flag,
+            )
+            if rc != 0:
+                return False, f"pacman -Syu finished with exit code {rc} ({upd_ai} AppImage(s) updated).", reboot_flag[0]
+        helper = detect_aur_helper()
+        if shutil.which(helper):
+            aur_pending = check_aur_updates()
+            if aur_pending:
+                if log_cb:
+                    log_cb(f"[*] Step 4: Updating {len(aur_pending)} AUR package(s) via {helper}...")
+                env = _yay_env()
+                cmd = (
+                    ["yay", "-Sua", "--noconfirm", "--answerdiff=None", "--answerclean=None", "--sudoflags=-A"]
+                    if helper == "yay"
+                    else ["paru", "-Sua", "--noconfirm", "--skipreview", "--sudoflags=-A"]
+                )
+                _stream_cmd(cmd, log_cb=log_cb, proc_cb=proc_cb, env=env)
+        return True, f"All Arch/CachyOS updates complete! ({upd_ai} AppImage(s) updated + pacman/AUR/Flatpak synced).", reboot_flag[0]
+
+    if family in ("debian", "fedora", "gentoo", "slackware"):
+        upg_action = {
+            "debian": "apt-upgrade",
+            "fedora": "dnf-upgrade",
+            "gentoo": "portage-upgrade",
+            "slackware": "slackpkg-upgrade",
+        }[family]
+        if pkexec:
+            if log_cb:
+                log_cb(f"[*] Step 3: Running {family.title()} system upgrade ({upg_action})...")
+            rc = _stream_cmd(
+                [pkexec, find_pkg_helper(), upg_action],
+                log_cb=log_cb,
+                pct_cb=pct_cb,
+                proc_cb=proc_cb,
+                reboot_flag=reboot_flag,
+            )
+            if rc != 0:
+                return False, f"System upgrade finished with exit code {rc} ({upd_ai} AppImage(s) updated).", reboot_flag[0]
+            if family == "debian" and shutil.which("pacstall"):
+                if log_cb:
+                    log_cb("[*] Step 4: Updating Pacstall community packages...")
+                _stream_cmd([pkexec, find_pkg_helper(), "pacstall-upgrade"], log_cb=log_cb, proc_cb=proc_cb)
+        return True, f"All {family.title()} updates complete! ({upd_ai} AppImage(s) updated + System & Flatpaks synced).", reboot_flag[0]
+
+    # openSUSE / ImagineOS path
+    apply_script = Path("/usr/sbin/imagineos-apply-updates.sh")
+    if apply_script.is_file() and pkexec:
+        if log_cb:
+            log_cb("[*] Step 3: Running ImagineOS system update helper (RPMs, System Flatpaks & Bundled GitHub Apps)...")
+        rc = _stream_cmd(
+            [pkexec, str(apply_script), "--with-refresh"],
+            log_cb=log_cb,
+            pct_cb=pct_cb,
+            proc_cb=proc_cb,
+            reboot_flag=reboot_flag,
+        )
+        needs_reboot = reboot_flag[0] or is_immutable_system()
+        if rc != 0:
+            return False, f"System update finished with warnings (exit {rc}); AppImages updated: {upd_ai}.", needs_reboot
+        return True, f"All updates complete! ({upd_ai} AppImage(s) updated + System RPMs & Flatpaks synced).", needs_reboot
+    elif pkexec:
+        rc = _stream_cmd([pkexec, find_pkg_helper(), "rpm-upgrade"], log_cb=log_cb, pct_cb=pct_cb, proc_cb=proc_cb, reboot_flag=reboot_flag)
+        return rc == 0, f"openSUSE upgrade complete ({upd_ai} AppImage(s) updated).", reboot_flag[0]
+
+    return fail_ai == 0, f"Updated {upd_ai} AppImage(s) and user Flatpaks.", False

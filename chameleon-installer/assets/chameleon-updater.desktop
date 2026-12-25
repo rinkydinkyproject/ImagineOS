@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Chameleon System Updater
+GenericName=Unified System & AppImage Updater
+Comment=Update system packages (pacman/AUR or openSUSE RPMs), Flatpaks, and tracked AppImages
+Exec=/usr/bin/chameleon-installer --updates
+Icon=chameleon-installer
+Terminal=false
+Categories=System;PackageManager;Qt;KDE;
+Keywords=update;updater;pacman;yay;aur;flatpak;appimage;chameleon;cachyos;imagineos;
+StartupNotify=true

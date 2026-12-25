@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Chameleon Installer
+GenericName=All-in-One Software & AppImage Installer
+Comment=Search, install, and update openSUSE RPMs, Flatpaks, AppImages, and OPI community packages
+Exec=/usr/bin/chameleon-installer
+Icon=chameleon-installer
+Terminal=false
+Categories=System;PackageManager;Qt;KDE;
+Keywords=install;store;flatpak;appimage;rpm;zypper;opi;software;chameleon;imos;
+StartupNotify=true

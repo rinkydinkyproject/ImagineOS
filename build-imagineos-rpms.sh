@@ -269,6 +269,13 @@ fi
     "etc/skel/.config/gtk-3.0" \
     "etc/skel/.config/gtk-4.0"
 
+# Also build & include Chameleon Installer (imagineos-chameleon) in the signed RPM repo!
+if [[ -x "${PROJECT_DIR}/chameleon-installer/build-local-rpm.sh" ]]; then
+    echo "[*] Building imagineos-chameleon RPM for ImagineOS repository..."
+    "${PROJECT_DIR}/chameleon-installer/build-local-rpm.sh"
+    cp -f "${PROJECT_DIR}/chameleon-installer/dist"/imagineos-chameleon-*.rpm "${WORK}/RPMS/noarch/"
+fi
+
 BUILT_RPMS=("${WORK}"/RPMS/noarch/*.rpm)
 echo "[*] Signing ${#BUILT_RPMS[@]} RPM(s) with ImagineOS Release GPG Key..."
 for r in "${BUILT_RPMS[@]}"; do
