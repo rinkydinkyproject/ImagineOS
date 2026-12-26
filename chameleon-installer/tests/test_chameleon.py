@@ -470,6 +470,45 @@ class TestChameleonUIHeadless(unittest.TestCase):
         self.assertLess(win.sidebar.width(), 210)
         small_tile = StoreAppTile(vlc_native, scale=0.80)
         self.assertLess(small_tile._icon_size, 46)
+
+        # Verify AUR/Arch bidirectional conflict detection (e.g. visual-studio-code-bin vs installed code)
+        with tempfile.TemporaryDirectory() as td:
+            local_db = Path(td)
+            pkg_d = local_db / "code-1.138.0-2.1"
+            pkg_d.mkdir(parents=True)
+            (pkg_d / "desc").write_text(
+                "%NAME%\ncode\n\n%VERSION%\n1.138.0-2.1\n\n%DESC%\nThe Open Source build of Visual Studio Code\n\n%PROVIDES%\nvscode\n",
+                encoding="utf-8",
+            )
+            vscode_aur = models.AppItem(
+                "aur:visual-studio-code-bin",
+                "Visual Studio Code",
+                "Microsoft Visual Studio Code",
+                "1.151.1-2",
+                "aur",
+                "AUR · yay",
+                "AUR",
+                "visual-studio-code-bin",
+            )
+            recs, _m, raw_c = dep_resolver._detect_arch_conflicts(
+                vscode_aur,
+                local_dir=local_db,
+                aur_info_override={
+                    "Name": "visual-studio-code-bin",
+                    "Version": "1.151.1-2",
+                    "Conflicts": ["code"],
+                    "Provides": ["code", "vscode"],
+                },
+            )
+            self.assertEqual(len(recs), 1)
+            self.assertEqual(recs[0]["installed_pkg"], "code")
+            cres = dep_resolver.build_conflict_resolution_result(vscode_aur, recs, raw_output=raw_c)
+            self.assertFalse(cres.ok)
+            ckinds = [o.action_kind for o in cres.options]
+            self.assertIn("replace_conflict", ckinds)
+            self.assertIn("keep_existing", ckinds)
+            self.assertIn("--useask", backends._build_aur_cmd("yay", ["visual-studio-code-bin"], allow_replace=True))
+            self.assertIn("--useask", backends._build_aur_cmd("paru", ["visual-studio-code-bin"], allow_replace=True))
         win.close()
 
 

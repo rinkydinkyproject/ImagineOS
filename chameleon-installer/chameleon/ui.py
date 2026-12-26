@@ -90,7 +90,7 @@ from .backends import (
     terminate_process_tree,
     unified_search,
 )
-from .dep_resolver import DependencyCheckResult, DependencyResolutionOption
+from .dep_resolver import DependencyCheckResult, DependencyResolutionOption, build_conflict_resolution_result
 from .help_content import HELP_SECTIONS, get_active_distro_help_tip
 from .metadata import fetch_cached_image, star_string
 from .models import (
@@ -1294,7 +1294,7 @@ class DependencyResolverDialog(QDialog):
     def __init__(self, item: AppItem, result: DependencyCheckResult, parent=None):
         super().__init__(parent)
         self.setWindowTitle(f"Dependency & Conflict Resolver — {item.name}")
-        self.setMinimumWidth(740)
+        _clamp_dialog_size(self, 760, 580, min_w=540, min_h=440)
         self.chosen_option: DependencyResolutionOption | None = None
 
         lay = QVBoxLayout(self)
@@ -1302,27 +1302,29 @@ class DependencyResolverDialog(QDialog):
         lay.setSpacing(12)
 
         hdr = QFrame()
+        hdr.setObjectName("DepWarnBanner")
         hdr.setStyleSheet(
-            "background-color: #3b1a06; border: 1px solid #f59e0b; border-radius: 10px; padding: 10px;"
+            "QFrame#DepWarnBanner { background-color: #3b1a06; border: 1px solid #f59e0b; border-radius: 10px; }"
         )
         hl = QVBoxLayout(hdr)
-        hl.setSpacing(4)
+        hl.setContentsMargins(16, 12, 16, 12)
+        hl.setSpacing(5)
         t = QLabel(f"Dependency Check Found Issue(s) for {item.name}")
-        t.setStyleSheet("font-size: 11.5pt; font-weight: 800; color: #fde68a; border: none;")
+        t.setStyleSheet("font-size: 11.5pt; font-weight: 800; color: #fde68a; border: none; background: transparent;")
         hl.addWidget(t)
         s = QLabel(result.summary)
         s.setWordWrap(True)
-        s.setStyleSheet("color: #fef3c7; font-size: 9.2pt; border: none;")
+        s.setStyleSheet("color: #fef3c7; font-size: 9.2pt; border: none; background: transparent;")
         hl.addWidget(s)
         if result.missing_deps:
             ml = QLabel("Missing Dependencies:  " + ", ".join(result.missing_deps[:8]))
             ml.setWordWrap(True)
-            ml.setStyleSheet("color: #fca5a5; font-size: 8.8pt; font-weight: 600; border: none;")
+            ml.setStyleSheet("color: #fca5a5; font-size: 8.8pt; font-weight: 600; border: none; background: transparent;")
             hl.addWidget(ml)
         if result.conflicts:
             cl = QLabel("Conflicts:  " + "  |  ".join(result.conflicts[:4]))
             cl.setWordWrap(True)
-            cl.setStyleSheet("color: #fdba74; font-size: 8.8pt; border: none;")
+            cl.setStyleSheet("color: #fdba74; font-size: 8.8pt; border: none; background: transparent;")
             hl.addWidget(cl)
         lay.addWidget(hdr)
 
@@ -3524,6 +3526,17 @@ class ChameleonMainWindow(QMainWindow):
                 f"{msg}\n\nReboot your system to activate the updated snapshot/kernel.",
             )
         elif not ok:
+            # Reactive conflict recovery: if an AUR/pacman install hit a conflict mid-transaction,
+            # open DependencyResolverDialog right away with 1-click Atomic Swap!
+            if action_info is not None and action_info[0] == "install":
+                rt_confs = action_info[1].extra.pop("runtime_conflicts", None)
+                rt_raw = action_info[1].extra.pop("runtime_conflict_raw", "")
+                if rt_confs:
+                    res = build_conflict_resolution_result(action_info[1], rt_confs, raw_output=rt_raw)
+                    dlg = DependencyResolverDialog(action_info[1], res, parent=self)
+                    if dlg.exec() == QDialog.DialogCode.Accepted and dlg.chosen_option is not None:
+                        self._execute_resolution_option(dlg.chosen_option, action_info[1])
+                        return
             QMessageBox.warning(self, __app_name__, msg)
         if self.stack.currentIndex() == 4:
             self._load_installed()

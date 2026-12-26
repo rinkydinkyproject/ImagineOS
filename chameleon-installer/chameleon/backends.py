@@ -37,7 +37,11 @@ from .appimage_engine import (
     update_appimage,
 )
 from .auth_session import AUTH_SESSION
-from .dep_resolver import DependencyResolutionOption, preflight_check_install
+from .dep_resolver import (
+    DependencyResolutionOption,
+    build_conflict_resolution_result,
+    preflight_check_install,
+)
 from .distro_backends import (
     check_apt_updates,
     check_dnf_updates,
@@ -1760,6 +1764,39 @@ def execute_dependency_resolution(
     if kind == "cancel":
         return False, "Installation cancelled by user (system unchanged).", False
 
+    if kind == "keep_existing":
+        pkgs = ", ".join(payload.get("conflict_pkgs") or [])
+        return False, f"Kept existing installed package ({pkgs}) — no changes made.", False
+
+    if kind == "replace_conflict":
+        target = payload.get("target_item") if isinstance(payload.get("target_item"), AppItem) else item
+        conflict_pkgs = payload.get("conflict_pkgs") or []
+        names_s = ", ".join(conflict_pkgs)
+        if target.source_type == "aur":
+            aur_helper = detect_aur_helper()
+            if not shutil.which(aur_helper):
+                return False, "Neither yay nor paru is installed for AUR builds.", False
+            env = _yay_env()
+            auth_ok, auth_err = _preauth_sudo_askpass(env, log_cb=log_cb)
+            if not auth_ok:
+                return False, f"AUR authentication failed: {auth_err}", False
+            if log_cb:
+                log_cb(f"[*] Atomically replacing '{names_s}' with AUR package '{target.install_ref}' via {aur_helper} --useask…")
+            tail: list[str] = []
+            cmd = _build_aur_cmd(aur_helper, [target.install_ref], allow_replace=True)
+            rc = _stream_cmd(cmd, log_cb=log_cb, pct_cb=pct_cb, proc_cb=proc_cb, env=env, idle_timeout=300, output_tail=tail)
+            if rc == 0:
+                return True, f"Replaced '{names_s}' with {target.name} via {aur_helper}!", False
+            return False, f"Atomic AUR swap failed for {target.name}: {_extract_aur_failure_hint(tail, rc)}", False
+        # Native pacman atomic replacement (--ask=4)
+        helper = find_pkg_helper()
+        if log_cb:
+            log_cb(f"[*] Atomically replacing '{names_s}' with '{target.install_ref}' via pacman…")
+        rc = _run_privileged([helper, "pacman-replace-install", target.install_ref], log_cb=log_cb, pct_cb=pct_cb, proc_cb=proc_cb)
+        if rc == 0:
+            return True, f"Replaced '{names_s}' with {target.name}!", False
+        return False, f"Atomic package swap failed (exit {rc}).", False
+
     if kind == "switch_alternate":
         alt = payload.get("alternate")
         if isinstance(alt, AppItem):
@@ -2041,7 +2078,7 @@ def _run_privileged(
     return 127
 
 
-def _build_aur_cmd(helper: str, pkgs: list[str] | None = None) -> list[str]:
+def _build_aur_cmd(helper: str, pkgs: list[str] | None = None, allow_replace: bool = False) -> list[str]:
     """Build a strictly non-interactive yay/paru command that never deadlocks on stdin."""
     if helper == "yay":
         base = [
@@ -2056,6 +2093,8 @@ def _build_aur_cmd(helper: str, pkgs: list[str] | None = None) -> list[str]:
             "--answerupgrade=None",
             "--sudoflags=-A",
         ]
+        if allow_replace:
+            base.append("--useask")
         if pkgs:
             base.insert(2, "--aur")
             base.insert(3, "--needed")
@@ -2072,6 +2111,8 @@ def _build_aur_cmd(helper: str, pkgs: list[str] | None = None) -> list[str]:
         "--nosudoloop",
         "--sudoflags=-A",
     ]
+    if allow_replace:
+        base.append("--useask")
     if pkgs:
         base.insert(2, "--aur")
         base.insert(3, "--needed")
@@ -2237,11 +2278,38 @@ def execute_app_action(
         auth_ok, auth_err = _preauth_sudo_askpass(env, log_cb=log_cb)
         if not auth_ok:
             return False, f"AUR authentication failed: {auth_err}", False
+        item.extra.pop("runtime_conflicts", None)
         tail: list[str] = []
         cmd = _build_aur_cmd(aur_helper, [item.install_ref])
         rc = _stream_cmd(cmd, log_cb=log_cb, pct_cb=pct_cb, proc_cb=proc_cb, env=env, idle_timeout=300, output_tail=tail)
         if rc == 0:
             return True, f"Installed AUR package {item.name} via {aur_helper}", False
+        # Reactive conflict extraction if a transitive/build-time conflict surfaced during install
+        parsed_confs: list[dict[str, str]] = []
+        seen_c: set[str] = set()
+        for ln in tail:
+            m_rm = re.search(r"Remove\s+([A-Za-z0-9@._+-]+)\?\s*\[", ln)
+            m_cf = re.search(r"::\s*(\S+)\s+and\s+(\S+)\s+are in conflict", ln)
+            cand_pkg = ""
+            if m_rm:
+                cand_pkg = m_rm.group(1).strip()
+            elif m_cf:
+                p2 = m_cf.group(2).strip()
+                # Strip -version-rel suffix (e.g. code-1.138.0-2.1 -> code)
+                cand_pkg = re.sub(r"-[^-]+-[^-]+$", "", p2)
+            if cand_pkg and cand_pkg.lower() != item.install_ref.lower() and cand_pkg not in seen_c:
+                seen_c.add(cand_pkg)
+                parsed_confs.append(
+                    {
+                        "installed_pkg": cand_pkg,
+                        "installed_version": "",
+                        "installed_desc": "Conflicting installed package detected during transaction",
+                        "reason": f"'{item.install_ref}' conflicts with installed '{cand_pkg}'",
+                    }
+                )
+        if parsed_confs:
+            item.extra["runtime_conflicts"] = parsed_confs
+            item.extra["runtime_conflict_raw"] = "\n".join(tail)
         return False, f"AUR install failed for {item.name}: {_extract_aur_failure_hint(tail, rc)}", False
 
     if stype in ("rpm", "opi", "pacman", "apt", "pacstall", "dnf", "copr", "portage", "guru", "slackpkg", "sbo"):

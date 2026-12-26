@@ -15,6 +15,7 @@ repair flags — without ever breaking the system.
 """
 from __future__ import annotations
 
+import json
 import os
 import re
 import shutil
@@ -345,6 +346,269 @@ def _append_universal_fallback_options(
     )
 
 
+def _strip_dep_ver(spec: str) -> str:
+    return re.split(r"[<>=:]+", str(spec or "").strip())[0].strip().lower()
+
+
+def _read_pacman_local_db(local_dir: Path | None = None) -> tuple[dict[str, dict[str, Any]], dict[str, list[str]]]:
+    """Read /var/lib/pacman/local/*/desc rapidly (zero root, ~15ms) for conflict detection."""
+    db_root = local_dir or Path("/var/lib/pacman/local")
+    installed: dict[str, dict[str, Any]] = {}
+    providers: dict[str, list[str]] = {}
+    if not db_root.is_dir():
+        return installed, providers
+    try:
+        entries = list(db_root.iterdir())
+    except Exception:
+        return installed, providers
+    for pkg_dir in entries:
+        desc_f = pkg_dir / "desc"
+        if not desc_f.is_file():
+            continue
+        try:
+            txt = desc_f.read_text(encoding="utf-8", errors="ignore")
+        except Exception:
+            continue
+        section = ""
+        name = ""
+        ver = ""
+        desc = ""
+        provs: list[str] = []
+        confs: list[str] = []
+        for raw_ln in txt.splitlines():
+            ln = raw_ln.strip()
+            if not ln:
+                section = ""
+                continue
+            if ln.startswith("%") and ln.endswith("%"):
+                section = ln
+                continue
+            if section == "%NAME%":
+                name = ln
+            elif section == "%VERSION%":
+                ver = ln
+            elif section == "%DESC%":
+                desc = ln
+            elif section == "%PROVIDES%":
+                p = _strip_dep_ver(ln)
+                if p:
+                    provs.append(p)
+            elif section == "%CONFLICTS%":
+                c = _strip_dep_ver(ln)
+                if c:
+                    confs.append(c)
+        if not name:
+            continue
+        nlow = name.lower()
+        installed[nlow] = {
+            "name": name,
+            "version": ver,
+            "desc": desc,
+            "provides": provs,
+            "conflicts": confs,
+        }
+        providers.setdefault(nlow, []).append(nlow)
+        for p in provs:
+            if nlow not in providers.setdefault(p, []):
+                providers[p].append(nlow)
+    return installed, providers
+
+
+def _fetch_aur_pkg_info(pkg: str) -> dict[str, Any]:
+    """Fetch AUR RPC v5 metadata (Conflicts, Provides, Replaces, Depends) for preflight."""
+    try:
+        url = f"https://aur.archlinux.org/rpc/v5/info?arg[]={urllib.parse.quote(pkg)}"
+        req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT, "Accept": "application/json"})
+        with urllib.request.urlopen(req, timeout=6) as resp:
+            data = json.loads(resp.read(200_000).decode("utf-8", errors="replace"))
+        results = data.get("results") or []
+        if results and isinstance(results[0], dict):
+            return results[0]
+    except Exception:
+        pass
+    # Offline/fallback via yay/paru -Si
+    helper = detect_aur_helper()
+    if shutil.which(helper):
+        try:
+            r = subprocess.run([helper, "-Si", pkg], capture_output=True, text=True, timeout=10)
+            if r.returncode == 0 and r.stdout:
+                out: dict[str, Any] = {"Name": pkg}
+                for key, field_name in (("Conflicts With", "Conflicts"), ("Provides", "Provides"), ("Replaces", "Replaces")):
+                    m = re.search(rf"(?m)^{key}\s*:\s*(.+)$", r.stdout)
+                    if m and m.group(1).strip().lower() != "none":
+                        out[field_name] = [x.strip() for x in m.group(1).split() if x.strip()]
+                return out
+        except Exception:
+            pass
+    return {}
+
+
+def _detect_arch_conflicts(
+    item: AppItem,
+    local_dir: Path | None = None,
+    aur_info_override: dict[str, Any] | None = None,
+) -> tuple[list[dict[str, str]], list[str], str]:
+    """Detect forward & reverse package conflicts on Arch/CachyOS before downloading."""
+    pkg = item.install_ref.strip()
+    pkg_low = pkg.lower()
+    installed, providers = _read_pacman_local_db(local_dir=local_dir)
+    if not installed:
+        return [], [], ""
+
+    declared_conflicts: list[str] = []
+    declared_provides: list[str] = [pkg_low]
+    declared_replaces: list[str] = []
+    raw_lines: list[str] = []
+
+    if item.source_type == "aur":
+        info = aur_info_override if aur_info_override is not None else _fetch_aur_pkg_info(pkg)
+        if info:
+            declared_conflicts = [_strip_dep_ver(x) for x in (info.get("Conflicts") or []) if _strip_dep_ver(x)]
+            declared_provides.extend([_strip_dep_ver(x) for x in (info.get("Provides") or []) if _strip_dep_ver(x)])
+            declared_replaces = [_strip_dep_ver(x) for x in (info.get("Replaces") or []) if _strip_dep_ver(x)]
+            raw_lines.append(
+                f"AUR {info.get('Name', pkg)} {info.get('Version', '')}: "
+                f"Conflicts={info.get('Conflicts') or 'None'}, Provides={info.get('Provides') or 'None'}"
+            )
+    elif item.source_type == "pacman" and shutil.which("pacman"):
+        try:
+            r = subprocess.run(["pacman", "-Si", pkg], capture_output=True, text=True, timeout=10)
+            if r.returncode == 0 and r.stdout:
+                for key, target_list in (
+                    ("Conflicts With", declared_conflicts),
+                    ("Provides", declared_provides),
+                    ("Replaces", declared_replaces),
+                ):
+                    m = re.search(rf"(?m)^{key}\s*:\s*(.+)$", r.stdout)
+                    if m and m.group(1).strip().lower() != "none":
+                        for tok in m.group(1).split():
+                            s = _strip_dep_ver(tok)
+                            if s and s not in target_list:
+                                target_list.append(s)
+        except Exception:
+            pass
+
+    found_by_name: dict[str, dict[str, str]] = {}
+
+    def _record(inst_key: str, why: str) -> None:
+        if inst_key == pkg_low or inst_key in found_by_name or inst_key not in installed:
+            return
+        rec = installed[inst_key]
+        found_by_name[inst_key] = {
+            "installed_pkg": rec["name"],
+            "installed_version": rec["version"],
+            "installed_desc": rec["desc"],
+            "reason": why,
+        }
+
+    # 1. Forward conflicts: target declares Conflicts / Replaces matching an installed package or its Provides
+    for conf in declared_conflicts + declared_replaces:
+        for inst_k in providers.get(conf, []):
+            rec = installed.get(inst_k)
+            if rec:
+                _record(
+                    inst_k,
+                    f"'{pkg}' conflicts with already-installed '{rec['name']}' ({rec['version']})",
+                )
+
+    # 2. Reverse conflicts: an installed package declares Conflicts with target or target's Provides
+    prov_set = set(declared_provides)
+    for inst_k, rec in installed.items():
+        if inst_k == pkg_low:
+            continue
+        for c in rec.get("conflicts") or []:
+            if c in prov_set:
+                _record(
+                    inst_k,
+                    f"Installed package '{rec['name']}' ({rec['version']}) conflicts with '{pkg}'",
+                )
+                break
+
+    records = list(found_by_name.values())
+    for r in records:
+        raw_lines.append(f":: {r['reason']} — {r['installed_desc']}")
+    return records, [], "\n".join(raw_lines)
+
+
+def build_conflict_resolution_result(
+    item: AppItem,
+    conflict_records: list[dict[str, str]],
+    raw_output: str = "",
+) -> DependencyCheckResult:
+    """Build a YaST-style interactive DependencyCheckResult for Arch/AUR package conflicts."""
+    conflict_pkgs = [c["installed_pkg"] for c in conflict_records if c.get("installed_pkg")]
+    conflict_lines = []
+    for c in conflict_records:
+        ver_s = f" ({c['installed_version']})" if c.get("installed_version") else ""
+        desc_s = f" — {c['installed_desc']}" if c.get("installed_desc") else ""
+        conflict_lines.append(f"{c['installed_pkg']}{ver_s}{desc_s}")
+
+    names_str = ", ".join(conflict_pkgs) if conflict_pkgs else "installed conflicting package"
+    options: list[DependencyResolutionOption] = [
+        DependencyResolutionOption(
+            id=f"replace_conflict:{'+'.join(conflict_pkgs)}",
+            title=f"Replace installed '{names_str}' with '{item.name}' (Atomic Swap)",
+            description=(
+                f"Builds/fetches '{item.install_ref}' first, then atomically swaps out '{names_str}' "
+                f"in a single pacman transaction (--useask / --ask 4). If the build fails, '{names_str}' stays untouched."
+            ),
+            risk="safe",
+            recommended=True,
+            action_kind="replace_conflict",
+            action_payload={"conflict_pkgs": conflict_pkgs, "target_item": item},
+        ),
+    ]
+
+    # Co-exist via sandboxed Flatpak or portable AppImage if an alternate format exists
+    for alt in item.alternates:
+        if alt.source_type in ("flatpak", "appimage"):
+            options.append(
+                DependencyResolutionOption(
+                    id=f"switch_alt:{alt.id}",
+                    title=f"Install {item.name} as {alt.badge_meta['label']} instead (Keep '{names_str}' side-by-side!)",
+                    description=(
+                        f"Avoids package replacement completely — keeps '{names_str}' installed and runs "
+                        f"{item.name} independently as a self-contained {alt.badge_meta['label']}."
+                    ),
+                    risk="safe",
+                    recommended=False,
+                    action_kind="switch_alternate",
+                    action_payload={"alternate": alt},
+                )
+            )
+            break
+
+    first_desc = conflict_records[0].get("installed_desc", "") if conflict_records else ""
+    keep_desc = (
+        f"You already have '{names_str}' installed"
+        + (f" ({first_desc}). " if first_desc else ". ")
+        + "Leaves your current installation untouched."
+    )
+    options.append(
+        DependencyResolutionOption(
+            id="keep_existing",
+            title=f"Keep existing '{names_str}' — do not install '{item.name}'",
+            description=keep_desc,
+            risk="safe",
+            recommended=False,
+            action_kind="keep_existing",
+            action_payload={"conflict_pkgs": conflict_pkgs},
+        )
+    )
+
+    return DependencyCheckResult(
+        ok=False,
+        summary=(
+            f"Package conflict detected: '{item.name}' conflicts with already-installed '{names_str}'. "
+            "Choose how you would like Chameleon to resolve it:"
+        ),
+        missing_deps=[],
+        conflicts=conflict_lines,
+        raw_output=raw_output,
+        options=options,
+    )
+
+
 def preflight_check_install(item: AppItem) -> DependencyCheckResult:
     """Run a non-destructive pre-install dependency & conflict check for any distro package."""
     stype = item.source_type
@@ -379,7 +643,20 @@ def preflight_check_install(item: AppItem) -> DependencyCheckResult:
                 if "not found in package names" in raw.lower() and pkg not in missing:
                     missing.append(pkg)
 
+        elif stype == "aur" and family == "arch":
+            conf_recs, _m, conf_raw = _detect_arch_conflicts(item)
+            if conf_recs:
+                return build_conflict_resolution_result(item, conf_recs, raw_output=conf_raw)
+            return DependencyCheckResult(
+                ok=True,
+                summary=f"No installed package conflicts detected for AUR package '{pkg}'.",
+                raw_output=conf_raw,
+            )
+
         elif stype == "pacman" and shutil.which("pacman"):
+            conf_recs, _m, conf_raw = _detect_arch_conflicts(item)
+            if conf_recs:
+                return build_conflict_resolution_result(item, conf_recs, raw_output=conf_raw)
             r = subprocess.run(
                 ["pacman", "-Sp", "--print-format", "%n", pkg],
                 capture_output=True,

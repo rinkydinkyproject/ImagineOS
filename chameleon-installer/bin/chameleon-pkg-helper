@@ -474,6 +474,15 @@ case "$ACTION" in
         exit "$RC"
         ;;
 
+    pacman-replace-install)
+        wait_pacman_lock
+        echo "PROGRESS:25:Atomically replacing conflicting package & installing '${PKG}'..."
+        pacman -S --noconfirm --ask=4 --needed "$PKG" 2>&1
+        RC=$?
+        echo "PROGRESS:100:Finished atomic pacman swap & install (exit ${RC})."
+        exit "$RC"
+        ;;
+
     # --- Universal Cross-Distro Add / Remove Repository Management ---
     add-repo)
         # Usage: add-repo <family> <name_or_alias> <url_or_spec> [gpg_key_or_extra]
