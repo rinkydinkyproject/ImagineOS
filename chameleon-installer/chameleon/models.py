@@ -386,6 +386,8 @@ DEFAULT_CONFIG: dict[str, Any] = {
     "include_am_catalog": True,
     "include_appimagehub": True,
     "fetch_web_screenshots": True,
+    "update_all_include_appimages": True,
+    "update_all_cleanup_old_appimages": False,
     "cache_ttl_hours": 24,
     "github_token": "",
 }

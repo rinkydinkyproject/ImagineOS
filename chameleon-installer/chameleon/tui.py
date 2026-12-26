@@ -518,9 +518,26 @@ class ChameleonTUI:
 
                 self._run_in_console("Optional AppImage Duplicate Cleanup", _tui_cleanup)
             elif ch == ord("u"):
+                def _tui_update_all():
+                    ans = input("Also update AppImages at the same time? [Y/n]: ").strip().lower()
+                    inc_ai = ans not in ("n", "no")
+                    cleanup_ai = False
+                    if inc_ai:
+                        c_ans = input("Move superseded older AppImage versions to Trash after updating? [y/N]: ").strip().lower()
+                        cleanup_ai = c_ans in ("y", "yes")
+                    mode = "all" if inc_ai else "all_no_appimages"
+                    print(
+                        apply_selected_updates(
+                            mode,
+                            log_cb=print,
+                            include_appimages=inc_ai,
+                            cleanup_old_appimages=cleanup_ai,
+                        )[1]
+                    )
+
                 self._run_in_console(
-                    "Unified System Update (AppImages + Flatpak + Native)",
-                    lambda: print(apply_selected_updates("all", log_cb=print)[1]),
+                    "Unified System Update (System + Flatpaks + Optional AppImages)",
+                    _tui_update_all,
                 )
             elif ch == ord("r") and self.tab == 3:
                 self._load_tab(3)

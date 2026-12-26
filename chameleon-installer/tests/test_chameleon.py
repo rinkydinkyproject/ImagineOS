@@ -365,6 +365,22 @@ class TestChameleonUIHeadless(unittest.TestCase):
         self.assertFalse(test_item.installed)
         btn_texts_rm = [b.text() for b in win.detail_inner.findChildren(QPushButton)]
         self.assertIn("GET  ·  Install", btn_texts_rm)
+
+        # Verify UpdateAllDialog AppImage toggle & dynamic CTA button
+        from chameleon.ui import UpdateAllDialog
+        fake_upds = [
+            models.UpdateItem("fp:gimp", "GIMP", "flatpak", "Flathub", "3.0.1", "3.0.2", "org.gimp.GIMP"),
+            models.UpdateItem("ai:obsidian", "Obsidian", "appimage", "GitHub", "1.7", "1.8", "obsidian"),
+        ]
+        udlg = UpdateAllDialog(fake_upds, win.distro, default_include_appimages=True, default_cleanup_old=False, parent=win)
+        self.assertIn("AppImages", udlg.btn_go.text())
+        self.assertTrue(udlg.chk_cleanup.isEnabled())
+        udlg.chk_appimages.setChecked(False)
+        self.assertIn("System & Flatpaks Only", udlg.btn_go.text())
+        self.assertFalse(udlg.chk_cleanup.isEnabled())
+        udlg._confirm()
+        self.assertFalse(udlg.include_appimages)
+        self.assertFalse(udlg.cleanup_old_appimages)
         win.close()
 
 

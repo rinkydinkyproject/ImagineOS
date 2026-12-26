@@ -22,6 +22,9 @@ from typing import Callable
 from .appimage_engine import (
     USER_AGENT,
     check_appimage_updates,
+    cleanup_duplicate_appimages,
+    find_duplicate_appimages,
+    format_bytes,
     install_appimage,
     list_installed_appimages,
     load_am_catalog,
@@ -2106,11 +2109,13 @@ def check_all_updates(log_cb: Callable[[str], None] | None = None) -> list[Updat
 
 
 def apply_selected_updates(
-    mode: str,  # appimages_only | flatpaks_only | single_appimage | aur_only | all
+    mode: str,  # appimages_only | flatpaks_only | single_appimage | aur_only | all | all_no_appimages
     target_ref: str = "",
     log_cb: Callable[[str], None] | None = None,
     pct_cb: Callable[[int], None] | None = None,
     proc_cb: Callable[[subprocess.Popen], None] | None = None,
+    include_appimages: bool = True,
+    cleanup_old_appimages: bool = False,
 ) -> tuple[bool, str, bool]:
     family = detect_distro_family()
     reboot_flag = [False]
@@ -2145,10 +2150,33 @@ def apply_selected_updates(
         rc = _stream_cmd(cmd, log_cb=log_cb, pct_cb=pct_cb, proc_cb=proc_cb, env=env)
         return rc == 0, (f"AUR updates via {helper} complete!" if rc == 0 else f"AUR update exited with code {rc}"), False
 
-    # --- Full unified update (mode == "all") ---
-    if log_cb:
-        log_cb("[*] Step 1: Checking & updating tracked AppImages...")
-    upd_ai, fail_ai = update_appimage("", log_cb=log_cb, pct_cb=lambda p: pct_cb(int(p * 0.2)) if pct_cb else None)
+    # --- Full unified update (mode == "all" | "all_no_appimages") ---
+    run_appimages = include_appimages and mode != "all_no_appimages"
+    upd_ai, fail_ai = 0, 0
+    if run_appimages:
+        if log_cb:
+            log_cb("[*] Step 1: Checking & updating tracked AppImages...")
+        upd_ai, fail_ai = update_appimage("", log_cb=log_cb, pct_cb=lambda p: pct_cb(int(p * 0.2)) if pct_cb else None)
+        if cleanup_old_appimages:
+            try:
+                groups = find_duplicate_appimages()
+                dup_paths = [d["path"] for g in groups for d in g.get("duplicates", [])]
+                if dup_paths:
+                    if log_cb:
+                        log_cb(f"[*] Moving {len(dup_paths)} superseded/duplicate AppImage(s) safely to Trash...")
+                    cres = cleanup_duplicate_appimages(dup_paths, consolidate_kept=False, permanent=False, log_cb=log_cb)
+                    if log_cb:
+                        log_cb(
+                            f"[+] Cleanup complete: moved {cres['removed']} old AppImage(s) to Trash "
+                            f"({format_bytes(cres['bytes_freed'])} reclaimed)."
+                        )
+            except Exception as exc:
+                if log_cb:
+                    log_cb(f"[!] Post-update AppImage cleanup skipped: {exc}")
+    else:
+        if log_cb:
+            log_cb("[*] Step 1: Skipping AppImage updates (unchecked in Update All options).")
+    ai_summary = f"{upd_ai} AppImage(s) updated" if run_appimages else "AppImages skipped"
 
     if shutil.which("flatpak"):
         if log_cb:
@@ -2184,7 +2212,7 @@ def apply_selected_updates(
                     else ["paru", "-Sua", "--noconfirm", "--skipreview", "--sudoflags=-A"]
                 )
                 _stream_cmd(cmd, log_cb=log_cb, proc_cb=proc_cb, env=env)
-        return True, f"All Arch/CachyOS updates complete! ({upd_ai} AppImage(s) updated + pacman/AUR/Flatpak synced).", reboot_flag[0]
+        return True, f"All Arch/CachyOS updates complete! ({ai_summary} + pacman/AUR/Flatpak synced).", reboot_flag[0]
 
     if family in ("debian", "fedora", "gentoo", "slackware"):
         upg_action = {
@@ -2209,7 +2237,7 @@ def apply_selected_updates(
                 if log_cb:
                     log_cb("[*] Step 4: Updating Pacstall community packages...")
                 _stream_cmd([pkexec, find_pkg_helper(), "pacstall-upgrade"], log_cb=log_cb, proc_cb=proc_cb)
-        return True, f"All {family.title()} updates complete! ({upd_ai} AppImage(s) updated + System & Flatpaks synced).", reboot_flag[0]
+        return True, f"All {family.title()} updates complete! ({ai_summary} + System & Flatpaks synced).", reboot_flag[0]
 
     # openSUSE / ImagineOS path
     apply_script = Path("/usr/sbin/imagineos-apply-updates.sh")
@@ -2226,12 +2254,12 @@ def apply_selected_updates(
         needs_reboot = reboot_flag[0] or is_immutable_system()
         if rc != 0:
             return False, f"System update finished with warnings (exit {rc}); AppImages updated: {upd_ai}.", needs_reboot
-        return True, f"All updates complete! ({upd_ai} AppImage(s) updated + System RPMs & Flatpaks synced).", needs_reboot
+        return True, f"All updates complete! ({ai_summary} + System RPMs & Flatpaks synced).", needs_reboot
     elif pkexec:
         rc = _stream_cmd([pkexec, find_pkg_helper(), "rpm-upgrade"], log_cb=log_cb, pct_cb=pct_cb, proc_cb=proc_cb, reboot_flag=reboot_flag)
-        return rc == 0, f"openSUSE upgrade complete ({upd_ai} AppImage(s) updated).", reboot_flag[0]
+        return rc == 0, f"openSUSE upgrade complete ({ai_summary}).", reboot_flag[0]
 
-    return fail_ai == 0, f"Updated {upd_ai} AppImage(s) and user Flatpaks.", False
+    return fail_ai == 0, f"Updates finished ({ai_summary} + user Flatpaks).", False
 
 
 # ==============================================================================

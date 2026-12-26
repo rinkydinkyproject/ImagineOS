@@ -2,14 +2,18 @@
   "updated_at": "2026-12-25",
   "releases": [
     {
-      "version": "Chameleon Installer & TUI 0.6.4-BETA",
+      "version": "Chameleon Installer & TUI 0.6.5-BETA",
       "date": "2026-12-25",
       "status": "Latest Beta · Cross-Distro + ImagineOS OTA",
       "badge": "beta",
-      "release_url": "https://github.com/rinkydinkyproject/ImagineOS/releases/tag/chameleon-v0.6.4-BETA-20261225",
+      "release_url": "https://github.com/rinkydinkyproject/ImagineOS/releases/tag/chameleon-v0.6.5-BETA-20261225",
       "archive_url": "",
       "summary": "Unified cross-distro Linux App Store (Qt6 Desktop GUI + pure-curses purple Chameleon-TUI) shipped automatically to ImagineOS via imagineos-repo and packaged for openSUSE, Arch/CachyOS, Debian/Ubuntu (+ Pacstall), Fedora (+ COPR), Slackware (+ SBo), and Gentoo (+ GURU).",
       "highlights": [
+        {
+          "tag": "improved",
+          "text": "0.6.5-BETA — Update All Options Dialog (GUI + TUI): clicking Update All now prompts with a remembered toggle to also update AppImages at the same time (plus optional automatic Trash cleanup of superseded older AppImages)."
+        },
         {
           "tag": "improved",
           "text": "0.6.4-BETA — Instant GET · Install -> Open + Secondary Remove button transition on both Detail pages and Storefront tiles, backed by a universal app launcher across AppImages, Flatpaks, and native/community .desktop apps."
