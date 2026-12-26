@@ -27,16 +27,19 @@ import email.utils
 import json
 import math
 import re
+import shutil
+import subprocess
 import time
 import urllib.parse
 import urllib.request
 import xml.etree.ElementTree as ET
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
-from typing import Any
+from pathlib import Path
+from typing import Any, Callable
 
 from .appimage_engine import USER_AGENT
-from .models import CACHE_DIR, AppItem, detect_distro_family, read_os_release
+from .models import APPIMAGE_REGISTRY, CACHE_DIR, AppItem, detect_distro_family, get_distro_info, read_os_release
 
 CVE_CACHE_FILE = CACHE_DIR / "cve_cache.json"
 NEWS_CACHE_FILE = CACHE_DIR / "distro_advisories_cache.json"
@@ -1649,3 +1652,676 @@ def fetch_security_for_item(item: AppItem) -> SecurityReport:
         item.version = audit["pkgver"]
 
     return report
+
+
+# ==============================================================================
+# Installed-System Security Advisories Scanner (Apps + Distro / Base Distro)
+# ==============================================================================
+@dataclass
+class InstalledAdvisory:
+    package: str
+    display_name: str
+    source_type: str  # pacman | aur | rpm | apt | dnf | flatpak | appimage | portage | slackpkg
+    installed_version: str
+    fixed_version: str = ""
+    available_update: str = ""
+    update_required: bool = True
+    max_cvss: float = 0.0
+    severity: str = "MEDIUM"  # CRITICAL | HIGH | MEDIUM | LOW
+    cve_ids: list[str] = field(default_factory=list)
+    summary: str = ""
+    advisory_source: str = ""
+    url: str = ""
+    install_ref: str = ""
+
+
+@dataclass
+class DistroSecurityAdvisory:
+    id: str
+    distro_label: str
+    severity: str  # CRITICAL | HIGH | MEDIUM | LOW | INFO
+    title: str
+    matched_installed_pkgs: list[str] = field(default_factory=list)
+    fixed_version: str = ""
+    date: str = ""
+    url: str = ""
+    source: str = ""
+
+
+@dataclass
+class SystemSecurityAudit:
+    distro_name: str
+    base_distro: str
+    scanned_packages: int = 0
+    installed_advisories: list[InstalledAdvisory] = field(default_factory=list)
+    distro_advisories: list[DistroSecurityAdvisory] = field(default_factory=list)
+    counts: dict[str, int] = field(default_factory=lambda: {"CRITICAL": 0, "HIGH": 0, "MEDIUM": 0, "LOW": 0})
+    scanned_at: str = ""
+
+
+_SEV_RANK = {"CRITICAL": 0, "HIGH": 1, "MEDIUM": 2, "LOW": 3, "INFO": 4, "NONE": 5}
+_SEV_DEFAULT_CVSS = {"CRITICAL": 9.5, "HIGH": 7.8, "MEDIUM": 5.5, "LOW": 3.1, "INFO": 0.0}
+
+
+def _compare_pkg_versions(v1: str, v2: str) -> int:
+    """Return -1 if v1 < v2, 0 if equal, 1 if v1 > v2 (uses vercmp on Arch if available)."""
+    a, b = (v1 or "").strip(), (v2 or "").strip()
+    if a == b:
+        return 0
+    if not a:
+        return -1
+    if not b:
+        return 1
+    if shutil.which("vercmp"):
+        try:
+            r = subprocess.run(["vercmp", a, b], capture_output=True, text=True, timeout=2)
+            if r.returncode == 0:
+                val = int(r.stdout.strip())
+                return -1 if val < 0 else (1 if val > 0 else 0)
+        except Exception:
+            pass
+
+    def _toks(s: str) -> list[tuple[int, Any]]:
+        out = []
+        for part in re.findall(r"\d+|[a-zA-Z]+", s):
+            if part.isdigit():
+                out.append((0, int(part)))
+            else:
+                out.append((1, part.lower()))
+        return out
+
+    ta, tb = _toks(a), _toks(b)
+    if ta < tb:
+        return -1
+    if ta > tb:
+        return 1
+    return 0
+
+
+def collect_installed_packages_snapshot() -> list[dict[str, str]]:
+    """Fast local snapshot of installed native, AUR, Flatpak & tracked AppImage apps."""
+    fam = detect_distro_family()
+    pkgs: list[dict[str, str]] = []
+    seen: set[tuple[str, str]] = set()
+
+    def _add(name: str, ver: str, stype: str, display: str = "", ref: str = "") -> None:
+        n = (name or "").strip()
+        if not n:
+            return
+        key = (stype, n.lower())
+        if key in seen:
+            return
+        seen.add(key)
+        pkgs.append(
+            {
+                "name": n,
+                "display_name": display or n,
+                "version": (ver or "").strip(),
+                "source_type": stype,
+                "install_ref": ref or n,
+            }
+        )
+
+    if fam == "arch" and shutil.which("pacman"):
+        foreign: set[str] = set()
+        try:
+            rf = subprocess.run(["pacman", "-Qmq"], capture_output=True, text=True, timeout=8)
+            foreign = {ln.strip().lower() for ln in rf.stdout.splitlines() if ln.strip()}
+        except Exception:
+            pass
+        try:
+            r = subprocess.run(["pacman", "-Q"], capture_output=True, text=True, timeout=10)
+            for ln in r.stdout.splitlines():
+                parts = ln.split()
+                if len(parts) >= 2:
+                    nm, ver = parts[0], parts[1]
+                    _add(nm, ver, "aur" if nm.lower() in foreign else "pacman")
+        except Exception:
+            pass
+    elif fam in ("opensuse", "fedora") and shutil.which("rpm"):
+        stype = "rpm" if fam == "opensuse" else "dnf"
+        try:
+            r = subprocess.run(["rpm", "-qa", "--qf", "%{NAME}\t%{VERSION}-%{RELEASE}\n"], capture_output=True, text=True, timeout=12)
+            for ln in r.stdout.splitlines():
+                if "\t" in ln:
+                    nm, ver = ln.split("\t", 1)
+                    _add(nm, ver, stype)
+        except Exception:
+            pass
+    elif fam == "debian" and shutil.which("dpkg-query"):
+        try:
+            r = subprocess.run(["dpkg-query", "-W", "-f=${Package}\t${Version}\n"], capture_output=True, text=True, timeout=12)
+            for ln in r.stdout.splitlines():
+                if "\t" in ln:
+                    nm, ver = ln.split("\t", 1)
+                    _add(nm, ver, "apt")
+        except Exception:
+            pass
+    elif fam == "gentoo" and Path("/var/db/pkg").is_dir():
+        for cat in Path("/var/db/pkg").iterdir():
+            if not cat.is_dir():
+                continue
+            for pdir in cat.iterdir():
+                if not pdir.is_dir():
+                    continue
+                m = re.match(r"^(.+?)-(\d.*)$", pdir.name)
+                if m:
+                    _add(m.group(1), m.group(2), "portage", ref=f"{cat.name}/{m.group(1)}")
+    elif fam == "slackware" and Path("/var/log/packages").is_dir():
+        for pf in Path("/var/log/packages").iterdir():
+            parts = pf.name.rsplit("-", 3)
+            if len(parts) == 4:
+                _add(parts[0], parts[1], "slackpkg")
+
+    # Installed Flatpaks
+    if shutil.which("flatpak"):
+        try:
+            r = subprocess.run(
+                ["flatpak", "list", "--app", "--columns=application,version,name"],
+                capture_output=True, text=True, timeout=10,
+            )
+            for ln in r.stdout.splitlines():
+                parts = ln.split("\t")
+                if parts and parts[0].strip():
+                    aid = parts[0].strip()
+                    ver = parts[1].strip() if len(parts) > 1 else ""
+                    disp = parts[2].strip() if len(parts) > 2 else aid.rsplit(".", 1)[-1]
+                    short_n = aid.rsplit(".", 1)[-1].lower()
+                    _add(short_n, ver, "flatpak", display=disp, ref=aid)
+        except Exception:
+            pass
+
+    # Tracked AppImages
+    try:
+        if APPIMAGE_REGISTRY.is_file():
+            reg = json.loads(APPIMAGE_REGISTRY.read_text(encoding="utf-8"))
+            for slug, info in (reg.get("apps") or {}).items():
+                if isinstance(info, dict):
+                    _add(
+                        slug,
+                        str(info.get("installed_version") or info.get("version") or ""),
+                        "appimage",
+                        display=str(info.get("name") or slug),
+                        ref=slug,
+                    )
+    except Exception:
+        pass
+
+    return pkgs
+
+
+def _fetch_arch_all_advisories(use_cache: bool = True) -> list[dict]:
+    """Fetch Arch Security Tracker active advisory groups (single cached JSON)."""
+    now = int(time.time())
+    cache = _load_json_cache(REPO_AUDIT_CACHE_FILE) if use_cache else {}
+    ckey = "arch_sec_all"
+    cached = cache.get(ckey)
+    if isinstance(cached, dict) and (now - int(cached.get("ts") or 0)) < CVE_CACHE_TTL and isinstance(cached.get("groups"), list):
+        return cached["groups"]
+    try:
+        req = urllib.request.Request(
+            "https://security.archlinux.org/issues/all.json",
+            headers={"User-Agent": USER_AGENT, "Accept": "application/json"},
+        )
+        with urllib.request.urlopen(req, timeout=12) as resp:
+            raw = json.loads(resp.read(4 * 1024 * 1024).decode("utf-8", errors="replace"))
+        if isinstance(raw, list):
+            # Keep only non-fixed OR recent 2025/2026 groups to keep cache compact and fast
+            kept = [
+                g for g in raw
+                if isinstance(g, dict) and (
+                    str(g.get("status") or "").lower() != "fixed"
+                    or any(str(i).startswith(("CVE-2025-", "CVE-2026-", "CVE-2027-")) for i in (g.get("issues") or []))
+                )
+            ][:600]
+            cache[ckey] = {"ts": now, "groups": kept}
+            _save_json_cache(REPO_AUDIT_CACHE_FILE, cache)
+            return kept
+    except Exception:
+        pass
+    if isinstance(cached, dict) and isinstance(cached.get("groups"), list):
+        return cached["groups"]
+    return []
+
+
+def _fetch_osv_vuln_detail(vid: str) -> dict | None:
+    if not vid:
+        return None
+    now = int(time.time())
+    cache = _load_json_cache(CVE_CACHE_FILE)
+    ckey = f"vuln:{vid}"
+    cached = cache.get(ckey)
+    if isinstance(cached, dict) and (now - int(cached.get("ts") or 0)) < CVE_CACHE_TTL and isinstance(cached.get("data"), dict):
+        return cached["data"]
+    try:
+        req = urllib.request.Request(
+            f"https://api.osv.dev/v1/vulns/{urllib.parse.quote(vid)}",
+            headers={"User-Agent": USER_AGENT, "Accept": "application/json"},
+        )
+        with urllib.request.urlopen(req, timeout=7) as resp:
+            data = json.loads(resp.read(256 * 1024).decode("utf-8", errors="replace"))
+        if isinstance(data, dict):
+            compact = {
+                "id": data.get("id"),
+                "aliases": data.get("aliases") or [],
+                "summary": (data.get("summary") or data.get("details") or "")[:240],
+                "severity": data.get("severity") or [],
+                "database_specific": data.get("database_specific") or {},
+                "references": (data.get("references") or [])[:4],
+            }
+            cache[ckey] = {"ts": now, "data": compact}
+            _save_json_cache(CVE_CACHE_FILE, cache)
+            return compact
+    except Exception:
+        pass
+    return None
+
+
+def _scan_osv_batch(
+    pkg_records: list[dict[str, str]],
+    ecosystem: str,
+    max_queries: int = 220,
+) -> dict[str, list[CveAdvisory]]:
+    """Query OSV.dev /v1/querybatch in 1 HTTP call for up to 220 installed packages."""
+    queries = []
+    idx_to_pkg: list[dict[str, str]] = []
+    for rec in pkg_records:
+        clean_p = re.sub(r"-(bin|git|appimage|desktop|deb|rpm)$", "", rec["name"].lower().strip())
+        clean_v = _clean_version_for_osv(rec.get("version", ""))
+        if not clean_p or len(clean_p) < 2 or not clean_v:
+            continue
+        queries.append({"version": clean_v, "package": {"name": clean_p, "ecosystem": ecosystem}})
+        idx_to_pkg.append(rec)
+        if len(queries) >= max_queries:
+            break
+    if not queries:
+        return {}
+
+    try:
+        req = urllib.request.Request(
+            "https://api.osv.dev/v1/querybatch",
+            data=json.dumps({"queries": queries}).encode("utf-8"),
+            headers={"Content-Type": "application/json", "User-Agent": USER_AGENT},
+        )
+        with urllib.request.urlopen(req, timeout=14) as resp:
+            resp_data = json.loads(resp.read(2 * 1024 * 1024).decode("utf-8", errors="replace"))
+    except Exception:
+        return {}
+
+    results = resp_data.get("results") or [] if isinstance(resp_data, dict) else []
+    hits_by_pkg: dict[str, list[str]] = {}
+    unique_vids: list[str] = []
+    seen_vids: set[str] = set()
+    for rec, res in zip(idx_to_pkg, results):
+        vulns = res.get("vulns") or [] if isinstance(res, dict) else []
+        if not vulns:
+            continue
+        vids = []
+        for v in vulns[:4]:
+            vid = str(v.get("id") or "")
+            if vid:
+                vids.append(vid)
+                if vid not in seen_vids and len(unique_vids) < 40:
+                    seen_vids.add(vid)
+                    unique_vids.append(vid)
+        if vids:
+            hits_by_pkg[rec["name"].lower()] = vids
+
+    # Fetch compact vuln details for matched IDs (cached 6h)
+    details_map: dict[str, dict] = {}
+    for vid in unique_vids:
+        det = _fetch_osv_vuln_detail(vid)
+        if det:
+            details_map[vid] = det
+
+    out: dict[str, list[CveAdvisory]] = {}
+    for pkg_k, vids in hits_by_pkg.items():
+        advs: list[CveAdvisory] = []
+        seen_disp: set[str] = set()
+        for vid in vids:
+            v = details_map.get(vid) or {"id": vid}
+            aliases = [str(a) for a in (v.get("aliases") or []) if str(a).startswith("CVE-")]
+            disp_id = aliases[0] if aliases else vid
+            if disp_id in seen_disp:
+                continue
+            seen_disp.add(disp_id)
+            cvss, sev = _score_from_vuln(v)
+            summ = str(v.get("summary") or "Security vulnerability advisory").strip().splitlines()[0][:150]
+            url = f"https://osv.dev/vulnerability/{vid}"
+            for ref in v.get("references") or []:
+                if isinstance(ref, dict) and ref.get("type") == "ADVISORY" and ref.get("url"):
+                    url = str(ref["url"])
+                    break
+            advs.append(CveAdvisory(id=disp_id, cvss=cvss, severity=sev, summary=summ, url=url))
+        if advs:
+            advs.sort(key=lambda c: (-c.cvss, c.id))
+            out[pkg_k] = advs
+    return out
+
+
+_SECURITY_PRIORITY_PKGS = (
+    "linux", "kernel", "openssl", "openssh", "glibc", "systemd", "sudo", "polkit",
+    "curl", "git", "python", "firefox", "chromium", "brave", "vivaldi", "google-chrome",
+    "thunderbird", "code", "visual-studio-code", "electron", "ffmpeg", "mesa", "xorg",
+    "wayland", "kwin", "plasma", "gnome", "vlc", "gimp", "blender", "obs", "docker",
+    "podman", "qemu", "libvirt", "nginx", "apache", "postgresql", "mariadb", "sqlite",
+    "gnutls", "nss", "libxml2", "zlib", "xz", "gnupg", "flatpak", "pacman", "zypper",
+    "apt", "dnf", "rpm", "pipewire", "bluez", "networkmanager", "wpa_supplicant",
+)
+
+
+def scan_installed_security_advisories(
+    installed_override: list[dict[str, str]] | None = None,
+    pending_updates: list[Any] | None = None,
+    arch_groups_override: list[dict] | None = None,
+    osv_hits_override: dict[str, list[CveAdvisory]] | None = None,
+    distro_feed_override: list[dict[str, str]] | None = None,
+    log_cb: Callable[[str], None] | None = None,
+) -> SystemSecurityAudit:
+    """Scan installed apps for CVE advisories requiring updates + distro/base-distro security advisories."""
+    dinfo = get_distro_info()
+    fam = dinfo["family"]
+    distro_name = dinfo["pretty_name"]
+    base_distro = dinfo.get("base_distro", fam.title())
+    distro_pair = f"{distro_name} (Base: {base_distro})" if base_distro.lower() not in distro_name.lower() else distro_name
+
+    if log_cb:
+        log_cb(f"[*] Scanning installed applications & {distro_pair} security advisories…")
+
+    installed = installed_override if installed_override is not None else collect_installed_packages_snapshot()
+    inst_by_name: dict[str, dict[str, str]] = {}
+    inst_clean_map: dict[str, list[dict[str, str]]] = {}
+    for rec in installed:
+        nlow = rec["name"].lower()
+        inst_by_name[nlow] = rec
+        cl = re.sub(r"-(bin|git|appimage|desktop|deb|rpm)$", "", nlow)
+        inst_clean_map.setdefault(cl, []).append(rec)
+
+    # Index any known pending updates by package name
+    upd_map: dict[str, str] = {}
+    for u in pending_updates or []:
+        try:
+            k = (getattr(u, "install_ref", "") or getattr(u, "name", "")).lower()
+            nv = str(getattr(u, "new_version", "") or "")
+            if k and nv:
+                upd_map[k] = nv
+            nk = str(getattr(u, "name", "") or "").lower()
+            if nk and nv:
+                upd_map[nk] = nv
+        except Exception:
+            pass
+
+    app_adv_map: dict[str, InstalledAdvisory] = {}
+    distro_advs: list[DistroSecurityAdvisory] = []
+    seen_dadv: set[str] = set()
+
+    def _merge_app_advisory(
+        rec: dict[str, str],
+        cves: list[CveAdvisory],
+        source_label: str,
+        fixed_ver: str = "",
+        extra_summary: str = "",
+        force_url: str = "",
+    ) -> None:
+        if not cves:
+            return
+        key = f"{rec['source_type']}:{rec['name'].lower()}"
+        top = sorted(cves, key=lambda c: (-c.cvss, c.id))[0]
+        avail_upd = upd_map.get(rec["install_ref"].lower()) or upd_map.get(rec["name"].lower()) or ""
+        new_ids = [c.id for c in cves]
+        prev = app_adv_map.get(key)
+        if prev is None:
+            app_adv_map[key] = InstalledAdvisory(
+                package=rec["name"],
+                display_name=rec.get("display_name") or rec["name"],
+                source_type=rec["source_type"],
+                installed_version=rec.get("version", ""),
+                fixed_version=fixed_ver or avail_upd,
+                available_update=avail_upd,
+                update_required=(top.cvss >= 4.0 or bool(fixed_ver) or bool(avail_upd)),
+                max_cvss=top.cvss,
+                severity=top.severity,
+                cve_ids=new_ids[:5],
+                summary=extra_summary or top.summary,
+                advisory_source=source_label,
+                url=force_url or top.url,
+                install_ref=rec.get("install_ref") or rec["name"],
+            )
+        else:
+            if top.cvss > prev.max_cvss:
+                prev.max_cvss = top.cvss
+                prev.severity = top.severity
+                prev.summary = extra_summary or top.summary
+                prev.url = force_url or top.url
+                prev.advisory_source = source_label
+            if fixed_ver and not prev.fixed_version:
+                prev.fixed_version = fixed_ver
+            for cid in new_ids:
+                if cid not in prev.cve_ids and len(prev.cve_ids) < 6:
+                    prev.cve_ids.append(cid)
+
+    # 1. Arch / CachyOS Base-Distro Security Tracker (AVG-* matched directly against installed pacman/AUR packages!)
+    if fam == "arch" or arch_groups_override is not None:
+        groups = arch_groups_override if arch_groups_override is not None else _fetch_arch_all_advisories()
+        for grp in groups:
+            if not isinstance(grp, dict):
+                continue
+            g_pkgs = [str(p).lower() for p in (grp.get("packages") or []) if p]
+            matched_recs: list[dict[str, str]] = []
+            for gp in g_pkgs:
+                if gp in inst_by_name:
+                    matched_recs.append(inst_by_name[gp])
+                elif gp in inst_clean_map:
+                    matched_recs.extend(inst_clean_map[gp])
+            if not matched_recs:
+                continue
+
+            status = str(grp.get("status") or "")
+            fixed_v = str(grp.get("fixed") or "").strip()
+            # Filter out advisories where ALL matched installed packages are ALREADY >= fixed version!
+            still_affected: list[dict[str, str]] = []
+            for mr in matched_recs:
+                if status.lower() == "fixed" and fixed_v and mr.get("version"):
+                    if _compare_pkg_versions(mr["version"], fixed_v) >= 0:
+                        continue
+                still_affected.append(mr)
+            if not still_affected:
+                continue
+
+            avg_id = str(grp.get("name") or "AVG")
+            sev_raw = str(grp.get("severity") or "MEDIUM").upper()
+            if sev_raw not in _SEV_DEFAULT_CVSS:
+                sev_raw = "MEDIUM"
+            cvss = _SEV_DEFAULT_CVSS[sev_raw]
+            issues = [str(x) for x in (grp.get("issues") or []) if x]
+            atype = str(grp.get("type") or "security vulnerability")
+            url = f"https://security.archlinux.org/{avg_id}"
+            summ = f"{avg_id} ({atype}) — {status or 'Vulnerable'}" + (f", fixed in {fixed_v}" if fixed_v else "")
+
+            cves_for_grp = [
+                CveAdvisory(id=iss, cvss=cvss, severity=sev_raw, summary=summ, url=url)
+                for iss in (issues[:4] or [avg_id])
+            ]
+            for mr in still_affected:
+                _merge_app_advisory(
+                    mr,
+                    cves_for_grp,
+                    source_label=f"{base_distro} Security Tracker",
+                    fixed_ver=fixed_v,
+                    extra_summary=summ,
+                    force_url=url,
+                )
+            if avg_id not in seen_dadv:
+                seen_dadv.add(avg_id)
+                distro_advs.append(
+                    DistroSecurityAdvisory(
+                        id=avg_id,
+                        distro_label=distro_pair,
+                        severity=sev_raw,
+                        title=f"{avg_id}: {atype} ({', '.join(issues[:3]) or status})",
+                        matched_installed_pkgs=sorted({m["name"] for m in still_affected}),
+                        fixed_version=fixed_v,
+                        date="",
+                        url=url,
+                        source="Arch Security Tracker",
+                    )
+                )
+
+    # 2. Local native security patch tools (openSUSE zypper list-patches --category security / Fedora dnf updateinfo)
+    if installed_override is None:
+        if fam == "opensuse" and shutil.which("zypper"):
+            try:
+                r = subprocess.run(
+                    ["zypper", "--non-interactive", "--no-refresh", "list-patches", "--category", "security"],
+                    capture_output=True, text=True, timeout=15,
+                )
+                for ln in r.stdout.splitlines():
+                    parts = [p.strip() for p in ln.split("|")]
+                    if len(parts) >= 6 and "openSUSE" in parts[1]:
+                        pid, sev_s, summ = parts[1], parts[3].upper(), parts[-1]
+                        sev_norm = "CRITICAL" if "CRIT" in sev_s else ("HIGH" if "IMP" in sev_s or "HIGH" in sev_s else ("MEDIUM" if "MOD" in sev_s else "LOW"))
+                        if pid not in seen_dadv:
+                            seen_dadv.add(pid)
+                            distro_advs.append(
+                                DistroSecurityAdvisory(
+                                    id=pid,
+                                    distro_label=distro_pair,
+                                    severity=sev_norm,
+                                    title=summ or pid,
+                                    matched_installed_pkgs=[parts[2] or "openSUSE system"],
+                                    url=f"https://lists.opensuse.org/archives/search?q={urllib.parse.quote(pid)}",
+                                    source="openSUSE Security Patch (zypper)",
+                                )
+                            )
+            except Exception:
+                pass
+        elif fam == "fedora" and shutil.which("dnf"):
+            try:
+                r = subprocess.run(["dnf", "updateinfo", "list", "--security", "-q"], capture_output=True, text=True, timeout=15)
+                for ln in r.stdout.splitlines():
+                    toks = ln.split()
+                    if len(toks) >= 3 and toks[0].startswith("FEDORA-"):
+                        fid, fsev, fpkg = toks[0], toks[1].upper(), toks[2]
+                        sev_norm = "CRITICAL" if "CRIT" in fsev else ("HIGH" if "IMP" in fsev else ("MEDIUM" if "MOD" in fsev else "LOW"))
+                        if fid not in seen_dadv:
+                            seen_dadv.add(fid)
+                            distro_advs.append(
+                                DistroSecurityAdvisory(
+                                    id=fid,
+                                    distro_label=distro_pair,
+                                    severity=sev_norm,
+                                    title=f"{fid} ({fsev}) affecting {fpkg}",
+                                    matched_installed_pkgs=[fpkg.rsplit("-", 2)[0]],
+                                    url=f"https://bodhi.fedoraproject.org/updates/{fid}",
+                                    source="Fedora Security Update (dnf)",
+                                )
+                            )
+            except Exception:
+                pass
+
+    # 3. Distro / Base-Distro Advisory & Security News Feeds matched to Installed Packages!
+    feeds: list[dict[str, str]] = []
+    if distro_feed_override is not None:
+        feeds = distro_feed_override
+    else:
+        if fam == "arch":
+            feeds.extend(_cached_feed("arch_news", "https://archlinux.org/feeds/news/", "Arch Linux News (Base Distro)", limit=20))
+        elif fam == "opensuse":
+            feeds.extend(_cached_feed("opensuse_news", "https://news.opensuse.org/feed.xml", "openSUSE News & Security", limit=20))
+        elif fam == "debian":
+            feeds.extend(_cached_feed("ubuntu_usn", "https://ubuntu.com/security/notices/rss.xml", "Ubuntu Security Notice (USN)", limit=25))
+            feeds.extend(_cached_feed("debian_dsa", "https://www.debian.org/security/dsa", "Debian Security Advisory (DSA)", limit=25))
+        elif fam == "gentoo":
+            feeds.extend(_cached_feed("gentoo_glsa", "https://security.gentoo.org/glsa/feed.rss", "Gentoo GLSA", limit=25))
+        elif fam == "slackware":
+            feeds.extend(_cached_feed("slackware_sec", "https://www.slackware.com/security/rss.php", "Slackware Security Advisory", limit=25))
+
+    sec_keywords = ("security", "cve", "vulnerab", "advisory", "manual intervention", "critical", "usn-", "dsa-", "glsa", "openssl", "kernel", "glibc", "systemd", "pacman", "keyring")
+    for item_f in feeds:
+        title = item_f.get("title", "")
+        tlow = title.lower()
+        matched_names: list[str] = []
+        # Match tokens in advisory title against user's installed packages (len >= 4 avoids noise)
+        for tok in set(re.findall(r"[a-z0-9][a-z0-9._+-]{3,}", tlow)):
+            if tok in inst_clean_map and tok not in ("linux", "security", "update", "notice", "package", "system", "release", "version", "required", "manual", "arch"):
+                matched_names.append(tok)
+        is_sec_notice = any(k in tlow for k in sec_keywords)
+        if matched_names or is_sec_notice:
+            did = f"FEED:{item_f.get('url') or title[:48]}"
+            if did in seen_dadv:
+                continue
+            seen_dadv.add(did)
+            sev_f = "HIGH" if any(k in tlow for k in ("critical", "remote code", "privilege escalation", "zero-day")) else ("MEDIUM" if matched_names or "cve" in tlow or "usn-" in tlow or "dsa-" in tlow or "glsa" in tlow else "INFO")
+            distro_advs.append(
+                DistroSecurityAdvisory(
+                    id=item_f.get("source", base_distro),
+                    distro_label=distro_pair,
+                    severity=sev_f,
+                    title=title,
+                    matched_installed_pkgs=sorted(set(matched_names))[:6],
+                    date=item_f.get("date", ""),
+                    url=item_f.get("url", ""),
+                    source=item_f.get("source", base_distro),
+                )
+            )
+
+    # 4. Fast Batch OSV.dev CVE Scan across prioritized + updated installed packages (1 HTTP request!)
+    prioritized: list[dict[str, str]] = []
+    rest: list[dict[str, str]] = []
+    for rec in installed:
+        nl = rec["name"].lower()
+        if (
+            nl in upd_map
+            or rec["source_type"] in ("flatpak", "appimage", "aur")
+            or any(nl == p or nl.startswith(p + "-") for p in _SECURITY_PRIORITY_PKGS)
+        ):
+            prioritized.append(rec)
+        else:
+            rest.append(rec)
+    scan_pool = (prioritized + rest)[:220]
+
+    ecosystems = _osv_ecosystems_for_system()
+    if osv_hits_override is not None:
+        osv_hits = osv_hits_override
+    else:
+        osv_hits = _scan_osv_batch(scan_pool, ecosystems[0], max_queries=220)
+
+    for pkg_k, advs in osv_hits.items():
+        rec = inst_by_name.get(pkg_k)
+        if not rec and pkg_k in inst_clean_map:
+            rec = inst_clean_map[pkg_k][0]
+        if rec:
+            _merge_app_advisory(rec, advs, source_label=f"OSV.dev ({ecosystems[0]})")
+
+    # Sort installed advisories: CRITICAL/HIGH first, highest CVSS, update-available first
+    final_apps = sorted(
+        app_adv_map.values(),
+        key=lambda a: (_SEV_RANK.get(a.severity, 9), -a.max_cvss, 0 if a.available_update else 1, a.package.lower()),
+    )
+    # Sort distro advisories: ones directly matching installed packages first, then severity
+    final_distro = sorted(
+        distro_advs,
+        key=lambda d: (0 if d.matched_installed_pkgs else 1, _SEV_RANK.get(d.severity, 9), d.title.lower()),
+    )[:40]
+
+    counts = {"CRITICAL": 0, "HIGH": 0, "MEDIUM": 0, "LOW": 0}
+    for a in final_apps:
+        if a.severity in counts:
+            counts[a.severity] += 1
+
+    if log_cb:
+        log_cb(
+            f"[+] Security scan complete ({len(installed)} installed apps checked): "
+            f"{len(final_apps)} app advisory(ies) ({counts['CRITICAL']} Critical, {counts['HIGH']} High), "
+            f"{len(final_distro)} distro/base-distro advisory(ies)."
+        )
+
+    return SystemSecurityAudit(
+        distro_name=distro_name,
+        base_distro=base_distro,
+        scanned_packages=len(installed),
+        installed_advisories=final_apps,
+        distro_advisories=final_distro,
+        counts=counts,
+        scanned_at=time.strftime("%Y-%m-%d %H:%M"),
+    )

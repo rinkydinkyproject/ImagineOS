@@ -39,7 +39,7 @@ from .backends import (
 )
 from .help_content import HELP_SECTIONS, get_active_distro_help_tip
 from .models import AppItem, get_distro_info, get_edition_summary, load_config, save_config
-from .security_cve import fetch_security_report
+from .security_cve import fetch_security_report, scan_installed_security_advisories
 
 # Color pair IDs
 C_PURPLE_HDR = 1
@@ -98,10 +98,11 @@ class ChameleonTUI:
         self.stdscr = stdscr
         self.cfg = load_config()
         self.distro = get_distro_info()
-        self.tab = 1  # 1=Discover, 2=Search, 3=Updates, 4=MyApps, 5=Sources, 6=Help
+        self.tab = 1  # 1=Discover, 2=Search, 3=Updates, 4=MyApps, 5=Sources, 6=Security, 7=Help
         self.items: list[AppItem] = []
         self.updates: list[Any] = []
         self.sources_rows: list[tuple[str, str, str]] = []
+        self.security_lines: list[tuple[str, int]] = []
         self.sel = 0
         self.scroll = 0
         self.status = f"Ready — {get_edition_summary()}"
@@ -170,6 +171,49 @@ class ChameleonTUI:
             self.sources_rows = rows
             self.status = f"Showing {len(rows)} configured software sources."
         elif tab == 6:
+            self._set_status("Scanning installed apps for CVE advisories & distro/base-distro security notices…")
+            audit = scan_installed_security_advisories(pending_updates=self.updates)
+            lines: list[tuple[str, int]] = [
+                (f"SYSTEM SECURITY ADVISORIES — {audit.distro_name} (Base: {audit.base_distro})", C_PURPLE_TXT),
+                (
+                    f"Scanned {audit.scanned_packages} installed packages · "
+                    f"CRITICAL: {audit.counts['CRITICAL']}  HIGH: {audit.counts['HIGH']}  "
+                    f"MEDIUM: {audit.counts['MEDIUM']}  LOW: {audit.counts['LOW']}  ·  "
+                    f"Distro Advisories: {len(audit.distro_advisories)}",
+                    C_RED if (audit.counts["CRITICAL"] or audit.counts["HIGH"]) else C_GREEN,
+                ),
+                ("", 0),
+                ("INSTALLED APPLICATIONS REQUIRING SECURITY UPDATES (CVE SCORED):", C_PURPLE_TXT),
+            ]
+            if not audit.installed_advisories:
+                lines.append(("  ✓ No unpatched CVE advisories matched your installed applications.", C_GREEN))
+            else:
+                for adv in audit.installed_advisories:
+                    col = C_RED if adv.severity in ("CRITICAL", "HIGH") else (C_YELLOW if adv.severity == "MEDIUM" else C_CYAN)
+                    fix = adv.available_update or adv.fixed_version or "check upstream"
+                    cves_s = ", ".join(adv.cve_ids[:2])
+                    lines.append((f"  [{adv.severity} {adv.max_cvss:.1f}] {adv.display_name} ({adv.source_type}) {adv.installed_version} -> {fix}", col))
+                    lines.append((f"      {cves_s}: {adv.summary}", 0))
+                    if adv.url:
+                        lines.append((f"      {adv.url}", C_MUTED))
+            lines.append(("", 0))
+            lines.append((f"DISTRO & BASE-DISTRO SECURITY ADVISORIES ({audit.distro_name} / {audit.base_distro}):", C_PURPLE_TXT))
+            if not audit.distro_advisories:
+                lines.append(("  ✓ No active distro/base-distro advisories matched your installed packages.", C_GREEN))
+            else:
+                for dadv in audit.distro_advisories[:20]:
+                    col = C_RED if dadv.severity in ("CRITICAL", "HIGH") else (C_YELLOW if dadv.severity == "MEDIUM" else C_CYAN)
+                    dt_s = f" [{dadv.date}]" if dadv.date else ""
+                    lines.append((f"  [{dadv.severity}] {dadv.source or dadv.id}{dt_s}: {dadv.title}", col))
+                    if dadv.matched_installed_pkgs:
+                        lines.append((f"      Affects installed: {', '.join(dadv.matched_installed_pkgs[:6])}", C_YELLOW))
+                    if dadv.url:
+                        lines.append((f"      {dadv.url}", C_MUTED))
+            self.security_lines = lines
+            self.status = (
+                f"Security: {len(audit.installed_advisories)} app advisory(ies), {len(audit.distro_advisories)} distro advisory(ies) — Press 'u' Update, 'r' Rescan"
+            )
+        elif tab == 7:
             self.status = "Use Up/Down or PgUp/PgDn to scroll Help & Multi-Distro Guide."
 
     def _prompt_input(self, prompt: str) -> str:
@@ -377,7 +421,7 @@ class ChameleonTUI:
         _safe_addstr(self.stdscr, 0, 0, hdr, curses.color_pair(C_PURPLE_HDR) | curses.A_BOLD)
 
         # Navigation Tabs
-        tabs = [(1, "1:Discover"), (2, "2:Search"), (3, "3:Updates"), (4, "4:My Apps"), (5, "5:Sources"), (6, "6:Help")]
+        tabs = [(1, "1:Discover"), (2, "2:Search"), (3, "3:Updates"), (4, "4:My Apps"), (5, "5:Sources"), (6, "6:Security"), (7, "7:Help")]
         tx = 1
         for tid, tlabel in tabs:
             attr = (curses.color_pair(C_SEL) | curses.A_BOLD) if self.tab == tid else curses.color_pair(C_PURPLE_TXT)
@@ -440,9 +484,10 @@ class ChameleonTUI:
                 fmt, nm, url = self.sources_rows[idx]
                 _safe_addstr(self.stdscr, body_top + i, 2, f"[{fmt:14s}] {nm[:32]:32s}  {url}", curses.color_pair(C_PURPLE_TXT if i % 2 == 0 else 0))
 
-        elif self.tab == 6:
+        elif self.tab in (6, 7):
+            src_lines = self.security_lines if self.tab == 6 else self.help_lines
             wrapped: list[tuple[str, int]] = []
-            for txt, col in self.help_lines:
+            for txt, col in src_lines:
                 if not txt:
                     wrapped.append(("", 0))
                 else:
@@ -459,7 +504,7 @@ class ChameleonTUI:
         # Status + Keybar
         _safe_addstr(self.stdscr, h - 2, 0, " " * (w - 1), curses.color_pair(C_PURPLE_HDR))
         _safe_addstr(self.stdscr, h - 2, 1, self.status, curses.color_pair(C_PURPLE_HDR))
-        keys = " [1-6] Tabs  [/] Search  [Enter] Details/CVEs  [i] Install  [u] Update  [a] Discover  [x] Clean AppImages  [q] Quit "
+        keys = " [1-7] Tabs  [/] Search  [Enter] Details/CVEs  [i] Install  [u] Update  [a] Discover  [x] Clean AppImages  [q] Quit "
         _safe_addstr(self.stdscr, h - 1, 0, keys, curses.color_pair(C_PURPLE_TXT))
         self.stdscr.refresh()
 
@@ -475,7 +520,7 @@ class ChameleonTUI:
             ch = self.stdscr.getch()
             if ch in (ord("q"), ord("Q")):
                 return 0
-            if ch in (ord("1"), ord("2"), ord("3"), ord("4"), ord("5"), ord("6")):
+            if ch in (ord("1"), ord("2"), ord("3"), ord("4"), ord("5"), ord("6"), ord("7")):
                 self._load_tab(int(chr(ch)))
             elif ch in (ord("/"), ord("s")):
                 q = self._prompt_input("Search apps / repo / URL: ")
@@ -555,15 +600,37 @@ class ChameleonTUI:
                     "Unified System Update (System + Flatpaks + Optional AppImages)",
                     _tui_update_all,
                 )
-            elif ch == ord("r") and self.tab == 3:
-                self._load_tab(3)
+            elif ch == ord("r") and self.tab in (3, 6):
+                self._load_tab(self.tab)
 
 
 def main(argv: list[str] | None = None) -> int:
     args = argv if argv is not None else sys.argv[1:]
     if "--help" in args or "-h" in args:
         print(f"Chameleon-TUI v{__version__} — ImagineOS Unified Terminal App Store & Updater")
-        print("Usage: chameleon-tui [--check-deps <pkg>] [--cve <pkg> [version]] [--cleanup-appimages [--apply]] [--help]")
+        print("Usage: chameleon-tui [--security-audit] [--check-deps <pkg>] [--cve <pkg> [version]] [--cleanup-appimages [--apply]] [--help]")
+        return 0
+    if "--security-audit" in args:
+        audit = scan_installed_security_advisories(log_cb=print)
+        print(f"\n=== Security Advisories — {audit.distro_name} (Base: {audit.base_distro}) ===")
+        print(
+            f"Scanned {audit.scanned_packages} installed packages | "
+            f"CRITICAL: {audit.counts['CRITICAL']} | HIGH: {audit.counts['HIGH']} | "
+            f"MEDIUM: {audit.counts['MEDIUM']} | LOW: {audit.counts['LOW']}"
+        )
+        print("\n-- Installed Apps Requiring Security Updates --")
+        if not audit.installed_advisories:
+            print("  ✓ No unpatched CVE advisories matched installed applications.")
+        for adv in audit.installed_advisories:
+            fix = adv.available_update or adv.fixed_version or "check upstream"
+            print(f"  [{adv.severity} {adv.max_cvss:.1f}] {adv.display_name} ({adv.source_type}) {adv.installed_version} -> {fix}")
+            print(f"      {', '.join(adv.cve_ids[:3])}: {adv.summary} [{adv.url}]")
+        print(f"\n-- Distro & Base-Distro Advisories ({audit.distro_name} / {audit.base_distro}) --")
+        if not audit.distro_advisories:
+            print("  ✓ No active distro/base-distro advisories matched installed packages.")
+        for dadv in audit.distro_advisories[:20]:
+            aff = f" | Affects: {', '.join(dadv.matched_installed_pkgs[:5])}" if dadv.matched_installed_pkgs else ""
+            print(f"  [{dadv.severity}] {dadv.source or dadv.id}: {dadv.title}{aff} [{dadv.url}]")
         return 0
     if "--cleanup-appimages" in args:
         groups = find_duplicate_appimages()

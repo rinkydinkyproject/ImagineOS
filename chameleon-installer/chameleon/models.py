@@ -263,9 +263,20 @@ def get_distro_info() -> dict[str, Any]:
         family, family_map["opensuse"]
     )
 
+    base_map = {
+        "opensuse": "openSUSE Tumbleweed" if is_imagineos() else "openSUSE",
+        "arch": "Arch Linux",
+        "debian": "Ubuntu / Debian" if any(x in distro_id for x in ("ubuntu", "mint", "pop", "zorin", "elementary", "neon")) else "Debian",
+        "fedora": "Fedora / Red Hat",
+        "gentoo": "Gentoo Linux",
+        "slackware": "Slackware Linux",
+    }
+    base_distro = base_map.get(family, family.title())
+
     return {
         "id": distro_id,
         "pretty_name": pretty,
+        "base_distro": base_distro,
         "family": family,
         "is_imagineos": is_imagineos(),
         "arch": arch,

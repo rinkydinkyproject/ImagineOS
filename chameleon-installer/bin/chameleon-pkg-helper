@@ -256,8 +256,13 @@ case "$ACTION" in
     # --- Arch / CachyOS ---
     pacman-install)
         wait_pacman_lock
+        preflight_pacman_sync_dbs
         echo "PROGRESS:25:Installing '${PKG}' via pacman..."
-        pacman -S --noconfirm --needed "$PKG" 2>&1
+        if [[ "$PACMAN_NEEDS_FORCE_SYNC" -eq 1 ]]; then
+            pacman -Syy --noconfirm --needed "$PKG" 2>&1
+        else
+            pacman -S --noconfirm --needed "$PKG" 2>&1
+        fi
         RC=$?
         echo "PROGRESS:100:Finished pacman install (exit ${RC})."
         exit "$RC"
@@ -647,6 +652,10 @@ case "$ACTION" in
             VALID_PKGS+=("$PF")
         done
         wait_pacman_lock
+        preflight_pacman_sync_dbs
+        if [[ "$PACMAN_NEEDS_FORCE_SYNC" -eq 1 ]]; then
+            pacman -Syy --noconfirm 2>&1 || true
+        fi
         echo "PROGRESS:40:Atomically swapping conflicting package(s) via pacman -U --ask=4..."
         pacman -U --noconfirm --ask=4 "${VALID_PKGS[@]}" 2>&1
         RC=$?

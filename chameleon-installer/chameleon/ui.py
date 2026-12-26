@@ -93,7 +93,11 @@ from .backends import (
 from .dep_resolver import DependencyCheckResult, DependencyResolutionOption, build_conflict_resolution_result
 from .help_content import HELP_SECTIONS, get_active_distro_help_tip
 from .metadata import fetch_cached_image, star_string
-from .security_cve import fetch_current_distro_news
+from .security_cve import (
+    SystemSecurityAudit,
+    fetch_current_distro_news,
+    scan_installed_security_advisories,
+)
 from .models import (
     AppItem,
     UpdateItem,
@@ -740,6 +744,26 @@ class UpdateCheckWorker(QThread):
         except Exception as exc:
             self.log_line.emit(f"[!] Update check error: {exc}")
             self.finished_check.emit([], news)
+
+
+class SecurityScanWorker(QThread):
+    log_line = pyqtSignal(str)
+    finished_scan = pyqtSignal(object)
+
+    def __init__(self, pending_updates: list | None = None):
+        super().__init__()
+        self.pending_updates = list(pending_updates or [])
+
+    def run(self):
+        try:
+            audit = scan_installed_security_advisories(
+                pending_updates=self.pending_updates,
+                log_cb=self.log_line.emit,
+            )
+            self.finished_scan.emit(audit)
+        except Exception as exc:
+            self.log_line.emit(f"[!] Security advisory scan error: {exc}")
+            self.finished_scan.emit(None)
 
 
 class ApplyUpdatesWorker(QThread):
@@ -1922,6 +1946,7 @@ class ChameleonMainWindow(QMainWindow):
         self._current_detail_item: AppItem | None = None
         self._search_results: list[AppItem] = []
         self._pending_updates: list[UpdateItem] = []
+        self._security_audit: SystemSecurityAudit | None = None
         self._installed_cache: tuple[list[AppItem], list[AppItem], list[AppItem]] = ([], [], [])
 
         self.setWindowTitle(f"{__app_name__} — Unified App Store & Updater")
@@ -2025,6 +2050,7 @@ class ChameleonMainWindow(QMainWindow):
 
         mgmt_nav = [
             ("updates", "↻  Updates"),
+            ("security", "🛡  Security"),
             ("installed", "✓  My Apps"),
             ("sources", "⚙  Sources && Settings"),
             ("help", "?  Help && Guide"),
@@ -2085,6 +2111,7 @@ class ChameleonMainWindow(QMainWindow):
         self.stack.addWidget(self._build_installed_page())   # 4
         self.stack.addWidget(self._build_sources_page())     # 5
         self.stack.addWidget(self._build_help_page())        # 6
+        self.stack.addWidget(self._build_security_page())    # 7
         blay.addWidget(self.stack, 1)
 
         root_lay.addWidget(body, 1)
@@ -3264,6 +3291,295 @@ class ChameleonMainWindow(QMainWindow):
         return scroll
 
     # ------------------------------------------------------------------
+    # Page 7: Security Advisories (Installed App CVEs + Distro / Base-Distro)
+    # ------------------------------------------------------------------
+    def _build_security_page(self) -> QWidget:
+        page = QWidget()
+        lay = QVBoxLayout(page)
+        lay.setContentsMargins(24, 18, 24, 14)
+        lay.setSpacing(12)
+
+        top = QHBoxLayout()
+        d_name = self.distro.get("pretty_name", "Linux")
+        b_name = self.distro.get("base_distro", "")
+        pair_txt = f"{d_name} · Base: {b_name}" if (b_name and b_name.lower() not in d_name.lower()) else d_name
+
+        hdr_col = QVBoxLayout()
+        hdr_col.setSpacing(2)
+        hdr = QLabel("Security Advisories — Installed Apps & Distro")
+        hdr.setStyleSheet("font-size: 15.5pt; font-weight: 800; color: #f5f3ff;")
+        hdr_col.addWidget(hdr)
+        self.sec_sub_lbl = QLabel(
+            f"Scans your installed applications for CVE advisories requiring updates plus {pair_txt} security notices relevant to your system."
+        )
+        self.sec_sub_lbl.setWordWrap(True)
+        self.sec_sub_lbl.setStyleSheet("color: #a6adc8; font-size: 8.9pt;")
+        hdr_col.addWidget(self.sec_sub_lbl)
+        top.addLayout(hdr_col, 1)
+
+        self.sec_filter_combo = QComboBox()
+        self.sec_filter_combo.addItems(
+            [
+                "All Relevant Advisories",
+                "Updates Required (CVE ≥ 4.0)",
+                "Critical & High Only",
+                "Distro / Base-Distro Only",
+            ]
+        )
+        self.sec_filter_combo.currentIndexChanged.connect(self._render_security_advisories)
+        top.addWidget(self.sec_filter_combo)
+
+        self.btn_sec_scan = QPushButton("Scan System Now")
+        self.btn_sec_scan.clicked.connect(self._run_security_scan)
+        top.addWidget(self.btn_sec_scan)
+
+        self.btn_sec_update = QPushButton("Update Vulnerable Apps")
+        self.btn_sec_update.setProperty("primary", "true")
+        self.btn_sec_update.setToolTip("Open Update All to apply available security patches across your system")
+        self.btn_sec_update.clicked.connect(self._prompt_update_all)
+        top.addWidget(self.btn_sec_update)
+        lay.addLayout(top)
+
+        # 4 Compact Risk Summary KPI Cards
+        kpi_row = QHBoxLayout()
+        kpi_row.setSpacing(10)
+        self._sec_kpi_labels: dict[str, QLabel] = {}
+        kpi_specs = [
+            ("CRITICAL", "CRITICAL CVEs", "#7f1d1d", "#ef4444", "#fecaca"),
+            ("HIGH", "HIGH CVEs", "#7c2d12", "#f97316", "#fed7aa"),
+            ("MEDLOW", "MEDIUM / LOW", "#713f12", "#eab308", "#fef08a"),
+            ("DISTRO", f"DISTRO / {b_name.upper() or 'BASE'}", "#2e1065", "#a855f7", "#e9d5ff"),
+        ]
+        for key, label, bg, bd, fg in kpi_specs:
+            card = QFrame()
+            card.setObjectName(f"SecKpi_{key}")
+            card.setStyleSheet(f"QFrame#SecKpi_{key} {{ background: {bg}; border: 1px solid {bd}; border-radius: 10px; }}")
+            cl = QVBoxLayout(card)
+            cl.setContentsMargins(12, 8, 12, 8)
+            cl.setSpacing(1)
+            kl = QLabel(label)
+            kl.setStyleSheet(f"color: {fg}; font-size: 7.4pt; font-weight: 800; letter-spacing: 0.7px; border: none; background: transparent;")
+            vl = QLabel("—")
+            vl.setStyleSheet(f"color: #ffffff; font-size: 14pt; font-weight: 800; border: none; background: transparent;")
+            cl.addWidget(kl)
+            cl.addWidget(vl)
+            self._sec_kpi_labels[key] = vl
+            kpi_row.addWidget(card, 1)
+        lay.addLayout(kpi_row)
+
+        # Section 1: Installed Application CVE Advisories Table
+        self.sec_apps_hdr = QLabel("Installed Applications Requiring Security Updates (CVE Scored)")
+        self.sec_apps_hdr.setStyleSheet("font-size: 10.6pt; font-weight: 700; color: #f3e8ff;")
+        lay.addWidget(self.sec_apps_hdr)
+
+        self.sec_apps_table = QTableWidget(0, 6)
+        self.sec_apps_table.setHorizontalHeaderLabels(
+            ["Installed App", "Format", "Installed → Fix", "CVSS / Severity", "CVE / Advisory", "Action"]
+        )
+        self.sec_apps_table.setAlternatingRowColors(True)
+        self.sec_apps_table.verticalHeader().setVisible(False)
+        self.sec_apps_table.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
+        self.sec_apps_table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
+        sh = self.sec_apps_table.horizontalHeader()
+        sh.setSectionResizeMode(0, QHeaderView.ResizeMode.ResizeToContents)
+        sh.setSectionResizeMode(1, QHeaderView.ResizeMode.ResizeToContents)
+        sh.setSectionResizeMode(2, QHeaderView.ResizeMode.ResizeToContents)
+        sh.setSectionResizeMode(3, QHeaderView.ResizeMode.ResizeToContents)
+        sh.setSectionResizeMode(4, QHeaderView.ResizeMode.Stretch)
+        sh.setSectionResizeMode(5, QHeaderView.ResizeMode.ResizeToContents)
+        lay.addWidget(self.sec_apps_table, 3)
+
+        # Section 2: Distro & Base-Distro Security Advisories Relevant to Installed System
+        self.sec_distro_hdr = QLabel(f"Distro & Base-Distro Security Advisories ({pair_txt})")
+        self.sec_distro_hdr.setStyleSheet("font-size: 10.6pt; font-weight: 700; color: #e9d5ff;")
+        lay.addWidget(self.sec_distro_hdr)
+
+        self.sec_distro_scroll = QScrollArea()
+        self.sec_distro_scroll.setWidgetResizable(True)
+        self.sec_distro_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.sec_distro_inner = QWidget()
+        self.sec_distro_inner.setObjectName("ScrollCanvas")
+        self.sec_distro_layout = QVBoxLayout(self.sec_distro_inner)
+        self.sec_distro_layout.setContentsMargins(0, 2, 4, 8)
+        self.sec_distro_layout.setSpacing(8)
+        self.sec_distro_scroll.setWidget(self.sec_distro_inner)
+        lay.addWidget(self.sec_distro_scroll, 2)
+        return page
+
+    def _run_security_scan(self):
+        self.btn_sec_scan.setEnabled(False)
+        self._set_status("Scanning installed applications for CVEs & distro/base-distro security advisories…")
+        self.progress_bar.setRange(0, 0)
+        self.progress_bar.show()
+        w = SecurityScanWorker(pending_updates=self._pending_updates)
+        w.log_line.connect(self._append_log)
+        w.finished_scan.connect(self._on_security_scan_done)
+        self._track_worker(w)
+        w.start()
+
+    def _on_security_scan_done(self, audit: SystemSecurityAudit | None):
+        self.btn_sec_scan.setEnabled(True)
+        self.progress_bar.setRange(0, 100)
+        self.progress_bar.hide()
+        if audit is None:
+            self._set_status("Security advisory scan failed — see console for details.")
+            return
+        self._security_audit = audit
+        urgent_n = sum(1 for a in audit.installed_advisories if a.update_required)
+        if urgent_n > 0:
+            self.nav_buttons["security"].setText(f"🛡  Security ({urgent_n})")
+        else:
+            self.nav_buttons["security"].setText("🛡  Security")
+        self._render_security_advisories()
+        self._set_status(
+            f"Security scan complete ({audit.scanned_packages} installed packages checked · {audit.scanned_at}) — "
+            f"{len(audit.installed_advisories)} app advisory(ies), {len(audit.distro_advisories)} distro advisory(ies)."
+        )
+
+    def _render_security_advisories(self):
+        audit = self._security_audit
+        if audit is None:
+            return
+        c_crit = audit.counts.get("CRITICAL", 0)
+        c_high = audit.counts.get("HIGH", 0)
+        c_ml = audit.counts.get("MEDIUM", 0) + audit.counts.get("LOW", 0)
+        self._sec_kpi_labels["CRITICAL"].setText(str(c_crit))
+        self._sec_kpi_labels["HIGH"].setText(str(c_high))
+        self._sec_kpi_labels["MEDLOW"].setText(str(c_ml))
+        self._sec_kpi_labels["DISTRO"].setText(str(len(audit.distro_advisories)))
+
+        f_idx = self.sec_filter_combo.currentIndex()
+        apps = list(audit.installed_advisories)
+        d_advs = list(audit.distro_advisories)
+        if f_idx == 1:  # Updates Required (CVE >= 4.0)
+            apps = [a for a in apps if a.update_required]
+        elif f_idx == 2:  # Critical & High Only
+            apps = [a for a in apps if a.severity in ("CRITICAL", "HIGH")]
+            d_advs = [d for d in d_advs if d.severity in ("CRITICAL", "HIGH")]
+        elif f_idx == 3:  # Distro / Base-Distro Only
+            apps = []
+
+        self.sec_apps_table.setVisible(f_idx != 3)
+        self.sec_apps_hdr.setVisible(f_idx != 3)
+        self.sec_apps_table.setRowCount(0)
+
+        sev_pal = {
+            "CRITICAL": ("#7f1d1d", "#ef4444", "#fecaca"),
+            "HIGH": ("#7c2d12", "#f97316", "#fed7aa"),
+            "MEDIUM": ("#713f12", "#eab308", "#fef08a"),
+            "LOW": ("#1e3a8a", "#3b82f6", "#bfdbfe"),
+            "INFO": ("#1e293b", "#64748b", "#cbd5e1"),
+        }
+
+        if not apps and f_idx != 3:
+            self.sec_apps_table.insertRow(0)
+            ok_item = QTableWidgetItem("✓ No unpatched CVE advisories matched your installed applications for this filter.")
+            self.sec_apps_table.setItem(0, 0, ok_item)
+            self.sec_apps_table.setSpan(0, 0, 1, 6)
+        else:
+            for row_i, adv in enumerate(apps):
+                self.sec_apps_table.insertRow(row_i)
+                self.sec_apps_table.setItem(row_i, 0, QTableWidgetItem(adv.display_name))
+                self.sec_apps_table.setCellWidget(row_i, 1, make_source_pill(adv.source_type))
+                fix_s = adv.available_update or adv.fixed_version or "Check upstream"
+                self.sec_apps_table.setItem(row_i, 2, QTableWidgetItem(f"{adv.installed_version or '?'} → {fix_s}"))
+
+                sbg, sbd, sfg = sev_pal.get(adv.severity, sev_pal["MEDIUM"])
+                slbl = QLabel(f"{adv.severity} {adv.max_cvss:.1f}")
+                slbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
+                slbl.setStyleSheet(
+                    f"background: {sbg}; border: 1px solid {sbd}; color: {sfg}; "
+                    "border-radius: 7px; padding: 2px 7px; font-size: 7.8pt; font-weight: 800;"
+                )
+                self.sec_apps_table.setCellWidget(row_i, 3, slbl)
+
+                cve_lbl = ", ".join(adv.cve_ids[:2])
+                summ_txt = f"{cve_lbl}: {adv.summary}" if cve_lbl else adv.summary
+                s_item = QTableWidgetItem(summ_txt)
+                s_item.setToolTip(f"Source: {adv.advisory_source}\nCVEs: {', '.join(adv.cve_ids)}\n{adv.summary}")
+                self.sec_apps_table.setItem(row_i, 4, s_item)
+
+                act_w = QWidget()
+                act_l = QHBoxLayout(act_w)
+                act_l.setContentsMargins(2, 2, 2, 2)
+                act_l.setSpacing(4)
+                btn_u = QPushButton("Update")
+                btn_u.setProperty("pill", "get")
+                btn_u.setStyleSheet("font-size: 7.8pt; padding: 2px 8px;")
+                btn_u.clicked.connect(lambda _c=False, a=adv: self._update_single_advisory_app(a))
+                act_l.addWidget(btn_u)
+                if adv.url:
+                    btn_a = QPushButton("Advisory")
+                    btn_a.setStyleSheet("font-size: 7.8pt; padding: 2px 7px;")
+                    btn_a.clicked.connect(lambda _c=False, u=adv.url: QDesktopServices.openUrl(QUrl(u)))
+                    act_l.addWidget(btn_a)
+                self.sec_apps_table.setCellWidget(row_i, 5, act_w)
+
+        # Render Distro & Base-Distro Security Advisory Cards
+        self._clear_layout(self.sec_distro_layout)
+        if not d_advs:
+            empty_d = QLabel(
+                f"✓ No active {audit.distro_name} / {audit.base_distro} security advisories matched your installed packages."
+            )
+            empty_d.setStyleSheet("color: #86efac; padding: 10px 4px; font-size: 9.2pt;")
+            self.sec_distro_layout.addWidget(empty_d)
+        else:
+            for dadv in d_advs[:25]:
+                card = QFrame()
+                card.setObjectName("DetailCard")
+                cl = QHBoxLayout(card)
+                cl.setContentsMargins(14, 10, 14, 10)
+                cl.setSpacing(10)
+
+                sbg, sbd, sfg = sev_pal.get(dadv.severity, sev_pal["INFO"])
+                st = QLabel(dadv.severity)
+                st.setStyleSheet(
+                    f"background: {sbg}; border: 1px solid {sbd}; color: {sfg}; "
+                    "border-radius: 7px; padding: 2px 8px; font-size: 7.6pt; font-weight: 800;"
+                )
+                cl.addWidget(st, 0, Qt.AlignmentFlag.AlignTop)
+
+                body = QVBoxLayout()
+                body.setSpacing(2)
+                dt_s = f" [{dadv.date}]" if dadv.date else ""
+                tl = QLabel(f"<b>{dadv.source or dadv.id}{dt_s}:</b> {dadv.title}")
+                tl.setTextFormat(Qt.TextFormat.RichText)
+                tl.setWordWrap(True)
+                tl.setStyleSheet("font-size: 8.9pt; border: none; background: transparent;")
+                body.addWidget(tl)
+
+                meta_bits = []
+                if dadv.matched_installed_pkgs:
+                    meta_bits.append(f"Affects your installed: <b>{', '.join(dadv.matched_installed_pkgs[:6])}</b>")
+                if dadv.fixed_version:
+                    meta_bits.append(f"Fixed in: <b>{dadv.fixed_version}</b>")
+                if meta_bits:
+                    ml = QLabel("  ·  ".join(meta_bits))
+                    ml.setTextFormat(Qt.TextFormat.RichText)
+                    ml.setWordWrap(True)
+                    ml.setStyleSheet("color: #fde68a; font-size: 8.2pt; border: none; background: transparent;")
+                    body.addWidget(ml)
+                cl.addLayout(body, 1)
+
+                if dadv.url:
+                    rb = QPushButton("Read Advisory")
+                    rb.setStyleSheet("font-size: 8pt; padding: 3px 10px;")
+                    rb.clicked.connect(lambda _c=False, u=dadv.url: QDesktopServices.openUrl(QUrl(u)))
+                    cl.addWidget(rb, 0, Qt.AlignmentFlag.AlignVCenter)
+                self.sec_distro_layout.addWidget(card)
+        self.sec_distro_layout.addStretch()
+
+    def _update_single_advisory_app(self, adv):
+        if adv.source_type == "appimage":
+            self._apply_updates("single_appimage", adv.install_ref)
+        elif adv.source_type == "aur":
+            self._apply_updates("single_aur", adv.install_ref)
+        elif adv.source_type == "flatpak":
+            self._apply_updates("flatpaks_only")
+        else:
+            self._prompt_update_all()
+
+    # ------------------------------------------------------------------
     # Navigation & Image Loader
     # ------------------------------------------------------------------
     def _open_nav(self, key: str):
@@ -3279,6 +3595,10 @@ class ChameleonMainWindow(QMainWindow):
             self.stack.setCurrentIndex(3)
             if not self._pending_updates:
                 self._check_updates()
+        elif key == "security":
+            self.stack.setCurrentIndex(7)
+            if self._security_audit is None:
+                self._run_security_scan()
         elif key == "installed":
             self.stack.setCurrentIndex(4)
             self._load_installed()

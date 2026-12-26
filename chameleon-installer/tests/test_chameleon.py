@@ -239,7 +239,7 @@ class TestChameleonUIHeadless(unittest.TestCase):
         win = ChameleonMainWindow(initial_tab=0)
         win.show()
         app.processEvents()
-        self.assertEqual(win.stack.count(), 7)
+        self.assertEqual(win.stack.count(), 8)
         self.assertIn(win.native_type, win.source_chips)
         self.assertIn("flatpak", win.source_chips)
         self.assertIn("appimage", win.source_chips)
@@ -773,6 +773,73 @@ class TestChameleonUIHeadless(unittest.TestCase):
         import inspect
         sig = inspect.signature(appimage_engine.cleanup_duplicate_appimages)
         self.assertIn("permanent_delete", sig.parameters)
+
+        # 8. Verify Installed-System Security Advisories Scanner (CVE scores + Distro/Base-Distro filtering + GUI page)
+        fake_installed = [
+            {"name": "openssl", "display_name": "openssl", "version": "3.2.0-1", "source_type": "pacman", "install_ref": "openssl"},
+            {"name": "firefox", "display_name": "firefox", "version": "134.0-1", "source_type": "pacman", "install_ref": "firefox"},
+            {"name": "curl", "display_name": "curl", "version": "8.11.0-1", "source_type": "pacman", "install_ref": "curl"},
+        ]
+        fake_arch_groups = [
+            {
+                "name": "AVG-9001",
+                "packages": ["openssl"],
+                "status": "Fixed",
+                "severity": "Critical",
+                "fixed": "3.3.1-1",  # installed 3.2.0-1 < 3.3.1-1 -> MUST FLAG!
+                "issues": ["CVE-2026-9001"],
+                "type": "arbitrary code execution",
+            },
+            {
+                "name": "AVG-9002",
+                "packages": ["curl"],
+                "status": "Fixed",
+                "severity": "High",
+                "fixed": "8.10.0-1",  # installed 8.11.0-1 >= 8.10.0-1 -> ALREADY PATCHED, MUST SKIP!
+                "issues": ["CVE-2026-9002"],
+                "type": "buffer overflow",
+            },
+            {
+                "name": "AVG-9003",
+                "packages": ["not-installed-pkg"],
+                "status": "Vulnerable",
+                "severity": "Critical",
+                "fixed": None,
+                "issues": ["CVE-2026-9003"],
+                "type": "privilege escalation",
+            },
+        ]
+        fake_osv = {
+            "firefox": [
+                security_cve.CveAdvisory("CVE-2026-7777", 8.8, "HIGH", "Use-after-free in Gecko", "https://osv.dev/CVE-2026-7777")
+            ]
+        }
+        fake_feed = [
+            {"title": "Manual intervention required for openssl 3.3 upgrade", "url": "https://archlinux.org/news/openssl/", "date": "2026-12-25", "source": "Arch Linux News (Base Distro)"},
+            {"title": "Unrelated blog post about wallpaper contest", "url": "https://archlinux.org/news/wall/", "date": "2026-12-24", "source": "Arch Linux News (Base Distro)"},
+        ]
+        audit = security_cve.scan_installed_security_advisories(
+            installed_override=fake_installed,
+            arch_groups_override=fake_arch_groups,
+            osv_hits_override=fake_osv,
+            distro_feed_override=fake_feed,
+        )
+        self.assertEqual(audit.scanned_packages, 3)
+        self.assertEqual(audit.counts["CRITICAL"], 1)
+        self.assertEqual(audit.counts["HIGH"], 1)
+        adv_pkgs = [a.package for a in audit.installed_advisories]
+        self.assertEqual(adv_pkgs, ["openssl", "firefox"])  # curl skipped (already >= fixed), not-installed skipped!
+        self.assertTrue(any(d.id == "AVG-9001" and "openssl" in d.matched_installed_pkgs for d in audit.distro_advisories))
+        self.assertTrue(any("openssl 3.3" in d.title for d in audit.distro_advisories))
+        self.assertFalse(any("wallpaper" in d.title for d in audit.distro_advisories))
+
+        # Verify GUI Security Advisories page renders KPI cards, table rows & nav badge
+        self.assertIn("security", win.nav_buttons)
+        win._on_security_scan_done(audit)
+        self.assertEqual(win._sec_kpi_labels["CRITICAL"].text(), "1")
+        self.assertEqual(win._sec_kpi_labels["HIGH"].text(), "1")
+        self.assertEqual(win.sec_apps_table.rowCount(), 2)
+        self.assertIn("(2)", win.nav_buttons["security"].text())
         win.close()
 
 
