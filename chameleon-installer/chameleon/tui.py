@@ -264,8 +264,13 @@ class ChameleonTUI:
                 (f"{cur.name}  [{cur.badge_meta['label']}]  v{cur.version or 'Latest'}", C_PURPLE_TXT),
                 (f"Developer / Origin: {cur.developer or cur.repo_or_remote or cur.source_label}", C_CYAN),
                 (f"Status: {'INSTALLED' if cur.installed else 'Available'}   |   Rating: ★ {cur.rating:.1f}   |   {cur.downloads_label}", C_GREEN if cur.installed else C_YELLOW),
-                ("", 0),
             ]
+            if cur.last_updated or cur.repo_maintainer or cur.upstream_author:
+                lu_part = f"Last Updated: {cur.last_updated or 'Unknown'}"
+                pub_part = f"Repo Publisher: {cur.repo_maintainer or 'Unknown'}"
+                up_part = f"Upstream: {cur.upstream_author or 'Unknown'}"
+                lines.append((f"{lu_part}   |   {pub_part}   |   {up_part}", C_YELLOW if cur.owner_mismatch else C_MUTED))
+            lines.append(("", 0))
             if cur.alternates:
                 alt_str = "  |  ".join(f"{a.badge_meta['label']} ({a.repo_or_remote})" for a in cur.alternates[:3])
                 lines.append((f"Alternate Formats (press 'f' to switch): {alt_str}", C_PURPLE_TXT))
@@ -273,13 +278,24 @@ class ChameleonTUI:
 
             if sec is not None:
                 scol = C_RED if sec.severity in ("CRITICAL", "HIGH") else (C_YELLOW if sec.severity == "MEDIUM" else C_GREEN)
-                lines.append((f"SECURITY & CVEs: {sec.urgency_title}", scol))
+                lines.append((f"SECURITY & PROVENANCE: {sec.urgency_title}", scol))
                 lines.append((f"  {sec.urgency_guidance}", 0))
+                if sec.ownership_note:
+                    ocol = C_RED if sec.ownership_status == "orphaned" else (C_YELLOW if sec.ownership_status == "different_owner" else C_GREEN)
+                    lines.append((f"  Ownership: {sec.ownership_note}", ocol))
+                for rf in (sec.repo_findings or [])[:5]:
+                    rcol = C_RED if rf.level in ("CRITICAL", "HIGH") else (C_YELLOW if rf.level == "MEDIUM" else C_CYAN)
+                    lines.append((f"  [{rf.level}] {rf.title}: {rf.detail}", rcol))
                 for c in (sec.cves or [])[:4]:
                     lines.append((f"  • {c.id} (CVSS {c.cvss:.1f} {c.severity}): {c.summary}", scol))
                     lines.append((f"    Advisory: {c.url}", C_MUTED))
-                for ki in (sec.known_issues or [])[:2]:
-                    lines.append((f"  ⚠ Known Advisory ({ki.get('source')}): {ki.get('title')} ({ki.get('url')})", C_YELLOW))
+                for ki in (sec.known_issues or [])[:3]:
+                    lines.append((f"  ⚠ Repo Advisory ({ki.get('source')}): {ki.get('title')} ({ki.get('url')})", C_YELLOW))
+                if sec.repo_news:
+                    lines.append((f"  Current {sec.repo_news[0].get('source', 'Repo News')}:", C_PURPLE_TXT))
+                    for ni in sec.repo_news[:3]:
+                        nd = f"[{ni['date']}] " if ni.get("date") else ""
+                        lines.append((f"    • {nd}{ni.get('title')} ({ni.get('url')})", C_MUTED))
                 lines.append(("", 0))
 
             lines.append(("ABOUT:", C_PURPLE_TXT))
@@ -592,10 +608,18 @@ def main(argv: list[str] | None = None) -> int:
         rep = fetch_security_report(pkg, ver)
         print(f"{pkg} {ver}: {rep.urgency_title}")
         print(f"  {rep.urgency_guidance}")
+        if rep.last_updated or rep.ownership_note:
+            print(f"  Last Updated: {rep.last_updated or 'Unknown'} | {rep.ownership_note}")
+        for rf in rep.repo_findings:
+            print(f"  [{rf.level}] {rf.title} — {rf.detail}")
         for c in rep.cves:
             print(f"  • {c.id} (CVSS {c.cvss:.1f} {c.severity}) — {c.summary} [{c.url}]")
         for ki in rep.known_issues:
             print(f"  ⚠ {ki['source']}: {ki['title']} [{ki['url']}]")
+        if rep.repo_news:
+            print(f"  Current {rep.repo_news[0].get('source', 'Repo News')}:")
+            for ni in rep.repo_news[:3]:
+                print(f"    - [{ni.get('date', '')}] {ni['title']} ({ni['url']})")
         return 0
 
     return curses.wrapper(lambda scr: ChameleonTUI(scr).run())

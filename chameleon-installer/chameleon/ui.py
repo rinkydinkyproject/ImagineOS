@@ -93,6 +93,7 @@ from .backends import (
 from .dep_resolver import DependencyCheckResult, DependencyResolutionOption, build_conflict_resolution_result
 from .help_content import HELP_SECTIONS, get_active_distro_help_tip
 from .metadata import fetch_cached_image, star_string
+from .security_cve import fetch_current_distro_news
 from .models import (
     AppItem,
     UpdateItem,
@@ -725,15 +726,20 @@ class ActionWorker(QThread):
 
 class UpdateCheckWorker(QThread):
     log_line = pyqtSignal(str)
-    finished_check = pyqtSignal(list)
+    finished_check = pyqtSignal(list, list)
 
     def run(self):
+        news: list[dict] = []
+        try:
+            news = fetch_current_distro_news(limit=4)
+        except Exception:
+            news = []
         try:
             items = check_all_updates(log_cb=self.log_line.emit)
-            self.finished_check.emit(items)
+            self.finished_check.emit(items, news)
         except Exception as exc:
             self.log_line.emit(f"[!] Update check error: {exc}")
-            self.finished_check.emit([])
+            self.finished_check.emit([], news)
 
 
 class ApplyUpdatesWorker(QThread):
@@ -1780,6 +1786,20 @@ class StoreAppTile(QFrame):
                 "font-weight: 700; padding: 0px 4px; border: none;"
             )
             title_row.addWidget(v_lbl)
+        elif item.owner_mismatch:
+            om_lbl = QLabel("⚠ 3rd-Party")
+            om_tip = "Different owner/maintainer than upstream author"
+            if item.repo_maintainer or item.upstream_author:
+                om_tip = (
+                    f"Repo publisher ({item.repo_maintainer or 'community'}) differs from "
+                    f"upstream ({item.upstream_author or 'official author'})"
+                )
+            om_lbl.setToolTip(om_tip)
+            om_lbl.setStyleSheet(
+                f"background: #59260a; border: 1px solid #f59e0b; color: #fde68a; border-radius: 7px; "
+                f"font-size: {_sp(7.0, scale)}; font-weight: 700; padding: 0px 5px;"
+            )
+            title_row.addWidget(om_lbl)
         title_row.addStretch()
         mid.addLayout(title_row)
 
@@ -1806,6 +1826,12 @@ class StoreAppTile(QFrame):
             meta_row.addWidget(d_lbl)
 
         meta_row.addWidget(make_source_pill(item.source_type))
+        if item.last_updated:
+            short_dt = item.last_updated.split(" ")[0]
+            lu_lbl = QLabel(f"↻ {short_dt}")
+            lu_lbl.setToolTip(f"Last updated: {item.last_updated}")
+            lu_lbl.setStyleSheet(f"color: #7f849c; font-size: {_sp(7.4, scale)}; background: transparent; border: none;")
+            meta_row.addWidget(lu_lbl)
         if item.alternates:
             alt_lbl = QLabel(f"+{len(item.alternates)}")
             alt_lbl.setToolTip("Available in additional package formats — click card to switch source")
@@ -2470,14 +2496,46 @@ class ChameleonMainWindow(QMainWindow):
         nm = QLabel(item.name)
         nm.setStyleSheet(f"font-size: {_sp(18.0, sc)}; font-weight: 800; color: #ffffff; background: transparent; border: none;")
         nm_row.addWidget(nm)
+        sec_rep_hdr = item.extra.get("security_report")
+        own_st_hdr = getattr(sec_rep_hdr, "ownership_status", "") if sec_rep_hdr is not None else ""
         if item.verified:
-            vb = QLabel("✓ Verified")
+            vb = QLabel("✓ Verified Upstream")
             vb.setFixedHeight(_px(22, sc, lo=18))
             vb.setStyleSheet(
                 "background: #1d4ed8; color: #ffffff; border-radius: 11px; padding: 0px 10px; "
                 f"font-size: {_sp(8.2, sc)}; font-weight: 700; border: none;"
             )
             nm_row.addWidget(vb, 0, Qt.AlignmentFlag.AlignVCenter)
+        elif own_st_hdr == "orphaned":
+            ob = QLabel("⚠ Orphaned AUR")
+            ob.setFixedHeight(_px(22, sc, lo=18))
+            ob.setToolTip("No active maintainer on AUR — higher supply-chain risk")
+            ob.setStyleSheet(
+                "background: #7f1d1d; border: 1px solid #ef4444; color: #fecaca; border-radius: 11px; padding: 0px 10px; "
+                f"font-size: {_sp(8.2, sc)}; font-weight: 700;"
+            )
+            nm_row.addWidget(ob, 0, Qt.AlignmentFlag.AlignVCenter)
+        elif item.owner_mismatch or own_st_hdr == "different_owner":
+            mb = QLabel("⚠ Different Owner / 3rd-Party")
+            mb.setFixedHeight(_px(22, sc, lo=18))
+            mb.setToolTip(
+                getattr(sec_rep_hdr, "ownership_note", "")
+                or "Repo publisher/maintainer differs from the upstream author"
+            )
+            mb.setStyleSheet(
+                "background: #59260a; border: 1px solid #f59e0b; color: #fde68a; border-radius: 11px; padding: 0px 10px; "
+                f"font-size: {_sp(8.2, sc)}; font-weight: 700;"
+            )
+            nm_row.addWidget(mb, 0, Qt.AlignmentFlag.AlignVCenter)
+        elif own_st_hdr == "distro_maintained":
+            db = QLabel("Distro-Maintained")
+            db.setFixedHeight(_px(22, sc, lo=18))
+            db.setToolTip(getattr(sec_rep_hdr, "ownership_note", "") or "Maintained by official distro packagers")
+            db.setStyleSheet(
+                "background: #172d4a; border: 1px solid #38bdf8; color: #bae6fd; border-radius: 11px; padding: 0px 10px; "
+                f"font-size: {_sp(8.2, sc)}; font-weight: 700;"
+            )
+            nm_row.addWidget(db, 0, Qt.AlignmentFlag.AlignVCenter)
         nm_row.addStretch()
         mid.addLayout(nm_row)
 
@@ -2578,11 +2636,15 @@ class ChameleonMainWindow(QMainWindow):
 
         rating_val = f"{item.rating:.1f}  {star_string(item.rating)}" if item.rating > 0 else "Community"
         dl_val = item.downloads_label or item.repo_or_remote or "Official"
+        lu_val = item.last_updated or (getattr(sec_rep_hdr, "last_updated", "") if sec_rep_hdr else "") or "Unknown"
+        lu_days = getattr(sec_rep_hdr, "last_updated_days", -1) if sec_rep_hdr else -1
+        lu_col = "#86efac" if (0 <= lu_days <= 30) else ("#fde68a" if lu_days >= 540 else "#cdd6f4")
         stat_cols = [
             ("POPULARITY", rating_val, "#fbbf24"),
             ("DOWNLOADS / METRIC", dl_val, "#e9d5ff"),
             ("FORMAT", item.badge_meta["label"], item.badge_meta["fg"]),
             ("VERSION", item.version or "Latest", "#cdd6f4"),
+            ("LAST UPDATED", lu_val, lu_col),
             ("ORIGIN", item.repo_or_remote or item.source_label, "#a6adc8"),
         ]
         for idx, (k, v, col) in enumerate(stat_cols):
@@ -2672,14 +2734,14 @@ class ChameleonMainWindow(QMainWindow):
             self._detail_shots_box = loading_box
             self.detail_layout.addWidget(loading_box)
 
-        # Security & CVE Advisories Card (OSV.dev + CVSS v3.1 + Known Distro Issues!)
+        # Security, Provenance & Repo Advisories Card (OSV.dev + AUR/OPI/Pacstall Audits + Ownership + Repo News!)
         sec_rep = item.extra.get("security_report")
         if sec_rep is not None:
             sec_card = QFrame()
             sec_card.setObjectName("DetailCard")
             slay = QVBoxLayout(sec_card)
             slay.setContentsMargins(20, 14, 20, 14)
-            slay.setSpacing(6)
+            slay.setSpacing(7)
 
             sev_palette = {
                 "CRITICAL": ("#7f1d1d", "#ef4444", "#fecaca"),
@@ -2687,11 +2749,12 @@ class ChameleonMainWindow(QMainWindow):
                 "MEDIUM": ("#713f12", "#eab308", "#fef08a"),
                 "LOW": ("#1e3a8a", "#3b82f6", "#bfdbfe"),
                 "NONE": ("#064e3b", "#10b981", "#a7f3d0"),
+                "INFO": ("#1e293b", "#64748b", "#cbd5e1"),
             }
             sbg, sbd, sfg = sev_palette.get(sec_rep.severity, sev_palette["NONE"])
 
             s_top = QHBoxLayout()
-            sh = QLabel("Security & CVE Advisories")
+            sh = QLabel("Security, Provenance & Repo Advisories")
             sh.setStyleSheet("font-size: 11pt; font-weight: 700; border: none; background: transparent;")
             s_top.addWidget(sh)
             badge = QLabel(sec_rep.urgency_title)
@@ -2708,6 +2771,72 @@ class ChameleonMainWindow(QMainWindow):
             glbl.setStyleSheet("font-size: 9pt; opacity: 0.9; border: none; background: transparent;")
             slay.addWidget(glbl)
 
+            # Universal Provenance Strip (Repo Publisher vs Upstream Author + Last Updated)
+            if sec_rep.repo_maintainer or sec_rep.upstream_author or sec_rep.last_updated or sec_rep.ownership_note:
+                prov_box = QFrame()
+                own_st = sec_rep.ownership_status
+                p_style_map = {
+                    "verified_upstream": ("#063b2f", "#10b981", "#a7f3d0"),
+                    "distro_maintained": ("#122742", "#38bdf8", "#bae6fd"),
+                    "different_owner": ("#451f07", "#f59e0b", "#fde68a"),
+                    "orphaned": ("#5c1218", "#ef4444", "#fecaca"),
+                    "unknown": ("#1b182d", "#3b355c", "#cbd5e1"),
+                }
+                pbg, pbd, pfg = p_style_map.get(own_st, p_style_map["unknown"])
+                prov_box.setObjectName("ProvBox")
+                prov_box.setStyleSheet(
+                    f"QFrame#ProvBox {{ background: {pbg}; border: 1px solid {pbd}; border-radius: 8px; }}"
+                )
+                pl = QVBoxLayout(prov_box)
+                pl.setContentsMargins(12, 8, 12, 8)
+                pl.setSpacing(3)
+
+                meta_bits: list[str] = []
+                if sec_rep.repo_maintainer:
+                    meta_bits.append(f"<b>Repo Publisher:</b> {sec_rep.repo_maintainer}")
+                if sec_rep.upstream_author:
+                    meta_bits.append(f"<b>Upstream Author:</b> {sec_rep.upstream_author}")
+                if sec_rep.last_updated:
+                    meta_bits.append(f"<b>Last Updated:</b> {sec_rep.last_updated}")
+                if meta_bits:
+                    mlbl = QLabel("  &nbsp;·&nbsp;  ".join(meta_bits))
+                    mlbl.setTextFormat(Qt.TextFormat.RichText)
+                    mlbl.setWordWrap(True)
+                    mlbl.setStyleSheet(f"color: {pfg}; font-size: 8.6pt; border: none; background: transparent;")
+                    pl.addWidget(mlbl)
+                if sec_rep.ownership_note:
+                    icon_p = "✓" if own_st == "verified_upstream" else ("ℹ" if own_st == "distro_maintained" else "⚠")
+                    onlbl = QLabel(f"{icon_p} {sec_rep.ownership_note}")
+                    onlbl.setWordWrap(True)
+                    onlbl.setStyleSheet(f"color: {pfg}; font-size: 8.4pt; font-weight: 600; border: none; background: transparent;")
+                    pl.addWidget(onlbl)
+                slay.addWidget(prov_box)
+
+            # Repo Security Audit Findings (AUR PKGBUILD / OPI OBS / Pacstall .pacscript / Staleness)
+            for rf in (sec_rep.repo_findings or [])[:6]:
+                if rf.code == "OWNER_MISMATCH" and sec_rep.ownership_note:
+                    continue  # Already highlighted prominently in Provenance Box above
+                fbg, fbd, ffg = sev_palette.get(rf.level, sev_palette["INFO"])
+                frow = QHBoxLayout()
+                frow.setSpacing(8)
+                ftag = QLabel(rf.level)
+                ftag.setStyleSheet(
+                    f"background: {fbg}; border: 1px solid {fbd}; color: {ffg}; "
+                    "border-radius: 6px; padding: 1px 6px; font-size: 7.4pt; font-weight: 800;"
+                )
+                frow.addWidget(ftag, 0, Qt.AlignmentFlag.AlignTop)
+                fl = QLabel(f"<b>{rf.title}</b> — {rf.detail}")
+                fl.setTextFormat(Qt.TextFormat.RichText)
+                fl.setWordWrap(True)
+                fl.setStyleSheet("font-size: 8.5pt; border: none; background: transparent;")
+                frow.addWidget(fl, 1)
+                if rf.url:
+                    fbtn = QPushButton("Inspect")
+                    fbtn.setStyleSheet("font-size: 7.8pt; padding: 2px 8px;")
+                    fbtn.clicked.connect(lambda _c=False, u=rf.url: QDesktopServices.openUrl(QUrl(u)))
+                    frow.addWidget(fbtn, 0, Qt.AlignmentFlag.AlignTop)
+                slay.addLayout(frow)
+
             for cve in (sec_rep.cves or [])[:4]:
                 crow = QHBoxLayout()
                 cl = QLabel(f"• <b>{cve.id}</b> (CVSS {cve.cvss:.1f} · {cve.severity}) — {cve.summary}")
@@ -2721,9 +2850,10 @@ class ChameleonMainWindow(QMainWindow):
                 crow.addWidget(cbtn)
                 slay.addLayout(crow)
 
-            for ki in (sec_rep.known_issues or [])[:2]:
+            for ki in (sec_rep.known_issues or [])[:3]:
                 krow = QHBoxLayout()
-                kl = QLabel(f"⚠ <b>Known Advisory ({ki.get('source', 'Distro')}):</b> {ki.get('title', '')}")
+                kdate = f" [{ki['date']}]" if ki.get("date") else ""
+                kl = QLabel(f"⚠ <b>Repo Advisory ({ki.get('source', 'Distro')}{kdate}):</b> {ki.get('title', '')}")
                 kl.setTextFormat(Qt.TextFormat.RichText)
                 kl.setWordWrap(True)
                 kl.setStyleSheet("color: #fde68a; font-size: 8.7pt; border: none; background: transparent;")
@@ -2734,6 +2864,30 @@ class ChameleonMainWindow(QMainWindow):
                     kbtn.clicked.connect(lambda _c=False, u=ki["url"]: QDesktopServices.openUrl(QUrl(u)))
                     krow.addWidget(kbtn)
                 slay.addLayout(krow)
+
+            # Current Repo / AUR / Distro News Items
+            if sec_rep.repo_news:
+                nsep = QFrame()
+                nsep.setFrameShape(QFrame.Shape.HLine)
+                nsep.setStyleSheet("background-color: #2e2a48; max-height: 1px; margin: 4px 0px;")
+                slay.addWidget(nsep)
+                src_n = sec_rep.repo_news[0].get("source", "Repository News")
+                nhdr = QLabel(f"Current {src_n} & Advisories")
+                nhdr.setStyleSheet("font-size: 9.2pt; font-weight: 700; color: #d8b4fe; border: none; background: transparent;")
+                slay.addWidget(nhdr)
+                for ni in sec_rep.repo_news[:3]:
+                    nrow = QHBoxLayout()
+                    nd = f"[{ni['date']}] " if ni.get("date") else ""
+                    nl = QLabel(f"📰 {nd}{ni.get('title', '')}")
+                    nl.setWordWrap(True)
+                    nl.setStyleSheet("color: #bac2de; font-size: 8.3pt; border: none; background: transparent;")
+                    nrow.addWidget(nl, 1)
+                    if ni.get("url"):
+                        nbtn = QPushButton("Read")
+                        nbtn.setStyleSheet("font-size: 7.6pt; padding: 1px 8px;")
+                        nbtn.clicked.connect(lambda _c=False, u=ni["url"]: QDesktopServices.openUrl(QUrl(u)))
+                        nrow.addWidget(nbtn)
+                    slay.addLayout(nrow)
 
             self.detail_layout.addWidget(sec_card)
 
@@ -2856,6 +3010,15 @@ class ChameleonMainWindow(QMainWindow):
         btn_clean_upd.clicked.connect(self._open_appimage_cleanup)
         sub_row.addWidget(btn_clean_upd)
         lay.addLayout(sub_row)
+
+        # Current Distro / AUR / Repo News & Advisories banner (populated on update check)
+        self.updates_news_card = QFrame()
+        self.updates_news_card.setObjectName("DetailCard")
+        self.updates_news_layout = QVBoxLayout(self.updates_news_card)
+        self.updates_news_layout.setContentsMargins(14, 10, 14, 10)
+        self.updates_news_layout.setSpacing(4)
+        self.updates_news_card.hide()
+        lay.addWidget(self.updates_news_card)
 
         self.updates_table = QTableWidget(0, 6)
         self.updates_table.setHorizontalHeaderLabels(["Application", "Format", "Source", "Version", "Security / CVE", "Action"])
@@ -3559,12 +3722,36 @@ class ChameleonMainWindow(QMainWindow):
         self._track_worker(w)
         w.start()
 
-    def _on_updates_checked(self, updates: list):
+    def _on_updates_checked(self, updates: list, news: list | None = None):
         self.btn_check_upd.setEnabled(True)
         self.progress_bar.setRange(0, 100)
         self.progress_bar.hide()
         self._pending_updates = updates
         self.updates_table.setRowCount(0)
+
+        # Render current repo / AUR / distro news & advisories above the updates table
+        self._clear_layout(self.updates_news_layout)
+        if news:
+            src_name = news[0].get("source", "Repository News & Advisories")
+            nh = QLabel(f"📰 Current {src_name} — Check before upgrading:")
+            nh.setStyleSheet("color: #e9d5ff; font-size: 9.2pt; font-weight: 700; border: none; background: transparent;")
+            self.updates_news_layout.addWidget(nh)
+            for ni in news[:4]:
+                nrow = QHBoxLayout()
+                nd = f"[{ni['date']}] " if ni.get("date") else ""
+                nl = QLabel(f"• {nd}{ni.get('title', '')}")
+                nl.setWordWrap(True)
+                nl.setStyleSheet("color: #cdd6f4; font-size: 8.4pt; border: none; background: transparent;")
+                nrow.addWidget(nl, 1)
+                if ni.get("url"):
+                    nbtn = QPushButton("Read")
+                    nbtn.setStyleSheet("font-size: 7.8pt; padding: 1px 8px;")
+                    nbtn.clicked.connect(lambda _c=False, u=ni["url"]: QDesktopServices.openUrl(QUrl(u)))
+                    nrow.addWidget(nbtn)
+                self.updates_news_layout.addLayout(nrow)
+            self.updates_news_card.show()
+        else:
+            self.updates_news_card.hide()
 
         self.nav_buttons["updates"].setText(f"↻  Updates ({len(updates)})" if updates else "↻  Updates")
 

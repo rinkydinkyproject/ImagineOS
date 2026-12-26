@@ -430,6 +430,8 @@ def search_copr(query: str, limit: int = 20) -> list[AppItem]:
             desc = str(proj.get("description") or f"Fedora COPR repository ({full})").strip()
             if not full:
                 continue
+            owner = str(proj.get("ownername") or full.split("/")[0])
+            hp = str(proj.get("homepage") or "")
             items.append(
                 AppItem(
                     id=f"copr:{full}",
@@ -441,12 +443,14 @@ def search_copr(query: str, limit: int = 20) -> list[AppItem]:
                     repo_or_remote=full,
                     install_ref=full,
                     installed=False,
-                    homepage_url=f"https://copr.fedorainfracloud.org/coprs/{full}/",
+                    homepage_url=hp or f"https://copr.fedorainfracloud.org/coprs/{full}/",
                     icon_name=name.lower(),
-                    developer=str(proj.get("ownername") or full.split("/")[0]),
+                    developer=owner,
                     rating=4.3,
                     downloads_label="Fedora COPR",
                     arch=get_system_arch(),
+                    repo_maintainer=f"{owner} (COPR {full})",
+                    owner_mismatch=True,
                     extra={"copr_pkg": name},
                 )
             )

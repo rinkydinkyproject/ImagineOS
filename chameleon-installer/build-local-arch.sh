@@ -8,7 +8,7 @@ set -euo pipefail
 
 APP_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 DIST_DIR="${APP_DIR}/dist"
-PKG_VER="0.7.3.20261225"
+PKG_VER="0.8.0.20261225"
 
 if ! command -v makepkg >/dev/null 2>&1; then
     echo "[!] makepkg not found — run this script on an Arch/CachyOS machine." >&2

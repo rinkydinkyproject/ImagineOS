@@ -105,6 +105,16 @@ def _flathub_hit_to_appitem(hit: dict, installed_map: dict[str, tuple[str, str]]
     cat = str(cats[0]) if isinstance(cats, list) and cats else ""
     inst_info = (installed_map or {}).get(app_id)
     dl_label = f"{format_compact_number(inst_month)}/mo" if inst_month > 0 else "Flathub"
+    upd_ts = int(hit.get("updated_at") or 0)
+    upd_str = ""
+    if upd_ts > 0:
+        try:
+            upd_str = time.strftime("%Y-%m-%d", time.gmtime(upd_ts))
+        except Exception:
+            upd_str = ""
+    v_web = str(hit.get("verification_website") or "").strip()
+    v_login = str(hit.get("verification_login_name") or "").strip()
+    repo_maint = (v_login or v_web or dev) if verified else "Flathub Community (Unverified)"
     return AppItem(
         id=f"flatpak:{app_id}",
         name=name,
@@ -126,7 +136,17 @@ def _flathub_hit_to_appitem(hit: dict, installed_map: dict[str, tuple[str, str]]
         category=cat,
         license_name=str(hit.get("project_license") or ""),
         description=str(hit.get("description") or "").strip(),
-        extra={"remotes": "flathub", "scope": inst_info[1] if inst_info else "system"},
+        last_updated=upd_str,
+        repo_maintainer=repo_maint,
+        upstream_author=dev,
+        owner_mismatch=(not verified and bool(dev)),
+        extra={
+            "remotes": "flathub",
+            "scope": inst_info[1] if inst_info else "system",
+            "last_updated_ts": upd_ts,
+            "verification_website": v_web,
+            "verification_login": v_login,
+        },
     )
 
 
@@ -231,9 +251,26 @@ def fetch_flathub_app_detail(app_id: str) -> dict[str, Any]:
             out["developer"] = str(app_data.get("developer_name") or "")
             out["license"] = str(app_data.get("project_license") or "")
             out["icon"] = str(app_data.get("icon") or "")
+            urls_d = app_data.get("urls") or {}
+            if isinstance(urls_d, dict) and urls_d.get("homepage"):
+                out["upstream_homepage"] = str(urls_d["homepage"])
             rels = app_data.get("releases") or []
             if rels and isinstance(rels[0], dict):
                 out["version"] = str(rels[0].get("version") or "")
+                try:
+                    ts_val = int(rels[0].get("timestamp") or 0)
+                    if ts_val > 0:
+                        out["last_updated_ts"] = ts_val
+                except Exception:
+                    pass
+    except Exception:
+        pass
+    try:
+        vstat = _get_json(f"{FLATHUB_API}/verification/{urllib.parse.quote(app_id)}/status", timeout=8)
+        if isinstance(vstat, dict):
+            out["verified"] = bool(vstat.get("verified"))
+            out["verification_website"] = str(vstat.get("website") or "")
+            out["verification_login"] = str(vstat.get("login_name") or "")
     except Exception:
         pass
     try:

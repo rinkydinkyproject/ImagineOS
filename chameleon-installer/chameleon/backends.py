@@ -83,7 +83,14 @@ from .models import (
     is_immutable_system,
     load_config,
 )
-from .security_cve import fetch_security_for_item, fetch_security_report
+from .security_cve import (
+    assess_package_ownership,
+    extract_upstream_owner_from_url,
+    fetch_current_distro_news,
+    fetch_security_for_item,
+    fetch_security_report,
+    format_last_updated,
+)
 
 PKG_HELPER_PATHS = [
     Path("/usr/lib/chameleon-installer/chameleon-pkg-helper"),
@@ -517,7 +524,20 @@ def search_aur(query: str, limit: int = 25) -> list[AppItem]:
             votes = int(r.get("NumVotes") or 0)
             pop = float(r.get("Popularity") or 0.0)
             ood = " [Out-of-date]" if r.get("OutOfDate") else ""
-            maint = str(r.get("Maintainer") or "Community")
+            raw_maint = str(r.get("Maintainer") or "").strip()
+            maint = raw_maint or "Orphaned (None)"
+            up_url = str(r.get("URL") or "").strip()
+            last_mod = int(r.get("LastModified") or 0)
+            lu_str, _ = format_last_updated(last_mod) if last_mod > 0 else ("", -1)
+            up_owner = extract_upstream_owner_from_url(up_url)
+            _ost, own_mis, _onote, res_m, res_u, _of = assess_package_ownership(
+                source_type="aur",
+                repo_maintainer=raw_maint,
+                upstream_author=up_owner,
+                homepage_url=up_url,
+                repo_or_remote="AUR",
+                pkg_name=name,
+            )
             items.append(
                 AppItem(
                     id=f"aur:{name}",
@@ -529,13 +549,23 @@ def search_aur(query: str, limit: int = 25) -> list[AppItem]:
                     repo_or_remote="AUR",
                     install_ref=name,
                     installed=name in installed_aur,
-                    homepage_url=str(r.get("URL") or f"https://aur.archlinux.org/packages/{name}"),
+                    homepage_url=up_url or f"https://aur.archlinux.org/packages/{name}",
                     icon_name=re.sub(r"-(git|bin|appimage)$", "", name),
                     developer=maint,
                     rating=rating_from_aur_votes(votes, pop),
                     downloads=votes,
                     downloads_label=f"▲ {format_compact_number(votes)} votes" if votes else "AUR",
-                    extra={"votes": votes, "popularity": pop, "maintainer": maint},
+                    last_updated=lu_str,
+                    repo_maintainer=res_m or maint,
+                    upstream_author=res_u or up_owner,
+                    owner_mismatch=own_mis,
+                    extra={
+                        "votes": votes,
+                        "popularity": pop,
+                        "maintainer": raw_maint,
+                        "last_updated_ts": last_mod,
+                        "out_of_date": int(r.get("OutOfDate") or 0),
+                    },
                 )
             )
         return items
@@ -863,6 +893,9 @@ def search_opi(query: str, limit: int = 20) -> list[AppItem]:
                 if not bname or bname.lower() in seen:
                     continue
                 seen.add(bname.lower())
+                obs_user = proj.split(":")[1] if proj.startswith("home:") and ":" in proj else ""
+                rmaint = f"{obs_user} (OBS {proj})" if obs_user else (f"OBS {proj}" if proj else "OBS Community")
+                is_home = proj.startswith("home:")
                 items.append(
                     AppItem(
                         id=f"opi:obs:{proj}:{bname}",
@@ -875,6 +908,8 @@ def search_opi(query: str, limit: int = 20) -> list[AppItem]:
                         install_ref=bname,
                         installed=False,
                         arch=arch,
+                        repo_maintainer=rmaint,
+                        owner_mismatch=is_home or not proj.startswith(("openSUSE:Factory", "openSUSE:Tumbleweed", "ImagineOS")),
                         extra={"opi_kind": "obs", "obs_project": proj},
                     )
                 )
@@ -904,6 +939,9 @@ def search_opi(query: str, limit: int = 20) -> list[AppItem]:
                 if "-debuginfo" in bname or "-debugsource" in bname:
                     continue
                 seen.add(bname.lower())
+                obs_user = proj.split(":")[1] if proj.startswith("home:") and ":" in proj else ""
+                rmaint = f"{obs_user} (OBS {proj})" if obs_user else (f"OBS {proj}" if proj else "OBS Community")
+                is_home = proj.startswith("home:")
                 items.append(
                     AppItem(
                         id=f"opi:obs:{proj}:{bname}",
@@ -916,6 +954,8 @@ def search_opi(query: str, limit: int = 20) -> list[AppItem]:
                         install_ref=bname,
                         installed=False,
                         arch=arch,
+                        repo_maintainer=rmaint,
+                        owner_mismatch=is_home or not proj.startswith(("openSUSE:Factory", "openSUSE:Tumbleweed", "ImagineOS")),
                         extra={"opi_kind": "obs", "obs_project": proj},
                     )
                 )
@@ -1002,6 +1042,18 @@ def _enrich_items_with_flathub(items: list[AppItem], fh_meta: dict[str, dict]) -
             cats = hit.get("main_categories") or []
             if isinstance(cats, list) and cats and not it.category:
                 it.category = str(cats[0])
+            upd_ts = int(hit.get("updated_at") or 0)
+            if upd_ts > 0 and not it.last_updated:
+                lu_s, _ = format_last_updated(upd_ts)
+                if lu_s:
+                    it.last_updated = lu_s
+                    it.extra["last_updated_ts"] = upd_ts
+            if not verif and it.developer:
+                it.owner_mismatch = True
+                if not it.repo_maintainer:
+                    it.repo_maintainer = "Flathub Community (Unverified)"
+                if not it.upstream_author:
+                    it.upstream_author = it.developer
         elif it.source_type in ("rpm", "pacman") and it.rating <= 0 and inst_m > 0:
             it.rating = rating_from_monthly_installs(inst_m, verified=True)
             it.downloads = inst_m
@@ -1684,8 +1736,104 @@ def get_item_dependencies(item: AppItem) -> tuple[list[str], list[str], str]:
     return req_deps[:28], opt_deps[:20], runtime_info
 
 
+def _populate_native_provenance(item: AppItem) -> None:
+    """Extract last-updated build/release dates, repo packager & upstream URL from native/AppImage metadata."""
+    stype = item.source_type
+    if stype == "appimage":
+        repo = str(item.extra.get("repo") or "").strip()
+        if repo and "/" in repo and not item.repo_maintainer:
+            item.repo_maintainer = repo.split("/", 1)[0]
+        pub = item.extra.get("published_at") or item.extra.get("last_updated_ts")
+        if pub and not item.last_updated:
+            lu, _ = format_last_updated(pub)
+            if lu:
+                item.last_updated = lu
+        elif not item.last_updated and item.extra.get("file_path"):
+            try:
+                fp = Path(str(item.extra["file_path"]))
+                if fp.is_file():
+                    lu, _ = format_last_updated(int(fp.stat().st_mtime))
+                    if lu:
+                        item.last_updated = lu
+            except Exception:
+                pass
+        return
+
+    raw_info = ""
+    if stype == "pacman" and shutil.which("pacman"):
+        for flag in ("-Si", "-Qi"):
+            try:
+                r = subprocess.run(["pacman", flag, item.install_ref], capture_output=True, text=True, timeout=10)
+                if r.returncode == 0 and r.stdout.strip():
+                    raw_info = r.stdout
+                    break
+            except Exception:
+                pass
+    elif stype == "rpm":
+        if shutil.which("rpm") and item.installed:
+            try:
+                r = subprocess.run(
+                    ["rpm", "-qi", item.install_ref],
+                    capture_output=True, text=True, timeout=8,
+                )
+                if r.returncode == 0 and r.stdout.strip():
+                    raw_info = r.stdout
+            except Exception:
+                pass
+        if not raw_info and shutil.which("zypper"):
+            try:
+                r = subprocess.run(
+                    ["zypper", "--non-interactive", "--no-refresh", "info", item.install_ref],
+                    capture_output=True, text=True, timeout=12,
+                )
+                if r.returncode == 0 and r.stdout.strip():
+                    raw_info = r.stdout
+            except Exception:
+                pass
+    elif stype == "apt" and shutil.which("apt-cache"):
+        try:
+            r = subprocess.run(["apt-cache", "show", item.install_ref], capture_output=True, text=True, timeout=8)
+            if r.returncode == 0 and r.stdout.strip():
+                raw_info = r.stdout.split("\n\n", 1)[0]
+        except Exception:
+            pass
+    elif stype == "dnf" and shutil.which("dnf"):
+        try:
+            r = subprocess.run(["dnf", "info", item.install_ref], capture_output=True, text=True, timeout=10)
+            if r.returncode == 0 and r.stdout.strip():
+                raw_info = r.stdout
+        except Exception:
+            pass
+
+    if not raw_info:
+        return
+    if not item.description and stype in ("rpm", "pacman", "apt", "dnf"):
+        item.description = raw_info.strip()
+
+    for line in raw_info.splitlines():
+        if ":" not in line:
+            continue
+        k, v = line.split(":", 1)
+        kl = k.strip().lower()
+        val = v.strip()
+        if not val or val.lower() in ("none", "unknown", "unknown packager"):
+            continue
+        if kl in ("build date", "built", "date") and not item.last_updated:
+            lu, _ = format_last_updated(val)
+            if lu:
+                item.last_updated = lu
+                item.extra["build_date"] = val
+        elif kl in ("packager", "maintainer", "vendor") and not item.repo_maintainer:
+            item.repo_maintainer = val
+        elif kl in ("url", "homepage"):
+            if not item.homepage_url:
+                item.homepage_url = val
+            if not item.upstream_author:
+                item.upstream_author = extract_upstream_owner_from_url(val)
+
+
 def enrich_item_detail(item: AppItem) -> AppItem:
-    """Populate full description, dependencies, total downloads, license & screenshots for Detail view."""
+    """Populate full description, dependencies, total downloads, provenance, security & screenshots for Detail view."""
     fh_id = item.install_ref if item.source_type == "flatpak" else str(item.extra.get("flathub_app_id") or "")
     if not fh_id:
         for alt in item.alternates:
@@ -1706,6 +1854,24 @@ def enrich_item_detail(item: AppItem) -> AppItem:
                 item.license_name = det["license"]
             if det.get("version") and item.version in ("", "Latest"):
                 item.version = det["version"]
+            if det.get("upstream_homepage"):
+                item.extra["upstream_homepage"] = det["upstream_homepage"]
+            if item.source_type == "flatpak":
+                if "verified" in det:
+                    item.verified = bool(det["verified"])
+                if det.get("last_updated_ts"):
+                    lu_s, _ = format_last_updated(det["last_updated_ts"])
+                    if lu_s:
+                        item.last_updated = lu_s
+                        item.extra["last_updated_ts"] = det["last_updated_ts"]
+                if det.get("developer") and not item.upstream_author:
+                    item.upstream_author = det["developer"]
+                if item.verified:
+                    item.repo_maintainer = det.get("verification_login") or det.get("verification_website") or det.get("developer") or item.repo_maintainer
+                    item.owner_mismatch = False
+                elif item.upstream_author:
+                    item.repo_maintainer = "Flathub Community (Unverified)"
+                    item.owner_mismatch = True
             if det.get("installs_total"):
                 item.extra["installs_total"] = det["installs_total"]
                 if item.source_type == "flatpak" or not item.downloads_label:
@@ -1714,6 +1880,12 @@ def enrich_item_detail(item: AppItem) -> AppItem:
                 item.downloads = det["installs_last_month"]
                 if item.rating <= 0:
                     item.rating = rating_from_monthly_installs(det["installs_last_month"], verified=True)
+
+    # Extract native/AppImage last-updated, packager & upstream URL BEFORE security/ownership audit!
+    try:
+        _populate_native_provenance(item)
+    except Exception:
+        pass
 
     # Always populate package dependencies & runtime info!
     req_d, opt_d, rt = get_item_dependencies(item)
@@ -1724,7 +1896,7 @@ def enrich_item_detail(item: AppItem) -> AppItem:
     if rt:
         item.runtime_info = rt
 
-    # Populate live CVE security score (OSV.dev + CVSS v3.1) & known-issue advisories!
+    # Populate live CVE security score + AUR/OPI/Pacstall audits + ownership + repo advisories & news!
     try:
         item.extra["security_report"] = fetch_security_for_item(item)
     except Exception:

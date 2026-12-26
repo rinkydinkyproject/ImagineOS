@@ -343,6 +343,10 @@ class AppItem:
     dependencies: list[str] = field(default_factory=list)
     optional_dependencies: list[str] = field(default_factory=list)
     runtime_info: str = ""
+    last_updated: str = ""  # Human-readable last update date (e.g. "2026-12-22 (3d ago)")
+    repo_maintainer: str = ""  # Packager / maintainer inside the publishing repo
+    upstream_author: str = ""  # Official upstream author / org / domain
+    owner_mismatch: bool = False  # True when repo publisher differs from upstream author
     screenshots: list[str] = field(default_factory=list)
     alternates: list["AppItem"] = field(default_factory=list)
     extra: dict[str, Any] = field(default_factory=dict)
