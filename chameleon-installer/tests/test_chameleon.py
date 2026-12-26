@@ -329,6 +329,42 @@ class TestChameleonUIHeadless(unittest.TestCase):
 
         clbl = ClickableScreenshotLabel("https://example.org/shot.png")
         self.assertEqual(clbl.url, "https://example.org/shot.png")
+
+        # Verify GET · Install -> Open + Remove transition right after install, and reverse on remove
+        from PyQt6.QtWidgets import QPushButton
+        test_item = models.AppItem(
+            "flatpak:org.gimp.GIMP", "GIMP", "Image Editor", "3.0", "flatpak", "Flatpak · flathub", "flathub",
+            "org.gimp.GIMP", installed=False,
+        )
+        win._current_detail_item = test_item
+        win.stack.setCurrentIndex(2)
+        win._render_detail_view(test_item)
+        app.processEvents()
+        btn_texts_before = [b.text() for b in win.detail_inner.findChildren(QPushButton)]
+        self.assertIn("GET  ·  Install", btn_texts_before)
+        self.assertNotIn("Open", btn_texts_before)
+
+        win._active_action_info = ("install", test_item)
+        win._on_action_done(True, "Installed GIMP", False)
+        app.processEvents()
+        self.assertTrue(test_item.installed)
+        btn_texts_after = [b.text() for b in win.detail_inner.findChildren(QPushButton)]
+        self.assertIn("Open", btn_texts_after)
+        self.assertIn("Remove", btn_texts_after)
+        self.assertNotIn("GET  ·  Install", btn_texts_after)
+
+        # Installed tile also renders OPEN + secondary Remove
+        inst_tile = StoreAppTile(test_item)
+        tile_btns = [b.text() for b in inst_tile.findChildren(QPushButton)]
+        self.assertIn("OPEN", tile_btns)
+        self.assertIn("Remove", tile_btns)
+
+        win._active_action_info = ("remove", test_item)
+        win._on_action_done(True, "Removed GIMP", False)
+        app.processEvents()
+        self.assertFalse(test_item.installed)
+        btn_texts_rm = [b.text() for b in win.detail_inner.findChildren(QPushButton)]
+        self.assertIn("GET  ·  Install", btn_texts_rm)
         win.close()
 
 

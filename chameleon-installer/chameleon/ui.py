@@ -75,6 +75,7 @@ from .backends import (
     enrich_item_detail,
     execute_app_action,
     execute_dependency_resolution,
+    launch_installed_app,
     list_flatpak_remotes,
     list_installed_appimages,
     list_installed_flatpaks,
@@ -1376,25 +1377,35 @@ class StoreAppTile(QFrame):
 
         lay.addLayout(mid, 1)
 
-        # Right: macOS App Store GET / OPEN pill button
+        # Right: macOS App Store GET / OPEN + secondary Remove buttons
         right_col = QVBoxLayout()
         right_col.setAlignment(Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignRight)
-        right_col.setSpacing(3)
+        right_col.setSpacing(4)
 
         if item.installed:
-            btn = QPushButton("OPEN" if item.source_type == "appimage" else "INSTALLED")
+            btn = QPushButton("OPEN")
             btn.setProperty("pill", "installed")
-            btn.clicked.connect(
-                lambda: self.action_requested.emit(
-                    "launch" if item.source_type == "appimage" else "details", self.item
-                )
+            btn.setToolTip(f"Launch {item.name}")
+            btn.clicked.connect(lambda: self.action_requested.emit("launch", self.item))
+            btn.setCursor(Qt.CursorShape.PointingHandCursor)
+            right_col.addWidget(btn)
+
+            btn_rm = QPushButton("Remove")
+            btn_rm.setCursor(Qt.CursorShape.PointingHandCursor)
+            btn_rm.setToolTip(f"Remove {item.name}")
+            btn_rm.setStyleSheet(
+                "QPushButton { background: transparent; border: 1px solid #4c2330; color: #fca5a5; "
+                "border-radius: 10px; padding: 1px 10px; font-size: 7.5pt; font-weight: 600; min-height: 20px; }"
+                "QPushButton:hover { background: #7f1d1d; border-color: #ef4444; color: #ffffff; }"
             )
+            btn_rm.clicked.connect(lambda: self.action_requested.emit("remove", self.item))
+            right_col.addWidget(btn_rm)
         else:
             btn = QPushButton("GET")
             btn.setProperty("pill", "get")
+            btn.setCursor(Qt.CursorShape.PointingHandCursor)
             btn.clicked.connect(lambda: self.action_requested.emit("install", self.item))
-        btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        right_col.addWidget(btn)
+            right_col.addWidget(btn)
 
         if item.version and item.version not in ("Latest", "Latest Release", "GitHub Latest"):
             v_short = item.version[:12] + ("…" if len(item.version) > 12 else "")
@@ -1430,6 +1441,7 @@ class ChameleonMainWindow(QMainWindow):
 
         self._workers: list[QThread] = []
         self._active_worker = None
+        self._active_action_info: tuple[str, AppItem] | None = None
         self._section_cache: dict[str, dict[str, list[AppItem]]] = {}
         self._icon_targets: dict[str, list[StoreAppTile]] = {}
         self._detail_icon_label: QLabel | None = None
@@ -1989,29 +2001,35 @@ class ChameleonMainWindow(QMainWindow):
         act_row.setSpacing(10)
         act_row.setContentsMargins(0, 6, 0, 0)
         if item.installed:
-            if item.source_type == "appimage":
-                btn_run = QPushButton("OPEN")
-                btn_run.setProperty("pill", "installed")
-                btn_run.clicked.connect(lambda: self._handle_card_action("launch", item))
-                act_row.addWidget(btn_run)
+            btn_open = QPushButton("Open")
+            btn_open.setProperty("primary", "true")
+            btn_open.setCursor(Qt.CursorShape.PointingHandCursor)
+            btn_open.setStyleSheet("border-radius: 16px; padding: 7px 24px; font-size: 10pt; font-weight: 700;")
+            btn_open.setToolTip(f"Launch {item.name}")
+            btn_open.clicked.connect(lambda: self._handle_card_action("launch", item))
+            act_row.addWidget(btn_open)
 
+            btn_rm = QPushButton("Remove")
+            btn_rm.setProperty("danger", "true")
+            btn_rm.setCursor(Qt.CursorShape.PointingHandCursor)
+            btn_rm.setStyleSheet("border-radius: 14px; padding: 6px 16px; font-size: 9.2pt; font-weight: 600;")
+            btn_rm.setToolTip(f"Remove {item.name}")
+            btn_rm.clicked.connect(lambda: self._handle_card_action("remove", item))
+            act_row.addWidget(btn_rm)
+
+            if item.source_type == "appimage":
                 if item.extra.get("source_type") == "local":
                     btn_auto = QPushButton("Auto-Detect Repo")
-                    btn_auto.setProperty("primary", "true")
                     btn_auto.clicked.connect(self._scan_appimages)
                     act_row.addWidget(btn_auto)
 
                 btn_src = QPushButton("Set Update URL (Advanced)")
                 btn_src.clicked.connect(lambda: self._handle_card_action("set_source", item))
                 act_row.addWidget(btn_src)
-
-            btn_rm = QPushButton("Uninstall")
-            btn_rm.setProperty("danger", "true")
-            btn_rm.clicked.connect(lambda: self._handle_card_action("remove", item))
-            act_row.addWidget(btn_rm)
         else:
             btn_get = QPushButton("GET  ·  Install")
             btn_get.setProperty("primary", "true")
+            btn_get.setCursor(Qt.CursorShape.PointingHandCursor)
             btn_get.setStyleSheet("border-radius: 16px; padding: 7px 22px; font-size: 10pt; font-weight: 700;")
             btn_get.clicked.connect(lambda: self._handle_card_action("install", item))
             act_row.addWidget(btn_get)
@@ -2798,12 +2816,11 @@ class ChameleonMainWindow(QMainWindow):
             self._open_detail(item)
             return
         if action == "launch":
-            path = item.extra.get("local_path", "")
-            if path and Path(path).is_file():
-                subprocess.Popen([path], start_new_session=True)
-                self._set_status(f"Launched {item.name}.")
-            else:
-                QMessageBox.warning(self, __app_name__, f"AppImage binary not found at: {path}")
+            ok, msg = launch_installed_app(item)
+            self._set_status(msg)
+            self._append_log(f"[{'+' if ok else '!'}] {msg}")
+            if not ok:
+                QMessageBox.information(self, __app_name__, msg)
             return
         if action == "set_source":
             slug = item.extra.get("appimage_slug") or item.install_ref
@@ -2872,6 +2889,12 @@ class ChameleonMainWindow(QMainWindow):
         self.btn_cancel.show()
         self._set_status(f"Resolving dependencies for {item.name}: {option.title}…")
         self._append_log(f"\n=== Dependency Resolution: {option.title} ===")
+        target_item = item
+        if option.action_kind == "switch_alternate":
+            alt = (option.action_payload or {}).get("alternate")
+            if isinstance(alt, AppItem):
+                target_item = alt
+        self._active_action_info = ("install", target_item) if option.action_kind != "cancel" else None
         w = ResolveActionWorker(option, item, self.cfg)
         w.log_line.connect(self._append_log)
         w.progress.connect(self.progress_bar.setValue)
@@ -2891,6 +2914,7 @@ class ChameleonMainWindow(QMainWindow):
         self._set_status(f"{verb} {item.name} ({item.source_label})…")
         self._append_log(f"\n=== {verb} {item.name} [{item.source_label}] ===")
 
+        self._active_action_info = (action, item)
         w = ActionWorker(action, item, self.cfg)
         w.log_line.connect(self._append_log)
         w.progress.connect(self.progress_bar.setValue)
@@ -2899,12 +2923,63 @@ class ChameleonMainWindow(QMainWindow):
         self._track_worker(w)
         w.start()
 
+    def _sync_installed_state(self, target: AppItem, installed: bool):
+        """Immediately synchronize installed flag across Detail, Search, and Storefront caches."""
+        target.installed = installed
+        if not installed:
+            target.extra.pop("local_path", None)
+
+        def _matches(a: AppItem, b: AppItem) -> bool:
+            if a is b or a.id == b.id:
+                return True
+            if a.source_type == b.source_type and a.install_ref and a.install_ref == b.install_ref:
+                return True
+            return False
+
+        if self._current_detail_item is not None:
+            if _matches(self._current_detail_item, target):
+                self._current_detail_item.installed = installed
+                if not installed:
+                    self._current_detail_item.extra.pop("local_path", None)
+            for alt in self._current_detail_item.alternates:
+                if _matches(alt, target):
+                    alt.installed = installed
+
+        for sr in self._search_results:
+            if _matches(sr, target):
+                sr.installed = installed
+
+        for shelves in self._section_cache.values():
+            for items in shelves.values():
+                for it in items:
+                    if _matches(it, target):
+                        it.installed = installed
+
     def _on_action_done(self, ok: bool, msg: str, needs_reboot: bool):
+        action_info = self._active_action_info
+        self._active_action_info = None
         self._active_worker = None
         self.btn_cancel.hide()
         self.progress_bar.setValue(100 if ok else 0)
         self._set_status(msg)
         self._append_log(f"[{'+' if ok else '!'}] {msg}")
+
+        if ok and action_info is not None:
+            act, item = action_info
+            if act in ("install", "remove"):
+                self._sync_installed_state(item, installed=(act == "install"))
+                if self.stack.currentIndex() == 2 and self._current_detail_item is not None:
+                    # Flip GET · Install <-> Open + Remove immediately on the live detail page!
+                    self._render_detail_view(self._current_detail_item)
+                elif self.stack.currentIndex() == 0:
+                    # Refresh active storefront section tiles from updated cache
+                    active_sec = next(
+                        (k for k, btn in self.nav_buttons.items() if btn.isChecked() and k in self._section_cache),
+                        None,
+                    )
+                    if active_sec:
+                        self._render_storefront(active_sec, self._section_cache[active_sec])
+
         if needs_reboot:
             QMessageBox.information(
                 self,

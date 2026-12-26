@@ -8,6 +8,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import shlex
 import shutil
 import subprocess
 import time
@@ -25,6 +26,7 @@ from .appimage_engine import (
     list_installed_appimages,
     load_am_catalog,
     load_appimagehub_catalog,
+    load_registry,
     remove_appimage,
     search_appimages,
     update_appimage,
@@ -2230,3 +2232,212 @@ def apply_selected_updates(
         return rc == 0, f"openSUSE upgrade complete ({upd_ai} AppImage(s) updated).", reboot_flag[0]
 
     return fail_ai == 0, f"Updated {upd_ai} AppImage(s) and user Flatpaks.", False
+
+
+# ==============================================================================
+# Universal Installed Application Launcher (AppImage, Flatpak & Native/Community)
+# ==============================================================================
+def _find_desktop_file_for_item(item: AppItem) -> Path | None:
+    """Locate the best matching .desktop launcher for an installed app."""
+    search_dirs = [
+        Path.home() / ".local" / "share" / "applications",
+        Path("/usr/local/share/applications"),
+        Path("/usr/share/applications"),
+        Path.home() / ".local" / "share" / "flatpak" / "exports" / "share" / "applications",
+        Path("/var/lib/flatpak/exports/share/applications"),
+    ]
+    raw_candidates = [
+        str(item.install_ref or "").strip(),
+        str(item.icon_name or "").strip(),
+        str(item.name or "").strip(),
+    ]
+    tokens: set[str] = set()
+    for c in raw_candidates:
+        if not c or "/" in c:
+            continue
+        low = c.lower()
+        tokens.add(low)
+        stripped = re.sub(r"[-_](?:bin|git|appimage|flatpak|desktop|linux|stable)$", "", low)
+        if stripped:
+            tokens.add(stripped)
+        compact = re.sub(r"[^a-z0-9]+", "", stripped)
+        if compact:
+            tokens.add(compact)
+    if not tokens:
+        return None
+
+    best_score = 0
+    best_path: Path | None = None
+
+    for d in search_dirs:
+        if not d.is_dir():
+            continue
+        try:
+            entries = list(d.glob("*.desktop"))
+        except Exception:
+            continue
+        for df in entries:
+            stem = df.stem.lower()
+            stem_tail = stem.rsplit(".", 1)[-1]
+            stem_compact = re.sub(r"[^a-z0-9]+", "", stem_tail)
+            score = 0
+            if stem in tokens or stem_tail in tokens:
+                score = 90
+            elif stem_compact and stem_compact in tokens:
+                score = 75
+            else:
+                # Light parse only if filename didn't match directly
+                try:
+                    txt = df.read_text(encoding="utf-8", errors="ignore")[:4096]
+                except Exception:
+                    continue
+                if re.search(r"(?mi)^NoDisplay\s*=\s*true\s*$", txt):
+                    continue
+                name_m = re.search(r"(?mi)^Name\s*=\s*(.+)$", txt)
+                exec_m = re.search(r"(?mi)^Exec\s*=\s*(.+)$", txt)
+                wm_m = re.search(r"(?mi)^StartupWMClass\s*=\s*(.+)$", txt)
+                d_name = (name_m.group(1).strip().lower() if name_m else "")
+                d_name_c = re.sub(r"[^a-z0-9]+", "", d_name)
+                d_wm = (wm_m.group(1).strip().lower() if wm_m else "")
+                d_exec_bin = ""
+                if exec_m:
+                    try:
+                        parts = shlex.split(exec_m.group(1).strip())
+                        for p in parts:
+                            if "=" in p and not p.startswith("/"):
+                                continue
+                            if p in ("env", "/usr/bin/env"):
+                                continue
+                            d_exec_bin = Path(p).name.lower()
+                            break
+                    except Exception:
+                        pass
+                if d_name in tokens or (d_name_c and d_name_c in tokens):
+                    score = 80
+                elif d_exec_bin and d_exec_bin in tokens:
+                    score = 72
+                elif d_wm and d_wm in tokens:
+                    score = 68
+                if score > 0 and re.search(r"(?mi)^Terminal\s*=\s*true\s*$", txt):
+                    score -= 10
+            if score > best_score:
+                try:
+                    txt_chk = df.read_text(encoding="utf-8", errors="ignore")[:4096]
+                    if re.search(r"(?mi)^NoDisplay\s*=\s*true\s*$", txt_chk):
+                        continue
+                except Exception:
+                    continue
+                best_score = score
+                best_path = df
+                if best_score >= 90:
+                    return best_path
+    return best_path
+
+
+def _resolve_installed_appimage_path(item: AppItem) -> Path | None:
+    """Resolve local executable path for an installed AppImage (including right after install)."""
+    p_str = str(item.extra.get("local_path") or "").strip()
+    if p_str and Path(p_str).is_file():
+        return Path(p_str)
+    reg = load_registry().get("apps") or {}
+    slug = str(item.extra.get("appimage_slug") or "").strip().lower()
+    repo = str(item.extra.get("repo") or item.install_ref or "").strip().lower()
+    name_low = re.sub(r"[^a-z0-9]+", "", str(item.name or "").lower())
+    for k, rec in reg.items():
+        if not isinstance(rec, dict):
+            continue
+        cand_path = Path(str(rec.get("path") or ""))
+        if not cand_path.is_file():
+            continue
+        rec_repo = str(rec.get("source_val") or "").strip().lower()
+        rec_name = re.sub(r"[^a-z0-9]+", "", str(rec.get("name") or k).lower())
+        if (slug and k.lower() == slug) or (repo and repo == rec_repo) or (name_low and name_low == rec_name):
+            item.extra["local_path"] = str(cand_path)
+            item.extra["appimage_slug"] = k
+            return cand_path
+    return None
+
+
+def launch_installed_app(item: AppItem) -> tuple[bool, str]:
+    """Launch any installed application (AppImage, Flatpak, or native/community package)."""
+    # 1. AppImage
+    if item.source_type == "appimage":
+        app_path = _resolve_installed_appimage_path(item)
+        if app_path and app_path.is_file():
+            try:
+                subprocess.Popen([str(app_path)], start_new_session=True)
+                return True, f"Launched {item.name}."
+            except Exception as exc:
+                return False, f"Failed to launch {item.name}: {exc}"
+        return False, f"AppImage binary not found for {item.name}."
+
+    # 2. Flatpak
+    if item.source_type == "flatpak" and item.install_ref:
+        if shutil.which("flatpak"):
+            try:
+                subprocess.Popen(["flatpak", "run", item.install_ref], start_new_session=True)
+                return True, f"Launched {item.name} (Flatpak)."
+            except Exception as exc:
+                return False, f"Failed to launch Flatpak {item.name}: {exc}"
+        return False, "flatpak command not found on this system."
+
+    # 3. Native / Community package -> Desktop Entry first
+    df = _find_desktop_file_for_item(item)
+    if df is not None:
+        if shutil.which("gio"):
+            try:
+                subprocess.Popen(["gio", "launch", str(df)], start_new_session=True)
+                return True, f"Launched {item.name}."
+            except Exception:
+                pass
+        if shutil.which("gtk-launch"):
+            try:
+                subprocess.Popen(["gtk-launch", df.name], start_new_session=True)
+                return True, f"Launched {item.name}."
+            except Exception:
+                pass
+        # Fallback: parse Exec= directly from the .desktop file
+        try:
+            txt = df.read_text(encoding="utf-8", errors="ignore")
+            is_term = bool(re.search(r"(?mi)^Terminal\s*=\s*true\s*$", txt))
+            exec_m = re.search(r"(?mi)^Exec\s*=\s*(.+)$", txt)
+            if exec_m:
+                raw_cmd = re.sub(r"\s+%[fFuUdDnNickvm]\b", "", exec_m.group(1).strip())
+                argv = shlex.split(raw_cmd)
+                if argv:
+                    if is_term:
+                        for term, flag in (
+                            ("konsole", "-e"),
+                            ("rttx", "-e"),
+                            ("kitty", "-e"),
+                            ("alacritty", "-e"),
+                            ("foot", "-e"),
+                            ("gnome-terminal", "--"),
+                            ("xfce4-terminal", "-e"),
+                            ("xterm", "-e"),
+                        ):
+                            if shutil.which(term):
+                                subprocess.Popen([term, flag, *argv], start_new_session=True)
+                                return True, f"Launched {item.name} in {term}."
+                    subprocess.Popen(argv, start_new_session=True)
+                    return True, f"Launched {item.name}."
+        except Exception:
+            pass
+
+    # 4. Direct binary fallback in PATH
+    for cand in (item.install_ref, item.icon_name, item.name.lower().replace(" ", "-")):
+        c = str(cand or "").strip()
+        if not c or "/" in c:
+            continue
+        exe = shutil.which(c)
+        if exe:
+            try:
+                subprocess.Popen([exe], start_new_session=True)
+                return True, f"Launched {item.name}."
+            except Exception as exc:
+                return False, f"Failed to launch {item.name}: {exc}"
+
+    return (
+        False,
+        f"No graphical launcher was found for '{item.name}'. It may be a library or command-line tool.",
+    )
