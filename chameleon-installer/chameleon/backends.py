@@ -1781,12 +1781,32 @@ def execute_dependency_resolution(
             if not auth_ok:
                 return False, f"AUR authentication failed: {auth_err}", False
             if log_cb:
-                log_cb(f"[*] Atomically replacing '{names_s}' with AUR package '{target.install_ref}' via {aur_helper} --useask…")
+                log_cb(f"[*] Building AUR package '{target.install_ref}' & atomically replacing '{names_s}'…")
             tail: list[str] = []
             cmd = _build_aur_cmd(aur_helper, [target.install_ref], allow_replace=True)
             rc = _stream_cmd(cmd, log_cb=log_cb, pct_cb=pct_cb, proc_cb=proc_cb, env=env, idle_timeout=300, output_tail=tail)
             if rc == 0:
                 return True, f"Replaced '{names_s}' with {target.name} via {aur_helper}!", False
+
+            # yay/paru's --useask does not forward --ask=4 to the final `pacman -U` step.
+            # Extract the already-built .pkg.tar.* file(s) and complete the atomic swap via pacman -U --ask=4!
+            built_pkgs = _extract_built_aur_pkg_paths(tail, target.install_ref)
+            if built_pkgs:
+                if log_cb:
+                    log_cb(
+                        f"[*] Built package ready ({', '.join(Path(p).name for p in built_pkgs)}). "
+                        f"Completing atomic swap of '{names_s}' via pacman -U --ask=4…"
+                    )
+                helper = find_pkg_helper()
+                rc_swap = _run_privileged(
+                    [helper, "pacman-replace-local", *built_pkgs],
+                    log_cb=log_cb,
+                    pct_cb=pct_cb,
+                    proc_cb=proc_cb,
+                )
+                if rc_swap == 0:
+                    return True, f"Atomically replaced '{names_s}' with {target.name}!", False
+                return False, f"Atomic pacman swap failed for {target.name} (exit {rc_swap}).", False
             return False, f"Atomic AUR swap failed for {target.name}: {_extract_aur_failure_hint(tail, rc)}", False
         # Native pacman atomic replacement (--ask=4)
         helper = find_pkg_helper()
@@ -2153,6 +2173,98 @@ def _extract_aur_failure_hint(tail: list[str], rc: int) -> str:
             if not low.startswith("error: command failed") and not low.startswith("errors occurred"):
                 return line[:110]
     return f"exit code {rc}"
+
+
+_PKG_TAR_PATH_RE = re.compile(r"(/[^\s\"'`\[\]]+\.pkg\.tar(?:\.[a-z0-9]+)?)", re.IGNORECASE)
+
+
+def _extract_built_aur_pkg_paths(
+    tail: list[str],
+    pkg_name: str,
+    cache_roots: list[Path] | None = None,
+) -> list[str]:
+    """Locate built `.pkg.tar.*` file(s) after an AUR helper fails at the `pacman -U` conflict step.
+
+    Only returns paths when `tail` confirms a package-install / conflict failure so a
+    `makepkg` build or checksum error can never install a stale cached archive.
+    """
+    joined_low = "\n".join(tail).lower()
+    is_install_conflict = any(
+        k in joined_low
+        for k in ("error installing:", "in conflict", "conflicting dependencies", "conflicting packages")
+    )
+    if not is_install_conflict:
+        return []
+
+    found: list[str] = []
+    seen: set[str] = set()
+
+    def _add_if_valid(p_str: str) -> None:
+        if not p_str or p_str.endswith(".sig") or p_str in seen:
+            return
+        try:
+            if Path(p_str).is_file():
+                seen.add(p_str)
+                found.append(p_str)
+        except Exception:
+            pass
+
+    # 1. Exact yay output: `-> error installing: [/path/a.pkg.tar.zst /path/b.pkg.tar.zst] - exit status 1`
+    for line in reversed(tail):
+        m = re.search(r"error installing:\s*\[([^\]]+)\]", line, re.IGNORECASE)
+        if m:
+            for p_str in _PKG_TAR_PATH_RE.findall(m.group(1)):
+                _add_if_valid(p_str)
+            if found:
+                return found
+
+    # 2. Any built `.pkg.tar.*` path mentioned directly in helper output
+    for line in reversed(tail):
+        for p_str in _PKG_TAR_PATH_RE.findall(line):
+            _add_if_valid(p_str)
+    if found:
+        return found
+
+    # 3. Fallback: locate freshly built package in yay/paru cache dir or PKGDEST
+    if not pkg_name:
+        return []
+    if cache_roots is None:
+        xdg_cache = Path(os.environ.get("XDG_CACHE_HOME") or (Path.home() / ".cache"))
+        cache_roots = [
+            xdg_cache / "yay" / pkg_name,
+            xdg_cache / "paru" / "clone" / pkg_name,
+        ]
+        pkgdest = os.environ.get("PKGDEST", "").strip()
+        if pkgdest:
+            cache_roots.append(Path(pkgdest))
+
+    candidates: list[Path] = []
+    for root in cache_roots:
+        try:
+            if not root.is_dir():
+                continue
+            for fp in root.iterdir():
+                if not fp.is_file():
+                    continue
+                nm = fp.name
+                if nm.endswith(".sig"):
+                    continue
+                if re.search(r"\.pkg\.tar(\.[a-z0-9]+)?$", nm, re.IGNORECASE):
+                    candidates.append(fp)
+        except Exception:
+            continue
+
+    if not candidates:
+        return []
+
+    # Prefer non-debug packages whose filename starts with `<pkg_name>-`
+    non_debug = [p for p in candidates if f"{pkg_name}-debug-" not in p.name and "-debug-" not in p.name]
+    pool = non_debug or candidates
+    exact = [p for p in pool if p.name.startswith(f"{pkg_name}-")]
+    if exact:
+        pool = exact
+    pool.sort(key=lambda p: p.stat().st_mtime, reverse=True)
+    return [str(pool[0])]
 
 
 def _run_aur_updates(

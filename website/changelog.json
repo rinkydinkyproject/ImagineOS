@@ -2,14 +2,18 @@
   "updated_at": "2026-12-25",
   "releases": [
     {
-      "version": "Chameleon Installer & TUI 0.7.2-BETA",
+      "version": "Chameleon Installer & TUI 0.7.3-BETA",
       "date": "2026-12-25",
       "status": "Latest Beta · Cross-Distro + ImagineOS OTA",
       "badge": "beta",
-      "release_url": "https://github.com/rinkydinkyproject/ImagineOS/releases/tag/chameleon-v0.7.2-BETA-20261225",
+      "release_url": "https://github.com/rinkydinkyproject/ImagineOS/releases/tag/chameleon-v0.7.3-BETA-20261225",
       "archive_url": "",
       "summary": "Unified cross-distro Linux App Store (Qt6 Desktop GUI + pure-curses purple Chameleon-TUI) shipped automatically to ImagineOS via imagineos-repo and packaged for openSUSE, Arch/CachyOS, Debian/Ubuntu (+ Pacstall), Fedora (+ COPR), Slackware (+ SBo), and Gentoo (+ GURU).",
       "highlights": [
+        {
+          "tag": "fixed",
+          "text": "0.7.3-BETA — Fixed AUR Atomic Swap: works around yay --useask not passing --ask=4 to its final pacman -U step by extracting the freshly built .pkg.tar.* package and completing the atomic swap via chameleon-pkg-helper pacman-replace-local (pacman -U --noconfirm --ask=4) with zero extra password prompts."
+        },
         {
           "tag": "improved",
           "text": "0.7.2-BETA — Interactive AUR & Pacman Conflict Resolution: pre-install AUR RPC + local pacman DB conflict detection (e.g. visual-studio-code-bin vs installed code) with 1-click Atomic Swap (--useask / --ask=4), side-by-side Flatpak/AppImage option, Keep Existing option, and reactive mid-transaction conflict recovery."

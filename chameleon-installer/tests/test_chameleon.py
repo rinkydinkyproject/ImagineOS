@@ -509,6 +509,46 @@ class TestChameleonUIHeadless(unittest.TestCase):
             self.assertIn("keep_existing", ckinds)
             self.assertIn("--useask", backends._build_aur_cmd("yay", ["visual-studio-code-bin"], allow_replace=True))
             self.assertIn("--useask", backends._build_aur_cmd("paru", ["visual-studio-code-bin"], allow_replace=True))
+
+            # Verify built AUR .pkg.tar.* extraction for atomic pacman -U --ask=4 swap
+            fake_cache = local_db / "yay_cache"
+            fake_cache.mkdir()
+            built_pkg = fake_cache / "visual-studio-code-bin-1.151.1-2-x86_64.pkg.tar.zst"
+            built_pkg.write_bytes(b"fake-pkg")
+            debug_pkg = fake_cache / "visual-studio-code-bin-debug-1.151.1-2-x86_64.pkg.tar.zst"
+            debug_pkg.write_bytes(b"fake-debug")
+            yay_conflict_tail = [
+                ":: visual-studio-code-bin-1.151.1-2 and code-1.138.0-2.1 are in conflict. Remove code? [y/N] error: unresolvable package conflicts detected",
+                "error: failed to prepare transaction (conflicting dependencies)",
+                ":: visual-studio-code-bin-1.151.1-2 and code-1.138.0-2.1 are in conflict",
+                f" -> error installing: [{built_pkg}] - exit status 1",
+            ]
+            self.assertEqual(
+                backends._extract_built_aur_pkg_paths(yay_conflict_tail, "visual-studio-code-bin"),
+                [str(built_pkg)],
+            )
+            # Fallback to cache dir when paru doesn't print `error installing: [...]`
+            paru_conflict_tail = [
+                "error: failed to prepare transaction (conflicting dependencies)",
+                ":: visual-studio-code-bin-1.151.1-2 and code-1.138.0-2.1 are in conflict",
+            ]
+            self.assertEqual(
+                backends._extract_built_aur_pkg_paths(
+                    paru_conflict_tail, "visual-studio-code-bin", cache_roots=[fake_cache]
+                ),
+                [str(built_pkg)],
+            )
+            # Negative test: compile/checksum failure must NEVER fall back to a stale cached archive
+            build_err_tail = [
+                "==> ERROR: One or more files did not pass the validity check!",
+                "-> error making: visual-studio-code-bin-exit status 1",
+            ]
+            self.assertEqual(
+                backends._extract_built_aur_pkg_paths(
+                    build_err_tail, "visual-studio-code-bin", cache_roots=[fake_cache]
+                ),
+                [],
+            )
         win.close()
 
 

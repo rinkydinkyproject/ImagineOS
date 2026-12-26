@@ -21,7 +21,7 @@ if [[ -z "$ACTION" ]]; then
 fi
 
 case "$ACTION" in
-    pacman-upgrade|apt-upgrade|dnf-upgrade|portage-upgrade|slackpkg-upgrade|rpm-upgrade|pacstall-upgrade|add-repo|remove-repo)
+    pacman-upgrade|apt-upgrade|dnf-upgrade|portage-upgrade|slackpkg-upgrade|rpm-upgrade|pacstall-upgrade|add-repo|remove-repo|pacman-replace-local)
         ;;
     *)
         if [[ -z "$PKG" || ! "$PKG" =~ ^[A-Za-z0-9@._+:/-]+$ ]]; then
@@ -480,6 +480,33 @@ case "$ACTION" in
         pacman -S --noconfirm --ask=4 --needed "$PKG" 2>&1
         RC=$?
         echo "PROGRESS:100:Finished atomic pacman swap & install (exit ${RC})."
+        exit "$RC"
+        ;;
+
+    pacman-replace-local)
+        # Usage: pacman-replace-local <built.pkg.tar.zst> [more.pkg.tar.zst ...]
+        shift
+        if [[ "$#" -lt 1 ]]; then
+            echo "[!] No built package file(s) provided for atomic local swap." >&2
+            exit 2
+        fi
+        VALID_PKGS=()
+        for PF in "$@"; do
+            if [[ ! -f "$PF" || ! "$PF" =~ \.pkg\.tar(\.[a-z0-9]+)?$ ]]; then
+                echo "[!] Invalid package file path: ${PF}" >&2
+                exit 2
+            fi
+            if ! pacman -Qp "$PF" >/dev/null 2>&1; then
+                echo "[!] Built package failed validity check: ${PF}" >&2
+                exit 1
+            fi
+            VALID_PKGS+=("$PF")
+        done
+        wait_pacman_lock
+        echo "PROGRESS:40:Atomically swapping conflicting package(s) via pacman -U --ask=4..."
+        pacman -U --noconfirm --ask=4 "${VALID_PKGS[@]}" 2>&1
+        RC=$?
+        echo "PROGRESS:100:Finished atomic local package swap (exit ${RC})."
         exit "$RC"
         ;;
 
