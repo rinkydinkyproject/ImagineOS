@@ -11,6 +11,7 @@ import shutil
 import subprocess
 import sys
 import traceback
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 
 from PyQt6.QtCore import QRectF, QSize, Qt, QThread, QTimer, QUrl, pyqtSignal
@@ -454,16 +455,160 @@ def make_source_pill(source_type: str, custom_text: str = "") -> QLabel:
 # ==============================================================================
 class ImageFetchWorker(QThread):
     loaded = pyqtSignal(str, str)  # (url, local_path)
+    failed = pyqtSignal(str)       # (url)
 
-    def __init__(self, urls: list[str]):
+    def __init__(self, urls: list[str], screenshot_urls: set[str] | None = None):
         super().__init__()
         self.urls = [u for u in dict.fromkeys(urls) if u]
+        self.screenshot_urls = set(screenshot_urls or ())
 
     def run(self):
-        for url in self.urls:
-            p = fetch_cached_image(url)
-            if p and p.is_file():
-                self.loaded.emit(url, str(p))
+        if not self.urls:
+            return
+        max_workers = min(4, len(self.urls))
+
+        def _fetch_one(u: str):
+            mb = 2048 if u in self.screenshot_urls else 64
+            return u, fetch_cached_image(u, timeout=10, min_bytes=mb)
+
+        with ThreadPoolExecutor(max_workers=max_workers) as pool:
+            futs = [pool.submit(_fetch_one, u) for u in self.urls]
+            for fut in as_completed(futs):
+                try:
+                    u, p = fut.result()
+                    if p and p.is_file():
+                        self.loaded.emit(u, str(p))
+                    else:
+                        self.failed.emit(u)
+                except Exception:
+                    pass
+
+
+class ClickableScreenshotLabel(QLabel):
+    """Rounded interactive App Store preview screenshot card with click-to-zoom."""
+    clicked_url = pyqtSignal(str)
+
+    def __init__(self, url: str, width: int = 310, height: int = 188, parent=None):
+        super().__init__("Loading preview…", parent)
+        self.url = url
+        self._loaded_path = ""
+        self.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.setFixedSize(width, height)
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.setToolTip("Click to view full-size screenshot")
+        self.setStyleSheet(
+            "QLabel { background: #19172a; border: 1px solid #2e2a48; border-radius: 10px; color: #7f849c; }"
+            "QLabel:hover { border: 1px solid #a855f7; }"
+        )
+
+    def set_loaded_pixmap(self, path: str, pm: QPixmap):
+        self._loaded_path = path
+        self.setPixmap(make_rounded_rect_pixmap(pm, self.width(), self.height(), 10))
+        self.setText("")
+
+    def mousePressEvent(self, event):
+        if event.button() == Qt.MouseButton.LeftButton and self._loaded_path:
+            self.clicked_url.emit(self.url)
+        super().mousePressEvent(event)
+
+
+class ScreenshotLightboxDialog(QDialog):
+    """Full-size screenshot viewer modal with Previous/Next and keyboard navigation."""
+
+    def __init__(
+        self,
+        app_name: str,
+        image_paths: list[str],
+        start_index: int = 0,
+        source_label: str = "",
+        parent=None,
+    ):
+        super().__init__(parent)
+        self.setWindowTitle(f"{app_name} — Screenshots")
+        self.resize(1040, 720)
+        self.setMinimumSize(640, 440)
+        self._paths = list(image_paths)
+        self._idx = max(0, min(start_index, len(self._paths) - 1))
+        self._source_label = source_label
+
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(16, 14, 16, 14)
+        lay.setSpacing(10)
+
+        top = QHBoxLayout()
+        self.title_lbl = QLabel(app_name)
+        self.title_lbl.setStyleSheet("font-size: 12pt; font-weight: 700; color: #f3e8ff;")
+        top.addWidget(self.title_lbl)
+        if source_label:
+            src_pill = QLabel(f"Source: {source_label}")
+            src_pill.setStyleSheet(
+                "background: #271f42; border: 1px solid #4c3a7a; color: #d8b4fe; "
+                "border-radius: 8px; padding: 2px 9px; font-size: 8.2pt; font-weight: 600;"
+            )
+            top.addWidget(src_pill)
+        top.addStretch()
+        self.counter_lbl = QLabel("")
+        self.counter_lbl.setStyleSheet("color: #a6adc8; font-weight: 600;")
+        top.addWidget(self.counter_lbl)
+        lay.addLayout(top)
+
+        self.img_lbl = QLabel()
+        self.img_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.img_lbl.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
+        self.img_lbl.setStyleSheet("background: #11101d; border: 1px solid #2e2a48; border-radius: 10px;")
+        lay.addWidget(self.img_lbl, 1)
+
+        nav = QHBoxLayout()
+        self.btn_prev = QPushButton("← Previous")
+        self.btn_prev.clicked.connect(lambda: self._step(-1))
+        self.btn_next = QPushButton("Next →")
+        self.btn_next.clicked.connect(lambda: self._step(1))
+        btn_close = QPushButton("Close")
+        btn_close.setProperty("primary", "true")
+        btn_close.clicked.connect(self.accept)
+        nav.addWidget(self.btn_prev)
+        nav.addWidget(self.btn_next)
+        nav.addStretch()
+        nav.addWidget(btn_close)
+        lay.addLayout(nav)
+
+        self._render_current()
+
+    def _step(self, delta: int):
+        if not self._paths:
+            return
+        self._idx = (self._idx + delta) % len(self._paths)
+        self._render_current()
+
+    def _render_current(self):
+        if not self._paths:
+            return
+        self.counter_lbl.setText(f"Screenshot {self._idx + 1} of {len(self._paths)}")
+        multi = len(self._paths) > 1
+        self.btn_prev.setEnabled(multi)
+        self.btn_next.setEnabled(multi)
+        pm = QPixmap(self._paths[self._idx])
+        if not pm.isNull():
+            avail = self.img_lbl.size()
+            tw = max(480, avail.width() - 16)
+            th = max(320, avail.height() - 16)
+            self.img_lbl.setPixmap(
+                pm.scaled(tw, th, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation)
+            )
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        self._render_current()
+
+    def keyPressEvent(self, event):
+        if event.key() == Qt.Key.Key_Left:
+            self._step(-1)
+        elif event.key() == Qt.Key.Key_Right:
+            self._step(1)
+        elif event.key() == Qt.Key.Key_Escape:
+            self.accept()
+        else:
+            super().keyPressEvent(event)
 
 
 class StorefrontWorker(QThread):
@@ -1289,7 +1434,9 @@ class ChameleonMainWindow(QMainWindow):
         self._icon_targets: dict[str, list[StoreAppTile]] = {}
         self._detail_icon_label: QLabel | None = None
         self._detail_icon_url: str = ""
-        self._detail_shot_labels: dict[str, QLabel] = {}
+        self._detail_shot_labels: dict[str, ClickableScreenshotLabel] = {}
+        self._detail_shot_paths: dict[str, str] = {}
+        self._detail_shots_box: QWidget | None = None
         self._spotlight_icon_label: QLabel | None = None
         self._spotlight_icon_url: str = ""
         self._prev_page_idx: int = 0
@@ -1787,6 +1934,8 @@ class ChameleonMainWindow(QMainWindow):
     def _render_detail_view(self, item: AppItem):
         self._clear_layout(self.detail_layout)
         self._detail_shot_labels.clear()
+        self._detail_shot_paths.clear()
+        self._detail_shots_box = None
 
         top_bar = QHBoxLayout()
         btn_back = QPushButton("← Back")
@@ -1943,24 +2092,71 @@ class ChameleonMainWindow(QMainWindow):
             ml.addLayout(cbox, 1)
         self.detail_layout.addWidget(metrics)
 
-        # Screenshots Row (if available from Flathub AppStream)
+        # Interactive App Store Screenshot Gallery (Flathub, AppImageHub, GitHub README,
+        # Snapcraft, Official Homepage, or Web Preview fallback — click any screenshot to zoom!)
         img_urls = [item.icon_url] if item.icon_url else []
+        shot_url_set: set[str] = set()
         if item.screenshots:
+            shots_box = QFrame()
+            shots_box.setObjectName("DetailCard")
+            sbl = QVBoxLayout(shots_box)
+            sbl.setContentsMargins(18, 14, 18, 14)
+            sbl.setSpacing(10)
+
+            sc_hdr_row = QHBoxLayout()
             sc_hdr = QLabel("Preview Screenshots")
-            sc_hdr.setStyleSheet("font-size: 12pt; font-weight: 700; color: #f3e8ff;")
-            self.detail_layout.addWidget(sc_hdr)
-            sc_row = QHBoxLayout()
+            sc_hdr.setStyleSheet("font-size: 11.5pt; font-weight: 700; color: #f3e8ff; border: none; background: transparent;")
+            sc_hdr_row.addWidget(sc_hdr)
+            src_lbl_txt = str(item.extra.get("screenshots_source") or "").strip()
+            if src_lbl_txt:
+                src_pill = QLabel(src_lbl_txt)
+                src_pill.setStyleSheet(
+                    "background: #271f42; border: 1px solid #4c3a7a; color: #d8b4fe; "
+                    "border-radius: 8px; padding: 1px 8px; font-size: 7.8pt; font-weight: 600;"
+                )
+                sc_hdr_row.addWidget(src_pill)
+            sc_hdr_row.addStretch()
+            hint_lbl = QLabel("Click any screenshot to zoom")
+            hint_lbl.setStyleSheet("color: #7f849c; font-size: 8.2pt; border: none; background: transparent;")
+            sc_hdr_row.addWidget(hint_lbl)
+            sbl.addLayout(sc_hdr_row)
+
+            sc_scroll = QScrollArea()
+            sc_scroll.setWidgetResizable(True)
+            sc_scroll.setFrameShape(QFrame.Shape.NoFrame)
+            sc_scroll.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+            sc_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
+            sc_scroll.setFixedHeight(206)
+            sc_scroll.setStyleSheet("background: transparent; border: none;")
+
+            sc_strip = QWidget()
+            sc_strip.setStyleSheet("background: transparent;")
+            sc_row = QHBoxLayout(sc_strip)
+            sc_row.setContentsMargins(0, 0, 0, 4)
             sc_row.setSpacing(12)
-            for sc_url in item.screenshots[:3]:
-                slbl = QLabel("Loading preview…")
-                slbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
-                slbl.setFixedSize(290, 175)
-                slbl.setStyleSheet("background: #19172a; border: 1px solid #2e2a48; border-radius: 10px; color: #6c7086;")
+            for sc_url in item.screenshots[:5]:
+                slbl = ClickableScreenshotLabel(sc_url, width=310, height=188)
+                slbl.clicked_url.connect(self._open_screenshot_lightbox)
                 sc_row.addWidget(slbl)
                 self._detail_shot_labels[sc_url] = slbl
+                shot_url_set.add(sc_url)
                 img_urls.append(sc_url)
             sc_row.addStretch()
-            self.detail_layout.addLayout(sc_row)
+            sc_scroll.setWidget(sc_strip)
+            sbl.addWidget(sc_scroll)
+
+            self._detail_shots_box = shots_box
+            self.detail_layout.addWidget(shots_box)
+        elif not item.extra.get("detail_enriched"):
+            loading_box = QFrame()
+            loading_box.setObjectName("DetailCard")
+            lbl_l = QHBoxLayout(loading_box)
+            lbl_l.setContentsMargins(18, 12, 18, 12)
+            l_txt = QLabel("Searching Flathub, repository, website & web previews for app screenshots…")
+            l_txt.setStyleSheet("color: #9399b2; font-size: 9pt; font-style: italic; border: none; background: transparent;")
+            lbl_l.addWidget(l_txt)
+            self._detail_shots_box = loading_box
+            self.detail_layout.addWidget(loading_box)
 
         # Security & CVE Advisories Card (OSV.dev + CVSS v3.1 + Known Distro Issues!)
         sec_rep = item.extra.get("security_report")
@@ -2087,7 +2283,7 @@ class ChameleonMainWindow(QMainWindow):
         self.detail_layout.addStretch()
 
         if img_urls:
-            self._start_icon_fetch(img_urls)
+            self._start_icon_fetch(img_urls, screenshot_urls=shot_url_set)
 
     # ------------------------------------------------------------------
     # Page 3: Unified Updates
@@ -2272,6 +2468,11 @@ class ChameleonMainWindow(QMainWindow):
         self.chk_gh.toggled.connect(self._save_prefs)
         pl.addWidget(self.chk_gh)
 
+        self.chk_web_shots = QCheckBox("Source fallback app screenshots from web previews when missing from repo/Flathub")
+        self.chk_web_shots.setChecked(bool(self.cfg.get("fetch_web_screenshots", True)))
+        self.chk_web_shots.toggled.connect(self._save_prefs)
+        pl.addWidget(self.chk_web_shots)
+
         row_btns = QHBoxLayout()
         btn_ref_cat = QPushButton("Refresh AppImage Catalog Cache")
         btn_ref_cat.clicked.connect(self._refresh_appimage_catalogs)
@@ -2374,12 +2575,13 @@ class ChameleonMainWindow(QMainWindow):
         elif key == "help":
             self.stack.setCurrentIndex(6)
 
-    def _start_icon_fetch(self, urls: list[str]):
+    def _start_icon_fetch(self, urls: list[str], screenshot_urls: set[str] | None = None):
         uniq = [u for u in dict.fromkeys(urls) if u]
         if not uniq:
             return
-        w = ImageFetchWorker(uniq)
+        w = ImageFetchWorker(uniq, screenshot_urls=screenshot_urls)
         w.loaded.connect(self._on_image_loaded)
+        w.failed.connect(self._on_image_failed)
         self._track_worker(w)
         w.start()
 
@@ -2407,11 +2609,43 @@ class ChameleonMainWindow(QMainWindow):
             try:
                 lbl = self._detail_shot_labels[url]
                 pm = QPixmap(path)
-                if not pm.isNull():
-                    lbl.setPixmap(make_rounded_rect_pixmap(pm, 290, 175, 10))
-                    lbl.setText("")
+                if not pm.isNull() and pm.width() >= 120 and pm.height() >= 80:
+                    lbl.set_loaded_pixmap(path, pm)
+                    self._detail_shot_paths[url] = path
+                else:
+                    self._on_image_failed(url)
             except RuntimeError:
                 pass
+
+    def _on_image_failed(self, url: str):
+        if url in self._detail_shot_labels:
+            try:
+                lbl = self._detail_shot_labels[url]
+                lbl.hide()
+                # If every screenshot slot failed/hid, hide the empty gallery card cleanly
+                any_visible = any(not w.isHidden() for w in self._detail_shot_labels.values())
+                if not any_visible and self._detail_shots_box is not None:
+                    self._detail_shots_box.hide()
+            except RuntimeError:
+                pass
+
+    def _open_screenshot_lightbox(self, clicked_url: str):
+        if not self._current_detail_item or not self._detail_shot_paths:
+            return
+        ordered_urls = [u for u in self._current_detail_item.screenshots if u in self._detail_shot_paths]
+        if not ordered_urls:
+            ordered_urls = list(self._detail_shot_paths.keys())
+        paths = [self._detail_shot_paths[u] for u in ordered_urls]
+        start_idx = ordered_urls.index(clicked_url) if clicked_url in ordered_urls else 0
+        src_lbl = str(self._current_detail_item.extra.get("screenshots_source") or "")
+        dlg = ScreenshotLightboxDialog(
+            self._current_detail_item.name,
+            paths,
+            start_index=start_idx,
+            source_label=src_lbl,
+            parent=self,
+        )
+        dlg.exec()
 
     # ------------------------------------------------------------------
     # Preferences & Community Disclaimer
@@ -2421,6 +2655,7 @@ class ChameleonMainWindow(QMainWindow):
         self.cfg["include_appimagehub"] = self.chk_hub.isChecked()
         self.cfg["include_am_catalog"] = self.chk_am.isChecked()
         self.cfg["include_github_search"] = self.chk_gh.isChecked()
+        self.cfg["fetch_web_screenshots"] = self.chk_web_shots.isChecked()
         save_config(self.cfg)
 
     def _ensure_community_acknowledged(self) -> bool:

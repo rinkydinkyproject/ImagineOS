@@ -385,6 +385,7 @@ DEFAULT_CONFIG: dict[str, Any] = {
     "include_github_search": True,
     "include_am_catalog": True,
     "include_appimagehub": True,
+    "fetch_web_screenshots": True,
     "cache_ttl_hours": 24,
     "github_token": "",
 }

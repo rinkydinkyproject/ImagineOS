@@ -314,6 +314,21 @@ class TestChameleonUIHeadless(unittest.TestCase):
         rdlg = DependencyResolverDialog(vlc_native, fake_res, win)
         rdlg._apply()
         self.assertIsNotNone(rdlg.chosen_option)
+
+        # Verify screenshot filtering, magic-byte validation, and interactive lightbox
+        from chameleon import metadata
+        from chameleon.ui import ClickableScreenshotLabel, ScreenshotLightboxDialog
+
+        self.assertTrue(metadata._is_usable_screenshot_url("https://raw.githubusercontent.com/a/b/HEAD/docs/screenshot.png"))
+        self.assertFalse(metadata._is_usable_screenshot_url("https://img.shields.io/badge/build-passing-green.svg"))
+        self.assertFalse(metadata._is_usable_screenshot_url("https://github.com/octocat.png"))
+        self.assertFalse(metadata._is_usable_screenshot_url("https://i.ytimg.com/vi/abc/maxresdefault.jpg"))
+        self.assertEqual(metadata._detect_image_ext(b"\x89PNG\r\n\x1a\n" + b"\x00" * 24), ".png")
+        self.assertEqual(metadata._detect_image_ext(b"\xff\xd8\xff\xe0" + b"\x00" * 24), ".jpg")
+        self.assertEqual(metadata._detect_image_ext(b"<html><body>404 Not Found</body></html>"), "")
+
+        clbl = ClickableScreenshotLabel("https://example.org/shot.png")
+        self.assertEqual(clbl.url, "https://example.org/shot.png")
         win.close()
 
 

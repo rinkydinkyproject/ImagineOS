@@ -352,6 +352,13 @@ def load_appimagehub_catalog(ttl_hours: int = 24, force_refresh: bool = False) -
                 ic = str(icons[0]).strip().lstrip("/")
                 if ic:
                     icon_url = ic if ic.startswith("http") else f"https://appimage.github.io/database/{ic}"
+            raw_shots = it.get("screenshots") or []
+            shot_urls = []
+            if isinstance(raw_shots, list):
+                for sc in raw_shots[:5]:
+                    s_u = str(sc or "").strip().lstrip("/")
+                    if s_u:
+                        shot_urls.append(s_u if s_u.startswith("http") else f"https://appimage.github.io/database/{s_u}")
             compact.append(
                 {
                     "name": name,
@@ -359,6 +366,7 @@ def load_appimagehub_catalog(ttl_hours: int = 24, force_refresh: bool = False) -
                     "repo": gh_repo,
                     "homepage": homepage or f"https://github.com/{gh_repo}",
                     "icon": icon_url,
+                    "screenshots": shot_urls,
                     "categories": it.get("categories") or [],
                 }
             )
@@ -574,8 +582,13 @@ def search_appimages(
                     rating=4.5,
                     downloads_label="AppImageHub",
                     category=str(cats[0]) if isinstance(cats, list) and cats else "",
+                    screenshots=list(it.get("screenshots") or [])[:5],
                     arch=get_system_arch(),
-                    extra={"appimage_slug": installed_repos.get(rkey, ""), "repo": it["repo"]},
+                    extra={
+                        "appimage_slug": installed_repos.get(rkey, ""),
+                        "repo": it["repo"],
+                        "screenshots": list(it.get("screenshots") or [])[:5],
+                    },
                 )
             )
 

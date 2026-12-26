@@ -52,6 +52,7 @@ from .distro_backends import (
     search_slackpkg,
 )
 from .metadata import (
+    fetch_app_screenshots,
     fetch_flathub_app_detail,
     fetch_flathub_collection,
     format_compact_number,
@@ -68,6 +69,7 @@ from .models import (
     get_distro_info,
     get_system_arch,
     is_immutable_system,
+    load_config,
 )
 from .security_cve import fetch_security_for_item, fetch_security_report
 
@@ -1685,6 +1687,7 @@ def enrich_item_detail(item: AppItem) -> AppItem:
                 item.description = det["description"]
             if det.get("screenshots"):
                 item.screenshots = det["screenshots"]
+                item.extra["screenshots_source"] = "Flathub AppStream"
             if det.get("developer") and not item.developer:
                 item.developer = det["developer"]
             if det.get("license") and not item.license_name:
@@ -1717,6 +1720,20 @@ def enrich_item_detail(item: AppItem) -> AppItem:
 
     if not item.description and item.source_type in ("rpm", "pacman", "aur", "apt", "dnf"):
         item.description = get_native_pkg_details(item) or item.summary
+
+    # Multi-tier screenshot sourcing for ALL apps (Flathub -> AppImageHub -> GitHub README
+    # -> Snapcraft -> Official Homepage -> Web Preview fallback)
+    if not item.screenshots:
+        try:
+            allow_web = bool(load_config().get("fetch_web_screenshots", True))
+            shots, src_label = fetch_app_screenshots(item, allow_web_fallback=allow_web, max_shots=5)
+            if shots:
+                item.screenshots = shots
+                if src_label:
+                    item.extra["screenshots_source"] = src_label
+        except Exception:
+            pass
+    item.extra["detail_enriched"] = True
     return item
 
 
