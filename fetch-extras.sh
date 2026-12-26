@@ -234,14 +234,14 @@ GPG_CACHE="${CACHE_DIR}/gpg-keys"
 mkdir -p "$GPG_CACHE"
 declare -A REPO_GPG_KEYS=(
     # Core Slowroll + Base 3rd-party
-    ["slowroll-oss.key"]="http://download.opensuse.org/slowroll/repo/oss/repodata/repomd.xml.key"
-    ["slowroll-update.key"]="http://download.opensuse.org/update/slowroll/repo/oss/repodata/repomd.xml.key"
+    ["slowroll-oss.key"]="https://download.opensuse.org/slowroll/repo/oss/repodata/repomd.xml.key"
+    ["slowroll-update.key"]="https://download.opensuse.org/update/slowroll/repo/oss/repodata/repomd.xml.key"
     ["packman.key"]="https://ftp.gwdg.de/pub/linux/misc/packman/suse/openSUSE_Slowroll/repodata/repomd.xml.key"
     ["games-tools.key"]="https://download.opensuse.org/repositories/games:/tools/openSUSE_Slowroll/repodata/repomd.xml.key"
     ["games.key"]="https://download.opensuse.org/repositories/games/openSUSE_Slowroll/repodata/repomd.xml.key"
     ["emulators.key"]="https://download.opensuse.org/repositories/Emulators/openSUSE_Slowroll/repodata/repomd.xml.key"
     ["multimedia-apps.key"]="https://download.opensuse.org/repositories/multimedia:/apps/openSUSE_Slowroll/repodata/repomd.xml.key"
-    ["openh264.key"]="http://codecs.opensuse.org/openh264/openSUSE_Tumbleweed/repodata/repomd.xml.key"
+    ["openh264.key"]="https://codecs.opensuse.org/openh264/openSUSE_Tumbleweed/repodata/repomd.xml.key"
     ["librewolf.key"]="https://rpm.librewolf.net/pubkey.gpg"
 
     # Tier 1: Native Slowroll OBS + Hardware & Standalone Vendor

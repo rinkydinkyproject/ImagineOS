@@ -208,6 +208,32 @@ class TestKDEAndAppDataMigrator(unittest.TestCase):
             self.assertTrue(ok_u)
             self.assertIn("ImagineOSPurple", (new_home / ".config/kdeglobals").read_text(encoding="utf-8"))
 
+    def test_tar_containment_blocks_escape_paths(self):
+        import io
+        import tarfile
+
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            home = root / "home_target"
+            home.mkdir()
+            bundle = root / "crafted.tar.gz"
+            with tarfile.open(bundle, "w:gz") as tf:
+                mf = json.dumps({"source_home": "/home/old"}).encode()
+                ti_m = tarfile.TarInfo("manifest.json")
+                ti_m.size = len(mf)
+                tf.addfile(ti_m, io.BytesIO(mf))
+
+                evil = b"pwned"
+                ti_e = tarfile.TarInfo("appdata//tmp/should-not-escape")
+                ti_e.size = len(evil)
+                tf.addfile(ti_e, io.BytesIO(evil))
+
+            kde_app_migrator.import_migration_bundle(
+                bundle, target_home=home, run_restorecon=False
+            )
+            self.assertFalse(Path("/tmp/should-not-escape").exists())
+            self.assertTrue((home / "tmp" / "should-not-escape").is_file())
+
     def test_qt6_migration_gui_headless(self):
         from PyQt6.QtWidgets import QApplication
         from imagineos_migrate.gui import MigrationMainWindow

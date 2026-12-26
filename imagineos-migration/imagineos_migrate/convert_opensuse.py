@@ -36,22 +36,22 @@ IMAGINEOS_GPG_URL = "https://rinkydinkyproject.github.io/imagineos-repo/imagineo
 SLOWROLL_BASE_REPOS = {
     "imagineos-slowroll-oss": (
         "openSUSE Slowroll OSS",
-        "http://download.opensuse.org/slowroll/repo/oss/",
+        "https://download.opensuse.org/slowroll/repo/oss/",
         99,
     ),
     "imagineos-slowroll-non-oss": (
         "openSUSE Slowroll Non-OSS",
-        "http://download.opensuse.org/slowroll/repo/non-oss/",
+        "https://download.opensuse.org/slowroll/repo/non-oss/",
         99,
     ),
     "imagineos-slowroll-update": (
         "openSUSE Slowroll Updates",
-        "http://download.opensuse.org/update/slowroll/repo/oss/",
+        "https://download.opensuse.org/update/slowroll/repo/oss/",
         80,
     ),
     "imagineos-slowroll-h264": (
         "Open H.264 Codec (openSUSE)",
-        "http://codecs.opensuse.org/openh264/openSUSE_Tumbleweed/",
+        "https://codecs.opensuse.org/openh264/openSUSE_Tumbleweed/",
         99,
     ),
 }
@@ -574,10 +574,10 @@ add_or_refresh_repo() {{
 }}
 
 add_or_refresh_repo "imagineos-repo" "ImagineOS Official Repository" "{IMAGINEOS_REPO_URL}" 70
-add_or_refresh_repo "imagineos-slowroll-oss" "openSUSE Slowroll OSS" "http://download.opensuse.org/slowroll/repo/oss/" 99
-add_or_refresh_repo "imagineos-slowroll-non-oss" "openSUSE Slowroll Non-OSS" "http://download.opensuse.org/slowroll/repo/non-oss/" 99
-add_or_refresh_repo "imagineos-slowroll-update" "openSUSE Slowroll Updates" "http://download.opensuse.org/update/slowroll/repo/oss/" 80
-add_or_refresh_repo "imagineos-slowroll-h264" "Open H.264 Codec (openSUSE)" "http://codecs.opensuse.org/openh264/openSUSE_Tumbleweed/" 99
+add_or_refresh_repo "imagineos-slowroll-oss" "openSUSE Slowroll OSS" "https://download.opensuse.org/slowroll/repo/oss/" 99
+add_or_refresh_repo "imagineos-slowroll-non-oss" "openSUSE Slowroll Non-OSS" "https://download.opensuse.org/slowroll/repo/non-oss/" 99
+add_or_refresh_repo "imagineos-slowroll-update" "openSUSE Slowroll Updates" "https://download.opensuse.org/update/slowroll/repo/oss/" 80
+add_or_refresh_repo "imagineos-slowroll-h264" "Open H.264 Codec (openSUSE)" "https://codecs.opensuse.org/openh264/openSUSE_Tumbleweed/" 99
 
 echo "PROGRESS:32:Refreshing repository metadata..."
 zypper --non-interactive --gpg-auto-import-keys refresh
@@ -662,10 +662,14 @@ def execute_opensuse_conversion(
                 log_cb(f"  • {st}")
         return True, "Dry-run completed — system was not modified."
 
-    tmp_script = Path(f"/tmp/imagineos-convert-{os.getpid()}.sh")
+    import tempfile
+    tmp_dir = Path(tempfile.mkdtemp(prefix="imagineos-convert-priv-"))
+    os.chmod(tmp_dir, 0o700)
+    tmp_script = tmp_dir / "convert.sh"
     try:
-        tmp_script.write_text(script_txt, encoding="utf-8")
-        tmp_script.chmod(0o700)
+        fd = os.open(str(tmp_script), os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o700)
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            fh.write(script_txt)
         cmd = ["bash", str(tmp_script)] if os.geteuid() == 0 else (
             ["pkexec", "bash", str(tmp_script)] if shutil.which("pkexec") else ["sudo", "bash", str(tmp_script)]
         )
@@ -686,7 +690,4 @@ def execute_opensuse_conversion(
             return True, f"Conversion to ImagineOS ({plan.target_edition}) succeeded! Reboot to finish."
         return False, f"Conversion exited with code {rc}. Check logs (backup at {plan.backup_dir})."
     finally:
-        try:
-            tmp_script.unlink(missing_ok=True)
-        except OSError:
-            pass
+        shutil.rmtree(tmp_dir, ignore_errors=True)

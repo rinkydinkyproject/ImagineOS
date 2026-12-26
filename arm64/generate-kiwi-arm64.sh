@@ -489,19 +489,19 @@ if [[ -x /usr/sbin/imagineos-setup-flatpaks.sh ]]; then
     /usr/sbin/imagineos-setup-flatpaks.sh || true
 fi
 
-# 3. Enable core services
+# 3. Enable core services (match x86_64 security defaults: sshd, rustdesk & tailscaled stay off until user enables)
 systemctl set-default graphical.target
-systemctl enable NetworkManager.service firewalld.service systemd-resolved.service cockpit.socket tailscaled.service ananicy-cpp.service imagineos-boot-optimizer.service imagineos-repo-refresh.timer 2>/dev/null || true
-systemctl disable rustdesk.service 2>/dev/null || true
+systemctl enable NetworkManager.service firewalld.service systemd-resolved.service cockpit.socket ananicy-cpp.service imagineos-boot-optimizer.service imagineos-repo-refresh.timer 2>/dev/null || true
+systemctl disable sshd.service rustdesk.service tailscaled.service 2>/dev/null || true
 systemctl mask NetworkManager-wait-online.service 2>/dev/null || true
 
 # 4. Refresh desktop & icon caches
 update-desktop-database /usr/share/applications 2>/dev/null || true
 gtk-update-icon-cache -f /usr/share/icons/hicolor 2>/dev/null || true
 
-# 5. Live user sudo & home permissions
-echo "imagineos ALL=(ALL) NOPASSWD: ALL" > /etc/sudoers.d/99-imagineos-live
-chmod 440 /etc/sudoers.d/99-imagineos-live
+# 5. Live user sudo & home permissions (removed post-install by Calamares shellprocess@cleanup_live)
+echo "imagineos ALL=(ALL) NOPASSWD: ALL" > /etc/sudoers.d/live-user
+chmod 440 /etc/sudoers.d/live-user
 cp -a /etc/skel/. /home/imagineos/ 2>/dev/null || true
 chown -R imagineos:users /home/imagineos 2>/dev/null || true
 

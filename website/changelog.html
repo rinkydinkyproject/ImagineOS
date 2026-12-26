@@ -7,6 +7,8 @@
 	<head>
 		<title>Changelog — ImagineOS</title>
 		<meta charset="utf-8" />
+		<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https:; font-src 'self' data:; connect-src 'self'; base-uri 'self'; object-src 'none'" />
+		<meta name="referrer" content="strict-origin-when-cross-origin" />
 		<meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=no" />
 		<meta name="description" content="Detailed ImagineOS release changelog and easy-to-read highlight changes for every build." />
 		<link rel="icon" type="image/png" href="images/logo.png" />
@@ -94,6 +96,11 @@
 					return map[t] || t;
 				}
 
+				function safeUrl(u) {
+					const s = String(u || "").trim();
+					return /^https?:\/\//i.test(s) ? s : "";
+				}
+
 				function render() {
 					if (!releases.length) {
 						container.innerHTML = "<p>No changelog entries found yet. View commits on <a href='https://github.com/rinkydinkyproject/ImagineOS/commits/main' target='_blank' rel='noopener'>GitHub</a>.</p>";
@@ -103,8 +110,10 @@
 						const items = (rel.highlights || []).filter(h => activeFilter === "all" || h.tag === activeFilter);
 						if (activeFilter !== "all" && items.length === 0) return "";
 						const links = [];
-						if (rel.archive_url) links.push(`<a class="button small primary" href="${esc(rel.archive_url)}" target="_blank" rel="noopener">Archive.org ISOs</a>`);
-						if (rel.release_url) links.push(`<a class="button small" href="${esc(rel.release_url)}" target="_blank" rel="noopener">GitHub Release</a>`);
+						const archUrl = safeUrl(rel.archive_url);
+						const relUrl = safeUrl(rel.release_url);
+						if (archUrl) links.push(`<a class="button small primary" href="${esc(archUrl)}" target="_blank" rel="noopener">Archive.org ISOs</a>`);
+						if (relUrl) links.push(`<a class="button small" href="${esc(relUrl)}" target="_blank" rel="noopener">GitHub Release</a>`);
 						const detailsHtml = (rel.details && rel.details.length) ? `
 							<details class="cl-details"${idx === 0 ? "" : ""}>
 								<summary>View detailed technical notes (${rel.details.length} items)</summary>

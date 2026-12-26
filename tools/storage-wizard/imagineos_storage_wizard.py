@@ -20,6 +20,7 @@ import re
 import shutil
 import subprocess
 import sys
+import tempfile
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable
@@ -403,10 +404,13 @@ def execute_storage_plan(
     if confirmation_token.strip() != "ERASE":
         return False, "Confirmation failed: you must type ERASE exactly to confirm permanent data loss."
 
-    script_p = Path(f"/tmp/imagineos-storage-wizard-{os.getpid()}.sh")
+    tmp_dir = Path(tempfile.mkdtemp(prefix="imagineos-storage-priv-"))
+    os.chmod(tmp_dir, 0o700)
+    script_p = tmp_dir / "apply-storage.sh"
     try:
-        script_p.write_text("#!/usr/bin/env bash\n" + "\n".join(plan.commands) + "\n", encoding="utf-8")
-        script_p.chmod(0o700)
+        fd = os.open(str(script_p), os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o700)
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            fh.write("#!/usr/bin/env bash\n" + "\n".join(plan.commands) + "\n")
         cmd = ["bash", str(script_p)] if os.geteuid() == 0 else (
             ["pkexec", "bash", str(script_p)] if shutil.which("pkexec") else ["sudo", "bash", str(script_p)]
         )
@@ -420,10 +424,7 @@ def execute_storage_plan(
             return True, "Storage layout created successfully!"
         return False, f"Storage setup failed with exit code {rc}."
     finally:
-        try:
-            script_p.unlink(missing_ok=True)
-        except OSError:
-            pass
+        shutil.rmtree(tmp_dir, ignore_errors=True)
 
 
 # ==============================================================================

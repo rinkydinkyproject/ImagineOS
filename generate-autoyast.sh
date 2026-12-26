@@ -305,6 +305,7 @@ exec > /var/log/imagineos-install.log 2>&1
 set -ux
 
 STAGE_DIR="/var/tmp/imagineos-stage"
+trap 'rm -rf "\${STAGE_DIR}"' EXIT
 
 # 1. Apply full ${DISTRO_NAME} ${DISTRO_VERSION} branding overlay to target system
 if [ -f "\${STAGE_DIR}/branding-overlay.tar.gz" ]; then
@@ -344,6 +345,7 @@ if [ -s "\${STAGE_DIR}/imagineos_username" ]; then
         PW_HASH="\$(openssl passwd -6 -stdin < "\${STAGE_DIR}/imagineos_password")"
         printf '%s:%s\nroot:%s\n' "\$NEW_USER" "\$PW_HASH" "\$PW_HASH" | chpasswd -e || true
         unset PW_HASH
+        rm -f "\${STAGE_DIR}/imagineos_password"
         set -x
     fi
 fi

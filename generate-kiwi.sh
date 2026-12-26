@@ -57,28 +57,28 @@ priority=75
 [slowroll-oss]
 enabled=1
 autorefresh=1
-baseurl=http://download.opensuse.org/slowroll/repo/oss/
+baseurl=https://download.opensuse.org/slowroll/repo/oss/
 gpgcheck=0
 priority=99
 
 [slowroll-non-oss]
 enabled=1
 autorefresh=1
-baseurl=http://download.opensuse.org/slowroll/repo/non-oss/
+baseurl=https://download.opensuse.org/slowroll/repo/non-oss/
 gpgcheck=0
 priority=99
 
 [slowroll-update]
 enabled=1
 autorefresh=1
-baseurl=http://download.opensuse.org/update/slowroll/repo/oss/
+baseurl=https://download.opensuse.org/update/slowroll/repo/oss/
 gpgcheck=0
 priority=80
 
 [openh264]
 enabled=1
 autorefresh=1
-baseurl=http://codecs.opensuse.org/openh264/openSUSE_Tumbleweed/
+baseurl=https://codecs.opensuse.org/openh264/openSUSE_Tumbleweed/
 gpgcheck=0
 priority=90
 
@@ -176,20 +176,20 @@ cat <<XML_EOF > "${KIWI_DIR}/config.xml"
 
     <!-- 1. Official openSUSE Slowroll Repositories -->
     <repository type="rpm-md" alias="slowroll-oss" imageinclude="true" priority="99">
-        <source path="http://download.opensuse.org/slowroll/repo/oss/"/>
+        <source path="https://download.opensuse.org/slowroll/repo/oss/"/>
     </repository>
     <repository type="rpm-md" alias="slowroll-non-oss" imageinclude="true" priority="99">
-        <source path="http://download.opensuse.org/slowroll/repo/non-oss/"/>
+        <source path="https://download.opensuse.org/slowroll/repo/non-oss/"/>
     </repository>
     <repository type="rpm-md" alias="slowroll-update" imageinclude="true" priority="${KIWI_SLOWROLL_UPDATE_PRIO}">
-        <source path="http://download.opensuse.org/update/slowroll/repo/oss/"/>
+        <source path="https://download.opensuse.org/update/slowroll/repo/oss/"/>
     </repository>
 
     <!-- 2. Packman Essentials intentionally excluded from ISO image (offered on-demand via first-boot Media Codecs prompt) -->
 
     <!-- 3. OpenH264 (90) & Slowroll Community/OBS Repos (105 so core Slowroll libraries always take precedence) -->
     <repository type="rpm-md" alias="openh264" imageinclude="true" priority="90">
-        <source path="http://codecs.opensuse.org/openh264/openSUSE_Tumbleweed/"/>
+        <source path="https://codecs.opensuse.org/openh264/openSUSE_Tumbleweed/"/>
     </repository>
     <repository type="rpm-md" alias="games-tools" imageinclude="true" priority="105">
         <source path="https://download.opensuse.org/repositories/games:/tools/openSUSE_Slowroll/"/>

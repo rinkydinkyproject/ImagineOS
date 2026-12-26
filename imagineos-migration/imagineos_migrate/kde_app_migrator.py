@@ -969,25 +969,33 @@ def inspect_migration_bundle(bundle_path: Path) -> dict[str, Any]:
 def _safe_extract_member(tf: tarfile.TarFile, member: tarfile.TarInfo, dest_file: Path, old_home: str, new_home: str, sanitize_kde: bool = False) -> bool:
     if not member.isfile():
         return False
-    dest_file.parent.mkdir(parents=True, exist_ok=True)
+    # Enforce strict containment inside target home directory (blocks leading-slash & symlink escapes)
+    try:
+        home_resolved = Path(new_home).resolve()
+        dest_resolved = dest_file.resolve()
+        if not dest_resolved.is_relative_to(home_resolved):
+            return False
+    except Exception:
+        return False
+    dest_resolved.parent.mkdir(parents=True, exist_ok=True)
     fobj = tf.extractfile(member)
     if fobj is None:
         return False
     raw = fobj.read()
     # Rewrite hardcoded /home/<old_user>/ paths inside text configs & desktop files
-    if sanitize_kde or dest_file.suffix in (".desktop", ".xbel", ".rc", ".conf", ".profile") or dest_file.name.endswith("rc"):
+    if sanitize_kde or dest_resolved.suffix in (".desktop", ".xbel", ".rc", ".conf", ".profile") or dest_resolved.name.endswith("rc"):
         try:
             txt = raw.decode("utf-8")
             if sanitize_kde:
-                txt = sanitize_kde_config_content(dest_file.name, txt, old_home, new_home)
+                txt = sanitize_kde_config_content(dest_resolved.name, txt, old_home, new_home)
             else:
                 txt = rewrite_home_paths_in_text(txt, old_home, new_home)
             raw = txt.encode("utf-8")
         except UnicodeDecodeError:
             pass
-    dest_file.write_bytes(raw)
+    dest_resolved.write_bytes(raw)
     try:
-        dest_file.chmod(member.mode & 0o777 or 0o644)
+        dest_resolved.chmod(member.mode & 0o777 or 0o644)
     except OSError:
         pass
     return True
@@ -1074,33 +1082,33 @@ def import_migration_bundle(
                 continue
 
             if import_kde and name.startswith("kde/config/"):
-                rel = name[len("kde/config/"):]
-                if _safe_extract_member(tf, member, home / ".config" / rel, old_home, new_home, sanitize_kde=True):
+                rel = name[len("kde/config/"):].lstrip("/")
+                if rel and _safe_extract_member(tf, member, home / ".config" / rel, old_home, new_home, sanitize_kde=True):
                     restored["kde"] += 1
             elif import_kde and name.startswith("kde/share/"):
-                rel = name[len("kde/share/"):]
-                if _safe_extract_member(tf, member, home / ".local" / "share" / rel, old_home, new_home, sanitize_kde=True):
+                rel = name[len("kde/share/"):].lstrip("/")
+                if rel and _safe_extract_member(tf, member, home / ".local" / "share" / rel, old_home, new_home, sanitize_kde=True):
                     restored["kde"] += 1
             elif import_native_app_data and name.startswith("appdata/"):
-                rel = name[len("appdata/"):]
-                if _safe_extract_member(tf, member, home / rel, old_home, new_home, sanitize_kde=False):
+                rel = name[len("appdata/"):].lstrip("/")
+                if rel and _safe_extract_member(tf, member, home / rel, old_home, new_home, sanitize_kde=False):
                     restored["native_data"] += 1
             elif import_flatpak_data and name.startswith("flatpak_data/"):
-                rel = name[len("flatpak_data/"):]
-                if _safe_extract_member(tf, member, home / ".var" / "app" / rel, old_home, new_home, sanitize_kde=False):
+                rel = name[len("flatpak_data/"):].lstrip("/")
+                if rel and _safe_extract_member(tf, member, home / ".var" / "app" / rel, old_home, new_home, sanitize_kde=False):
                     restored["flatpak_data"] += 1
             elif import_appimages and name.startswith("appimages/"):
                 if name == "appimages/appimages.json":
                     if _safe_extract_member(tf, member, home / ".config" / "imagineos" / "appimages.json", old_home, new_home):
                         restored["appimages"] += 1
                 elif name.startswith("appimages/desktop/"):
-                    rel = name[len("appimages/desktop/"):]
-                    if _safe_extract_member(tf, member, home / ".local" / "share" / "applications" / rel, old_home, new_home):
+                    rel = name[len("appimages/desktop/"):].lstrip("/")
+                    if rel and _safe_extract_member(tf, member, home / ".local" / "share" / "applications" / rel, old_home, new_home):
                         restored["appimages"] += 1
                 elif name.startswith("appimages/bin/"):
-                    rel = name[len("appimages/bin/"):]
+                    rel = name[len("appimages/bin/"):].lstrip("/")
                     dst_ai = home / "Applications" / rel
-                    if _safe_extract_member(tf, member, dst_ai, old_home, new_home):
+                    if rel and _safe_extract_member(tf, member, dst_ai, old_home, new_home):
                         try:
                             dst_ai.chmod(0o755)
                         except OSError:

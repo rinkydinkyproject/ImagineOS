@@ -52,9 +52,9 @@ echo "[*] Resolving missing packages & transitive dependencies against Slowroll 
 ZYP="sudo zypper --root ${SOLVE_ROOT} --non-interactive --gpg-auto-import-keys --pkg-cache-dir ${PKG_CACHE}"
 
 $ZYP ar --priority 99 --no-gpgcheck "dir://${DVD_MNT}" dvd-local
-$ZYP ar --priority 99 "http://download.opensuse.org/slowroll/repo/oss/" slowroll-oss
-$ZYP ar --priority 99 "http://download.opensuse.org/slowroll/repo/non-oss/" slowroll-non-oss
-$ZYP ar --priority 80 "http://download.opensuse.org/update/slowroll/repo/oss/" slowroll-update
+$ZYP ar --priority 99 "https://download.opensuse.org/slowroll/repo/oss/" slowroll-oss
+$ZYP ar --priority 99 "https://download.opensuse.org/slowroll/repo/non-oss/" slowroll-non-oss
+$ZYP ar --priority 80 "https://download.opensuse.org/update/slowroll/repo/oss/" slowroll-update
 # Packman Essentials intentionally excluded from ISO payload (offered on-demand via first-boot Media Codecs prompt)
 $ZYP ar --priority 105 "https://download.opensuse.org/repositories/games:/tools/openSUSE_Slowroll/" games-tools
 $ZYP ar --priority 75 --no-gpgcheck "https://rinkydinkyproject.github.io/imagineos-repo/" imagineos

@@ -1071,9 +1071,10 @@ cat <<'APPLY_UPD_EOF' > "${OVERLAY_DIR}/usr/sbin/imagineos-update-github-apps.sh
 """ImagineOS Upstream GitHub App Updater (Euro-Office, Helium, ArtCraft, AM-GUI, BentoPDF).
 
 Checks GitHub Releases for large (>100 MB) bundled ImagineOS applications that live
-outside openSUSE repos, and updates them cleanly on both Rolling and Immutable
-(x86_64 and aarch64) during `imos update`, `imos update-apps`, and System Updater.
+outside openSUSE repos, verifies SHA-256 digests & archive path containment, and
+updates them cleanly on both Rolling and Immutable (x86_64 and aarch64).
 """
+import hashlib
 import json
 import os
 import platform
@@ -1081,8 +1082,10 @@ import re
 import shutil
 import subprocess
 import sys
+import tarfile
 import tempfile
 import urllib.request
+import zipfile
 from pathlib import Path
 
 STATE_FILE = Path("/var/lib/imagineos/github-apps.json")
@@ -1180,18 +1183,127 @@ def get_installed_ver(app: dict, state: dict) -> str:
 
 
 def fetch_latest(repo: str, regex: str):
+    """Return (tag, asset_name, asset_url, expected_sha256, sums_url) from GitHub Releases."""
     req = urllib.request.Request(
         f"https://api.github.com/repos/{repo}/releases/latest",
-        headers={"User-Agent": "ImagineOS-Updater/1.0"},
+        headers={"User-Agent": "ImagineOS-Updater/1.1", "Accept": "application/vnd.github+json"},
     )
-    with urllib.request.urlopen(req, timeout=12) as resp:
+    with urllib.request.urlopen(req, timeout=15) as resp:
         d = json.loads(resp.read().decode("utf-8"))
     tag = norm_ver(d.get("tag_name") or "")
     rx = re.compile(regex)
-    for a in d.get("assets", []):
+    assets = d.get("assets", []) or []
+    sums_url = ""
+    for a in assets:
+        an = (a.get("name") or "").lower()
+        if an in ("sha256sums", "sha256sums.txt", "checksums.txt") or an.endswith(".sha256"):
+            sums_url = a.get("browser_download_url") or ""
+            break
+    for a in assets:
         if rx.search(a.get("name", "")):
-            return tag, a["name"], a["browser_download_url"]
-    return tag, "", ""
+            digest = str(a.get("digest") or "")
+            sha256 = digest.split(":", 1)[1].lower() if digest.lower().startswith("sha256:") else ""
+            return tag, a["name"], a["browser_download_url"], sha256, sums_url
+    return tag, "", "", "", ""
+
+
+def _sha256_file(path: Path) -> str:
+    h = hashlib.sha256()
+    with open(path, "rb") as fh:
+        for chunk in iter(lambda: fh.read(65536), b""):
+            h.update(chunk)
+    return h.hexdigest().lower()
+
+
+def _verify_download_sha256(dl: Path, fname: str, expected_sha256: str, sums_url: str) -> bool:
+    exp = (expected_sha256 or "").strip().lower()
+    if not exp and sums_url:
+        try:
+            req = urllib.request.Request(sums_url, headers={"User-Agent": "ImagineOS-Updater/1.1"})
+            with urllib.request.urlopen(req, timeout=12) as resp:
+                txt = resp.read().decode("utf-8", errors="replace")
+            for ln in txt.splitlines():
+                m = re.match(r"^\s*([a-fA-F0-9]{64})\s+\*?(.+?)\s*$", ln)
+                if m and os.path.basename(m.group(2).strip()) == fname:
+                    exp = m.group(1).lower()
+                    break
+        except Exception:
+            pass
+    if not exp:
+        print(f"[!] Warning: upstream release for {fname} did not publish a SHA-256 digest; verifying HTTPS download only.", flush=True)
+        return True
+    actual = _sha256_file(dl)
+    if actual != exp:
+        print(f"[!] SHA-256 MISMATCH for {fname}: expected {exp[:16]}..., got {actual[:16]}... — aborting!", flush=True)
+        return False
+    print(f"[+] Verified SHA-256 for {fname} ({actual[:16]}...)", flush=True)
+    return True
+
+
+def _safe_extract_tar(archive: Path, dest_dir: Path, strip_top: bool = True) -> bool:
+    dest_resolved = dest_dir.resolve()
+    with tarfile.open(archive, "r:*") as tf:
+        for member in tf.getmembers():
+            raw_parts = [p for p in Path(member.name).parts if p not in ("", ".")]
+            if strip_top:
+                raw_parts = raw_parts[1:]
+            if not raw_parts:
+                continue
+            if any(p == ".." or p.startswith("/") for p in raw_parts):
+                print(f"[!] Refusing suspicious tar member path: {member.name}", flush=True)
+                return False
+            if member.isdev() or member.isfifo():
+                continue
+            target = (dest_resolved / Path(*raw_parts)).resolve()
+            if not target.is_relative_to(dest_resolved):
+                print(f"[!] Tar path escape blocked: {member.name}", flush=True)
+                return False
+            if member.isdir():
+                target.mkdir(parents=True, exist_ok=True)
+            elif member.issym():
+                # Only allow relative symlinks that stay inside dest_resolved
+                link_t = Path(member.linkname)
+                if link_t.is_absolute() or not (target.parent / link_t).resolve().is_relative_to(dest_resolved):
+                    print(f"[!] Refusing unsafe symlink in tar: {member.name} -> {member.linkname}", flush=True)
+                    return False
+                target.parent.mkdir(parents=True, exist_ok=True)
+                if target.exists() or target.is_symlink():
+                    target.unlink()
+                os.symlink(member.linkname, target)
+            elif member.isfile():
+                target.parent.mkdir(parents=True, exist_ok=True)
+                src = tf.extractfile(member)
+                if src is not None:
+                    with open(target, "wb") as out:
+                        shutil.copyfileobj(src, out)
+                    os.chmod(target, (member.mode & 0o777) or 0o644)
+    return True
+
+
+def _safe_extract_zip(archive: Path, dest_dir: Path) -> bool:
+    dest_resolved = dest_dir.resolve()
+    with zipfile.ZipFile(archive, "r") as zf:
+        for info in zf.infolist():
+            # Reject symlinks encoded in Unix external_attr
+            if (info.external_attr >> 16) & 0o120000 == 0o120000:
+                print(f"[!] Refusing symlink in zip: {info.filename}", flush=True)
+                return False
+            rel = info.filename.lstrip("/")
+            parts = [p for p in Path(rel).parts if p not in ("", ".")]
+            if not parts or any(p == ".." for p in parts):
+                print(f"[!] Refusing unsafe zip member path: {info.filename}", flush=True)
+                return False
+            target = (dest_resolved / Path(*parts)).resolve()
+            if not target.is_relative_to(dest_resolved):
+                print(f"[!] Zip path escape blocked: {info.filename}", flush=True)
+                return False
+            if info.is_dir():
+                target.mkdir(parents=True, exist_ok=True)
+            else:
+                target.parent.mkdir(parents=True, exist_ok=True)
+                with zf.open(info, "r") as src, open(target, "wb") as out:
+                    shutil.copyfileobj(src, out)
+    return True
 
 
 def run_cmd(cmd: list[str], immutable: bool) -> int:
@@ -1200,17 +1312,49 @@ def run_cmd(cmd: list[str], immutable: bool) -> int:
     return subprocess.call(cmd)
 
 
-def apply_update(app: dict, ver: str, fname: str, url: str, immutable: bool) -> bool:
+def _atomic_swap_dir(stage: Path, dest_str: str, immutable: bool) -> int:
+    if immutable and shutil.which("transactional-update"):
+        return run_cmd(
+            [
+                "python3",
+                "-c",
+                "import shutil, sys; from pathlib import Path; "
+                "s, d = Path(sys.argv[1]), Path(sys.argv[2]); n = Path(str(d) + '.new'); "
+                "shutil.rmtree(n, ignore_errors=True); shutil.copytree(s, n, symlinks=True); "
+                "shutil.rmtree(d, ignore_errors=True); n.rename(d)",
+                str(stage),
+                dest_str,
+            ],
+            True,
+        )
+    dest = Path(dest_str)
+    new_d = Path(f"{dest_str}.new")
+    shutil.rmtree(new_d, ignore_errors=True)
+    shutil.copytree(stage, new_d, symlinks=True)
+    shutil.rmtree(dest, ignore_errors=True)
+    new_d.rename(dest)
+    return 0
+
+
+def apply_update(app: dict, ver: str, fname: str, url: str, expected_sha256: str, sums_url: str, immutable: bool) -> bool:
     print(f"[*] Updating {app['name']} -> {ver} ({fname})...", flush=True)
     with tempfile.TemporaryDirectory(prefix="imagineos-ghapp-") as td:
-        dl = Path(td) / fname
-        rc = subprocess.call(["curl", "-fLsS", "--retry", "3", "-o", str(dl), url])
+        safe_fname = os.path.basename(fname)
+        dl = Path(td) / safe_fname
+        rc = subprocess.call(["curl", "-fLsS", "--proto", "=https", "--tlsv1.2", "--retry", "3", "-o", str(dl), url])
         if rc != 0 or not dl.exists() or dl.stat().st_size == 0:
             print(f"[!] Download failed for {app['name']}", flush=True)
             return False
 
+        if not _verify_download_sha256(dl, safe_fname, expected_sha256, sums_url):
+            return False
+
         kind = app["kind"]
         if kind == "rpm":
+            # Verify RPM payload digest integrity before installing
+            if subprocess.call(["rpm", "-K", "--nosignature", str(dl)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL) != 0:
+                print(f"[!] RPM digest integrity check failed for {safe_fname}", flush=True)
+                return False
             rc = run_cmd(["rpm", "-Uvh", "--nodeps", "--nosignature", str(dl)], immutable)
             if rc == 0 and Path("/usr/sbin/imagineos-theme-euro-office.sh").exists():
                 subprocess.call(["/usr/sbin/imagineos-theme-euro-office.sh"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
@@ -1223,18 +1367,16 @@ def apply_update(app: dict, ver: str, fname: str, url: str, immutable: bool) -> 
             dest = app["dest"]
             stage = Path(td) / "stage"
             stage.mkdir()
-            if subprocess.call(["tar", "-xJf", str(dl), "--strip-components=1", "-C", str(stage)]) != 0:
+            if not _safe_extract_tar(dl, stage, strip_top=True):
                 return False
-            rc = run_cmd(["bash", "-c", f'rm -rf "{dest}.new" && cp -a "{stage}" "{dest}.new" && rm -rf "{dest}" && mv "{dest}.new" "{dest}"'], immutable)
-            return rc == 0
+            return _atomic_swap_dir(stage, dest, immutable) == 0
         if kind == "zip_opt":
             dest = app["dest"]
             stage = Path(td) / "stage"
             stage.mkdir()
-            if subprocess.call(["unzip", "-qo", str(dl), "-d", str(stage)]) != 0:
+            if not _safe_extract_zip(dl, stage):
                 return False
-            rc = run_cmd(["bash", "-c", f'rm -rf "{dest}.new" && cp -a "{stage}" "{dest}.new" && rm -rf "{dest}" && mv "{dest}.new" "{dest}"'], immutable)
-            return rc == 0
+            return _atomic_swap_dir(stage, dest, immutable) == 0
     return False
 
 
@@ -1257,7 +1399,7 @@ def main() -> int:
         if app["kind"] != "rpm" and not Path(app["dest"]).exists():
             continue
         try:
-            latest, fname, url = fetch_latest(app["repo"], app["regex"])
+            latest, fname, url, exp_sha, sums_url = fetch_latest(app["repo"], app["regex"])
         except Exception as exc:
             print(f"[!] Skipping {app['name']} (GitHub unreachable: {exc})", flush=True)
             continue
@@ -1270,7 +1412,7 @@ def main() -> int:
         if not apply_mode:
             print(f"  [update] {app['name']:18s} {inst or 'bundled'} -> {latest}")
             continue
-        if apply_update(app, latest, fname, url, imm):
+        if apply_update(app, latest, fname, url, exp_sha, sums_url, imm):
             state[app["id"]] = latest
             save_state(state)
             updated_any += 1
@@ -1754,7 +1896,7 @@ cat <<'POLKIT_UPD_EOF' > "${OVERLAY_DIR}/usr/share/polkit-1/actions/org.imagineo
     <icon_name>system-software-update</icon_name>
     <defaults>
       <allow_any>auth_admin</allow_any>
-      <allow_inactive>yes</allow_inactive>
+      <allow_inactive>auth_admin</allow_inactive>
       <allow_active>yes</allow_active>
     </defaults>
     <annotate key="org.freedesktop.policykit.exec.path">/usr/sbin/imagineos-refresh-repos.sh</annotate>
@@ -1765,7 +1907,7 @@ cat <<'POLKIT_UPD_EOF' > "${OVERLAY_DIR}/usr/share/polkit-1/actions/org.imagineo
     <icon_name>system-software-update</icon_name>
     <defaults>
       <allow_any>auth_admin</allow_any>
-      <allow_inactive>auth_admin_keep</allow_inactive>
+      <allow_inactive>auth_admin</allow_inactive>
       <allow_active>auth_admin_keep</allow_active>
     </defaults>
     <annotate key="org.freedesktop.policykit.exec.path">/usr/sbin/imagineos-apply-updates.sh</annotate>
@@ -1773,16 +1915,16 @@ cat <<'POLKIT_UPD_EOF' > "${OVERLAY_DIR}/usr/share/polkit-1/actions/org.imagineo
 </policyconfig>
 POLKIT_UPD_EOF
 
-# Polkit rules: read-only repo refresh & Flatpak appstream checks are always passwordless for local users;
-# applying updates prompts ONCE (AUTH_ADMIN_KEEP) and runs all RPM + system Flatpak updates in one call.
+# Polkit rules: read-only repo refresh & Flatpak appstream checks are passwordless for active local users;
+# applying updates prompts ONCE (AUTH_ADMIN_KEEP) for active local wheel/admin sessions.
 cat <<'POLKIT_UPD_RULES_EOF' > "${OVERLAY_DIR}/usr/share/polkit-1/rules.d/49-imagineos-updater.rules"
 polkit.addRule(function(action, subject) {
     if ((action.id == "org.imagineos.updater.refresh" ||
          action.id == "org.freedesktop.Flatpak.appstream-update") &&
-        subject.local) {
+        subject.local && subject.active) {
         return polkit.Result.YES;
     }
-    if (action.id == "org.imagineos.updater.apply" && subject.local) {
+    if (action.id == "org.imagineos.updater.apply" && subject.local && subject.active) {
         return polkit.Result.AUTH_ADMIN_KEEP;
     }
     return polkit.Result.NOT_HANDLED;
@@ -5191,6 +5333,16 @@ case "$CMD" in
             fi
         fi
 
+        # Harden sshd configuration before exposing port 22 (blocks root SSH logins & limits brute-force retries)
+        mkdir -p /etc/ssh/sshd_config.d
+        cat <<'SSHD_HARDEN_EOF' > /etc/ssh/sshd_config.d/99-imagineos-hardening.conf
+# ImagineOS SSH Hardening Drop-In (created when SSH is enabled via Welcome Quick Setup)
+PermitRootLogin no
+MaxAuthTries 4
+KbdInteractiveAuthentication no
+SSHD_HARDEN_EOF
+        chmod 0644 /etc/ssh/sshd_config.d/99-imagineos-hardening.conf
+
         echo "[*] Enabling and starting sshd.service..."
         systemctl enable --now sshd.service || exit $?
 
@@ -5268,7 +5420,7 @@ case "$CMD" in
                 echo "[+] Installed scx in next atomic snapshot. Reboot, then run 'imos sched ${SCHED}'."
                 exit 0
             else
-                zypper --non-interactive --no-gpg-checks in -y scx
+                zypper --non-interactive --gpg-auto-import-keys in -y scx
             fi
         fi
         SCX_BIN="scx_${SCHED}"
@@ -7317,11 +7469,11 @@ EOF
 # --- Official ImagineOS Repo (Priority 75 — delivers OTA updates for ImagineOS packages & themes) ---
 write_repo "imagineos"          "ImagineOS Official Repository"              "https://rinkydinkyproject.github.io/imagineos-repo/"                75 "imagineos.key"
 # --- Core Slowroll & Codec Repos (Priorities 80-99; slowroll-update always wins on Mesa/DRI/core libs) ---
-write_repo "slowroll-update"    "openSUSE Slowroll Update"                   "http://download.opensuse.org/update/slowroll/repo/oss/"             80 "slowroll-update.key"
+write_repo "slowroll-update"    "openSUSE Slowroll Update"                   "https://download.opensuse.org/update/slowroll/repo/oss/"            80 "slowroll-update.key"
 write_repo "packman-slowroll"   "Packman Essentials (Slowroll)"              "https://ftp.gwdg.de/pub/linux/misc/packman/suse/openSUSE_Slowroll/Essentials/" 90 "packman.key"
-write_repo "openh264"           "OpenH264 Video Codec (openSUSE)"            "http://codecs.opensuse.org/openh264/openSUSE_Tumbleweed/"           90 "openh264.key"
-write_repo "slowroll-oss"       "openSUSE Slowroll OSS"                      "http://download.opensuse.org/slowroll/repo/oss/"                    99 "slowroll-oss.key"
-write_repo "slowroll-non-oss"   "openSUSE Slowroll Non-OSS"                  "http://download.opensuse.org/slowroll/repo/non-oss/"                99 "slowroll-oss.key"
+write_repo "openh264"           "OpenH264 Video Codec (openSUSE)"            "https://codecs.opensuse.org/openh264/openSUSE_Tumbleweed/"          90 "openh264.key"
+write_repo "slowroll-oss"       "openSUSE Slowroll OSS"                      "https://download.opensuse.org/slowroll/repo/oss/"                   99 "slowroll-oss.key"
+write_repo "slowroll-non-oss"   "openSUSE Slowroll Non-OSS"                  "https://download.opensuse.org/slowroll/repo/non-oss/"               99 "slowroll-oss.key"
 # --- Slowroll Gaming, Multimedia & Browser Repos (Priority 105 — supply extra apps without overriding Slowroll Mesa/core libs) ---
 write_repo "librewolf"          "LibreWolf Official Repository"              "https://rpm.librewolf.net/"                                         105 "librewolf.key"
 write_repo "games-tools"        "openSUSE Games Tools (Slowroll)"            "https://download.opensuse.org/repositories/games:/tools/openSUSE_Slowroll/" 105 "games-tools.key"
@@ -7363,7 +7515,7 @@ write_repo "microsoft-edge"       "Microsoft Edge"                              
 write_repo "opera"                "Opera Browser"                                "https://rpm.opera.com/rpm/"                                                                    115 "opera.key"
 write_repo "nordvpn"              "NordVPN"                                      "https://repo.nordvpn.com/yum/nordvpn/centos/x86_64/"                                           115 "nordvpn.key"
 write_repo "teamviewer"           "TeamViewer"                                   "https://linux.teamviewer.com/yum/stable/main/binary-x86_64/"                                   115 "teamviewer.key"
-write_repo "anydesk"              "AnyDesk"                                      "http://rpm.anydesk.com/opensuse/x86_64/"                                                       115 "anydesk.key"
+write_repo "anydesk"              "AnyDesk"                                      "https://rpm.anydesk.com/opensuse/x86_64/"                                                      115 "anydesk.key"
 write_repo "zerotier"             "ZeroTier"                                     "https://download.zerotier.com/redhat/fc/40/"                                                   115 "zerotier.key" 0
 write_repo "amd-rocm"             "AMD ROCm Compute"                             "https://repo.radeon.com/rocm/zyp/latest/main/"                                                 115 "amd-rocm.key"
 write_repo "nvidia-cuda"          "NVIDIA CUDA Toolkit"                          "https://developer.download.nvidia.com/compute/cuda/repos/opensuse15/x86_64/"                   115 "nvidia-cuda.key"
@@ -8265,9 +8417,9 @@ setRootPassword: true
 doReusePassword: true
 passwordRequirements:
     nonempty: true
-    minLength: 1
+    minLength: 8
 allowWeakPasswords: true
-allowWeakPasswordsDefault: true
+allowWeakPasswordsDefault: false
 INNER_EOF
 
 cat <<INNER_EOF > "${CAL_MOD}/displaymanager.conf"
@@ -8319,7 +8471,7 @@ timeout: 120
 script:
     - "rm -f /etc/dracut.conf.d/*live* /etc/dracut.conf.d/*kiwi*"
     - "sed -i 's/^SUSE_BTRFS_SNAPSHOT_BOOTING=.*/SUSE_BTRFS_SNAPSHOT_BOOTING=false/' /etc/default/grub 2>/dev/null || true"
-    - "rm -f /etc/sddm.conf.d/autologin.conf /etc/sudoers.d/live-user"
+    - "rm -f /etc/sddm.conf.d/autologin.conf /etc/sudoers.d/live-user /etc/sudoers.d/99-imagineos-live"
     - "userdel -r ${LIVE_USER} 2>/dev/null || true"
     - "rm -f /usr/bin/imagineos-installer /usr/sbin/imagineos-calamares-launch /usr/share/applications/imagineos-installer.desktop /usr/share/polkit-1/actions/org.imagineos.calamares.policy /usr/share/polkit-1/rules.d/48-imagineos-calamares-live.rules"
     - "rm -rf /etc/calamares"
