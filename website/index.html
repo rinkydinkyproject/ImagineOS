@@ -297,12 +297,88 @@
 
 					<div class="edition-compare">
 						<div class="edition-box">
-							<h4>DVD-USB Edition &mdash; Installer Only (Offline)</h4>
-							<p>Boots directly into the <strong>100% offline YaST installer only</strong> (no live desktop session). Ideal for fast, self-contained bare-metal or VM installations without needing an internet connection during install.</p>
+							<h4>DVD-USB Edition &mdash; YaST Offline Installer (Power Storage &amp; Bare-Metal)</h4>
+							<p>Boots directly into the <strong>100% offline YaST installer</strong> (no live desktop session). Best for <strong>advanced storage layouts</strong> — includes the full <strong>YaST Expert Partitioner</strong> with built-in guided wizards for <strong>LVM</strong>, <strong>Software RAID (0 / 1 / 5 / 6 / 10)</strong>, <strong>JBOD / multi-disk Btrfs</strong>, LUKS encryption, and custom subvolumes without needing an internet connection.</p>
 						</div>
 						<div class="edition-box">
-							<h4>Live Edition &mdash; Live Desktop + Calamares Installer</h4>
-							<p>Boots into a full <strong>Live KDE Plasma 6 desktop environment</strong> so you can explore and test ImagineOS before installing, with the <strong>Calamares GUI installer</strong> ready right on the desktop.<br/><strong>Live CD Login:</strong> Username <code>imagineos</code> · Password <code>imagineos</code></p>
+							<h4>Live Edition &mdash; Live Desktop + Calamares Installer (Fast &amp; Beginner-Friendly)</h4>
+							<p>Boots into a full <strong>Live KDE Plasma 6 desktop</strong> to test hardware before installing, with the streamlined <strong>Calamares GUI installer</strong> right on the desktop. Calamares supports <strong>Manual Partitioning + LVM</strong>, and pairs with our built-in <strong>ImagineOS Storage Wizard</strong> (<code>imagineos-storage-wizard</code>) to set up <strong>LVM, Software RAID (mdadm) &amp; JBOD</strong> before launching Calamares.<br/><strong>Live CD Login:</strong> Username <code>imagineos</code> · Password <code>imagineos</code></p>
+						</div>
+					</div>
+
+					<!-- YaST vs Calamares Installer Comparison & LVM / RAID / JBOD Guide -->
+					<div class="dl-card" id="installer-storage-guide" style="margin-bottom: 1.6rem;">
+						<div class="dl-card-head" style="margin-bottom: 0.75rem;">
+							<span class="dl-badge">Installer Comparison &amp; Storage Onboarding</span>
+							<h4 style="margin-bottom: 0.25rem;">YaST (DVD-USB) vs. Calamares (Live) &mdash; LVM, Software RAID &amp; JBOD</h4>
+							<p style="margin-bottom: 0;">Pick the installer that matches your storage layout. Both install the exact same ImagineOS Rolling or Immutable desktop.</p>
+						</div>
+
+						<div style="overflow-x: auto; margin-bottom: 0.9rem;">
+							<table style="margin-bottom: 0; font-size: 0.88em;">
+								<thead>
+									<tr>
+										<th>Feature / Capability</th>
+										<th>DVD-USB &mdash; YaST Installer</th>
+										<th>Live &mdash; Calamares + Storage Wizard</th>
+									</tr>
+								</thead>
+								<tbody>
+									<tr>
+										<td><strong>Try Desktop Before Installing</strong></td>
+										<td>No (boots straight to offline installer)</td>
+										<td><strong>Yes</strong> (full KDE Plasma 6 Live session)</td>
+									</tr>
+									<tr>
+										<td><strong>100% Offline Installation</strong></td>
+										<td><strong>Yes</strong> (full local RPM repo on ISO)</td>
+										<td><strong>Yes</strong> (unpacks live image locally)</td>
+									</tr>
+									<tr>
+										<td><strong>LVM (Single &amp; Multi-Disk)</strong></td>
+										<td><strong>Built-in 1-click Guided Proposal</strong> + Expert Partitioner</td>
+										<td><strong>Supported</strong> via Manual Partitioning <em>or</em> pre-install <strong>ImagineOS Storage Wizard</strong></td>
+									</tr>
+									<tr>
+										<td><strong>Software RAID (0/1/5/6/10) &amp; JBOD</strong></td>
+										<td><strong>Native built-in</strong> inside YaST Expert Partitioner (mdadm + multi-disk Btrfs)</td>
+										<td>Run <strong>ImagineOS Storage Wizard</strong> on the Live desktop first, then pick the array in Calamares Manual Partitioning</td>
+									</tr>
+									<tr>
+										<td><strong>Best For</strong></td>
+										<td>Multi-disk RAID/LVM rigs, workstations, custom enterprise-style partitioning</td>
+										<td>Fast single-disk or dual-boot installs, hardware testing, guided LVM/RAID via Wizard</td>
+									</tr>
+								</tbody>
+							</table>
+						</div>
+
+						<div style="background: rgba(127, 29, 29, 0.35); border: 1px solid #ef4444; border-left: 4px solid #ef4444; border-radius: 8px; padding: 0.75rem 1rem; margin-bottom: 0.9rem; font-size: 0.88em;">
+							<strong style="color: #fecaca;">&#9888; WARNING &mdash; PERMANENT DATA LOSS:</strong>
+							Creating an <strong>LVM Volume Group</strong>, <strong>Software RAID (0/1/5/10)</strong>, or <strong>JBOD multi-disk span</strong> will <strong>permanently erase all existing files and partitions</strong> on every selected drive. Always back up important data to an external drive first! (Note: RAID 0 and JBOD provide <em>zero</em> drive-failure redundancy &mdash; if one drive fails, data across the pool can be lost.)
+						</div>
+
+						<div class="chameleon-pair" style="margin-bottom: 0;">
+							<div style="background: rgba(255,255,255,0.03); border: 1px solid rgba(255,255,255,0.09); border-radius: 8px; padding: 0.9rem 1rem;">
+								<h4 style="margin-bottom: 0.45rem;">Option A: Setting Up LVM / RAID / JBOD in YaST (DVD-USB ISO)</h4>
+								<ol style="margin: 0 0 0 1.15rem; font-size: 0.86em; line-height: 1.5;">
+									<li>Boot the <strong>DVD-USB ISO</strong> and proceed to <strong>Suggested Partitioning</strong>.</li>
+									<li>For quick single-disk LVM: click <strong>Guided Setup</strong> &rarr; check <strong>Enable Logical Volume Management (LVM)</strong> (optional encryption).</li>
+									<li>For <strong>Software RAID (0/1/5/6/10)</strong> or <strong>JBOD / Multi-Disk LVM</strong>: click <strong>Expert Partitioner &rarr; Start with Existing Partitions</strong>.</li>
+									<li>Create a <code>512 MiB FAT32</code> EFI partition (<code>/boot/efi</code>) and <code>1 GiB ext4</code> <code>/boot</code> on Disk 1, then select <strong>RAID &rarr; Add RAID</strong> (or <strong>Volume Management &rarr; Add Volume Group</strong> for LVM/JBOD) across your target drives.</li>
+									<li>Format the Logical Volume / RAID volume as <strong>Btrfs</strong> (recommended for Snapper rollbacks) or <strong>ext4</strong>, mount at <code>/</code>, review the summary, and install.</li>
+								</ol>
+							</div>
+							<div style="background: rgba(255,255,255,0.03); border: 1px solid rgba(255,255,255,0.09); border-radius: 8px; padding: 0.9rem 1rem;">
+								<h4 style="margin-bottom: 0.45rem;">Option B: Setting Up LVM / RAID / JBOD in Calamares (Live ISO)</h4>
+								<ol style="margin: 0 0 0 1.15rem; font-size: 0.86em; line-height: 1.5;">
+									<li>Boot the <strong>Live ISO</strong> and open <strong>ImagineOS Storage Wizard</strong> (<code>imagineos-storage-wizard --gui</code>) from the app menu <em>before</em> starting Calamares.</li>
+									<li>Select your layout (<strong>LVM Single/JBOD</strong>, <strong>Software RAID 1/0/5/10 + LVM</strong>, or <strong>Btrfs JBOD Pool</strong>), check the target drives (your Live USB is automatically locked), preview commands via <strong>Dry Run</strong>, and type <code>ERASE</code> to build the layout (automatically creates <code>EFI</code>, <code>/boot</code>, and <code>/dev/vg_imagineos/root</code>).</li>
+									<li>Launch <strong>Install ImagineOS (Calamares)</strong> &rarr; choose <strong>Manual Partitioning</strong>.</li>
+									<li>Assign the created EFI partition to <code>/boot/efi</code>, the boot partition to <code>/boot</code>, and <code>/dev/vg_imagineos/root</code> to <code>/</code> (or create LVM VGs directly inside Calamares Manual Partitioning via <em>New Volume Group</em>).</li>
+									<li>Finish installation &mdash; ImagineOS includes <code>lvm2</code> and <code>mdadm</code> in the initramfs automatically.</li>
+								</ol>
+							</div>
 						</div>
 					</div>
 

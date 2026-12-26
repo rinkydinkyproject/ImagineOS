@@ -19,6 +19,10 @@
           "text": "Phase 2 — Cross-Distro KDE Plasma & Saved App Data Migrator (imagineos-migrate): portable .tar.gz bundle OR direct mounted /home import, Plasma 5->6 widget quarantine, /home/<user> path rewriting, Native + Flatpak (~/.var/app) + AppImage data transfer, Native->Flatpak Data Bridge, interactive App Reinstall Queue, SELinux restorecon, and 1-click Undo."
         },
         {
+          "tag": "new",
+          "text": "ImagineOS Storage Onboarding Wizard (imagineos-storage-wizard): guided Qt6 + CLI wizard for setting up LVM (single or multi-disk JBOD), mdadm Software RAID (0/1/5/10 + LVM), and Btrfs multi-disk pools cleanly before Calamares or as secondary storage — with active-disk lockouts, dry-run command preview, mandatory ERASE data-loss confirmation, and lvm2/mdadm pre-installed on all ISOs."
+        },
+        {
           "tag": "improved",
           "text": "Shipped automatically inside imagineos-tools for all ImagineOS Rolling & Immutable installs and available standalone for openSUSE, Arch, Debian/Ubuntu, Fedora, Gentoo & Slackware."
         }

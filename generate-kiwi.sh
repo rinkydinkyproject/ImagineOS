@@ -237,6 +237,8 @@ cat <<XML_EOF > "${KIWI_DIR}/config.xml"
         <package name="xfsprogs"/>
         <package name="parted"/>
         <package name="gptfdisk"/>
+        <package name="lvm2"/>
+        <package name="mdadm"/>
         <package name="efibootmgr"/>
         <package name="rsync"/>
         <package name="tar"/>

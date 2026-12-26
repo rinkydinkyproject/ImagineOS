@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=ImagineOS Storage Wizard (LVM / RAID / JBOD)
+GenericName=Guided Disk Array & LVM Setup
+Comment=Guided setup wizard for LVM, Software RAID (0/1/5/10), and JBOD storage pools before or after installing ImagineOS
+Exec=/usr/bin/imagineos-storage-wizard --gui
+Icon=drive-multidisk
+Terminal=false
+Categories=System;Settings;HardwareSettings;
+Keywords=lvm;raid;jbod;mdadm;btrfs;storage;disk;partition;calamares;

@@ -38,6 +38,13 @@ if [[ -d "${PROJECT_DIR}/imagineos-migration/imagineos_migrate" ]]; then
     install -Dm 0644 "${PROJECT_DIR}/imagineos-migration/assets/imagineos-migrate.desktop" "${OVERLAY}/usr/share/applications/imagineos-migrate.desktop"
 fi
 
+# Stage ImagineOS Storage Onboarding Wizard (LVM / Software RAID / JBOD)
+if [[ -f "${PROJECT_DIR}/tools/storage-wizard/imagineos_storage_wizard.py" ]]; then
+    install -Dm 0644 "${PROJECT_DIR}/tools/storage-wizard/imagineos_storage_wizard.py" "${OVERLAY}/usr/lib/imagineos-storage-wizard/imagineos_storage_wizard.py"
+    install -Dm 0755 "${PROJECT_DIR}/tools/storage-wizard/imagineos-storage-wizard" "${OVERLAY}/usr/bin/imagineos-storage-wizard"
+    install -Dm 0644 "${PROJECT_DIR}/tools/storage-wizard/imagineos-storage-wizard.desktop" "${OVERLAY}/usr/share/applications/imagineos-storage-wizard.desktop"
+fi
+
 WORK="$(mktemp -d /tmp/imagineos-rpmbuild.XXXXXX)"
 trap 'rm -rf "$WORK"' EXIT
 mkdir -p "${WORK}"/{BUILD,RPMS,SOURCES,SPECS,SRPMS}
@@ -224,7 +231,10 @@ fi
     "usr/lib/imagineos-migration" \
     "usr/bin/imagineos-convert" \
     "usr/bin/imagineos-migrate" \
-    "usr/share/applications/imagineos-migrate.desktop"
+    "usr/share/applications/imagineos-migrate.desktop" \
+    "usr/lib/imagineos-storage-wizard" \
+    "usr/bin/imagineos-storage-wizard" \
+    "usr/share/applications/imagineos-storage-wizard.desktop"
 
 build_pkg "imagineos-branding-themes" \
     "ImagineOS Purple Dark System Themes & Permanent Branding Guard (OS Identity, SDDM, Plymouth, GRUB, YaST2, Cockpit, Browsers, Euro-Office)" \
