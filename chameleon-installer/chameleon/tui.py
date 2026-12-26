@@ -40,6 +40,7 @@ from .backends import (
 from .help_content import HELP_SECTIONS, get_active_distro_help_tip
 from .models import AppItem, get_distro_info, get_edition_summary, load_config, save_config
 from .security_cve import fetch_security_report, scan_installed_security_advisories
+from .self_update import check_chameleon_self_update, perform_chameleon_self_update
 
 # Color pair IDs
 C_PURPLE_HDR = 1
@@ -504,7 +505,7 @@ class ChameleonTUI:
         # Status + Keybar
         _safe_addstr(self.stdscr, h - 2, 0, " " * (w - 1), curses.color_pair(C_PURPLE_HDR))
         _safe_addstr(self.stdscr, h - 2, 1, self.status, curses.color_pair(C_PURPLE_HDR))
-        keys = " [1-7] Tabs  [/] Search  [Enter] Details/CVEs  [i] Install  [u] Update  [a] Discover  [x] Clean AppImages  [q] Quit "
+        keys = " [1-7] Tabs  [/] Search  [Enter] Details/CVEs  [i] Install  [u] Update  [U] Self-Update  [a] Discover  [x] Clean  [q] Quit "
         _safe_addstr(self.stdscr, h - 1, 0, keys, curses.color_pair(C_PURPLE_TXT))
         self.stdscr.refresh()
 
@@ -548,6 +549,34 @@ class ChameleonTUI:
             elif ch in (10, 13, curses.KEY_ENTER):
                 if self.tab in (1, 2, 4) and 0 <= self.sel < len(self.items):
                     self._open_detail(self.items[self.sel])
+                elif self.tab == 3 and 0 <= self.sel < len(self.updates):
+                    upd = self.updates[self.sel]
+                    if getattr(upd, "source_type", "") == "chameleon_self":
+                        self._run_in_console(
+                            "Chameleon Installer & TUI Self-Update (GitHub Releases)",
+                            lambda: print(perform_chameleon_self_update(log_cb=print)[1]),
+                        )
+            elif ch == ord("U"):
+                def _tui_self_update():
+                    info = check_chameleon_self_update(force=True, log_cb=print)
+                    if info.error:
+                        print(f"[!] {info.error}")
+                        return
+                    print(f"Installed : v{info.current_version}")
+                    print(f"Latest    : v{info.latest_version} ({info.asset_name or info.asset_kind_label})")
+                    if not info.update_available:
+                        ans = input("Already up to date. Reinstall latest release anyway? [y/N]: ").strip().lower()
+                        if ans not in ("y", "yes"):
+                            return
+                        print(perform_chameleon_self_update(info=info, force_reinstall=True, log_cb=print)[1])
+                    else:
+                        ans = input(f"Download, verify SHA-256, and update Chameleon to v{info.latest_version}? [Y/n]: ").strip().lower()
+                        if ans in ("n", "no"):
+                            print("Cancelled.")
+                            return
+                        print(perform_chameleon_self_update(info=info, log_cb=print)[1])
+
+                self._run_in_console("Chameleon Installer & TUI Self-Update", _tui_self_update)
             elif ch == ord("i") and self.tab in (1, 2, 4) and 0 <= self.sel < len(self.items):
                 self._install_with_yast_resolver(self.items[self.sel])
             elif ch == ord("a"):
@@ -608,8 +637,29 @@ def main(argv: list[str] | None = None) -> int:
     args = argv if argv is not None else sys.argv[1:]
     if "--help" in args or "-h" in args:
         print(f"Chameleon-TUI v{__version__} — ImagineOS Unified Terminal App Store & Updater")
-        print("Usage: chameleon-tui [--security-audit] [--check-deps <pkg>] [--cve <pkg> [version]] [--cleanup-appimages [--apply]] [--help]")
+        print("Usage: chameleon-tui [--check-self-update] [--self-update [--force]] [--security-audit] [--check-deps <pkg>] [--cve <pkg> [version]] [--cleanup-appimages [--apply]] [--help]")
         return 0
+    if "--check-self-update" in args:
+        info = check_chameleon_self_update(force=True)
+        if info.error:
+            print(f"[!] {info.error}", file=sys.stderr)
+            return 1
+        print(f"Installed Version : v{info.current_version}")
+        print(f"Latest Release    : v{info.latest_version} ({info.latest_tag})")
+        print(f"Distro Target     : {info.distro_family} -> {info.asset_name or info.asset_kind_label}")
+        print(f"Release Page      : {info.release_url}")
+        if info.update_available:
+            print("[*] Update available! Run: chameleon-tui --self-update")
+        else:
+            print("[+] Chameleon Installer & TUI is up to date.")
+        return 0
+    if "--self-update" in args:
+        ok, msg, _ = perform_chameleon_self_update(
+            force_reinstall=("--force" in args),
+            log_cb=print,
+        )
+        print(f"[{'+' if ok else '!'}] {msg}")
+        return 0 if ok else 1
     if "--security-audit" in args:
         audit = scan_installed_security_advisories(log_cb=print)
         print(f"\n=== Security Advisories — {audit.distro_name} (Base: {audit.base_distro}) ===")

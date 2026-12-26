@@ -70,6 +70,7 @@ from .appimage_engine import (
     set_appimage_source,
 )
 from .auth_session import AUTH_SESSION
+from .self_update import SelfUpdateInfo, check_chameleon_self_update, perform_chameleon_self_update
 from .backends import (
     CORE_PROTECTED_REPOS,
     add_repository,
@@ -764,6 +765,21 @@ class SecurityScanWorker(QThread):
         except Exception as exc:
             self.log_line.emit(f"[!] Security advisory scan error: {exc}")
             self.finished_scan.emit(None)
+
+
+class SelfUpdateCheckWorker(QThread):
+    finished_check = pyqtSignal(object)
+
+    def __init__(self, force: bool = False):
+        super().__init__()
+        self.force = force
+
+    def run(self):
+        try:
+            info = check_chameleon_self_update(force=self.force)
+            self.finished_check.emit(info)
+        except Exception:
+            self.finished_check.emit(None)
 
 
 class ApplyUpdatesWorker(QThread):
@@ -2087,6 +2103,15 @@ class ChameleonMainWindow(QMainWindow):
         btn_clean_sb.clicked.connect(self._open_appimage_cleanup)
         scl.addWidget(btn_clean_sb)
 
+        self.btn_self_upd_sb = QPushButton("↻ Check Chameleon Update")
+        self.btn_self_upd_sb.setToolTip(
+            f"Current version: v{__version__}\n"
+            "Checks GitHub Releases for the latest Chameleon Installer & TUI package for your distro."
+        )
+        self.btn_self_upd_sb.setStyleSheet("font-size: 8.4pt; padding: 5px 8px;")
+        self.btn_self_upd_sb.clicked.connect(lambda: self._check_self_update(manual=True))
+        scl.addWidget(self.btn_self_upd_sb)
+
         if self.distro.get("is_imagineos"):
             btn_su = QPushButton("Open System Updater")
             btn_su.setStyleSheet("font-size: 8.4pt; padding: 5px 8px;")
@@ -2095,6 +2120,44 @@ class ChameleonMainWindow(QMainWindow):
         slay.addWidget(sys_card)
 
         blay.addWidget(self.sidebar)
+
+        # ---- Main Content Column (Self-Update Banner + Stacked Views) ----
+        content_col = QWidget()
+        cclay = QVBoxLayout(content_col)
+        cclay.setContentsMargins(0, 0, 0, 0)
+        cclay.setSpacing(0)
+
+        self.self_update_banner = QFrame()
+        self.self_update_banner.setObjectName("SelfUpdateBanner")
+        self.self_update_banner.setStyleSheet(
+            "QFrame#SelfUpdateBanner { background: qlineargradient(x1:0,y1:0,x2:1,y2:0,stop:0 #3b0764,stop:1 #581c87); "
+            "border-bottom: 1px solid #a855f7; }"
+        )
+        sub_lay = QHBoxLayout(self.self_update_banner)
+        sub_lay.setContentsMargins(18, 7, 14, 7)
+        sub_lay.setSpacing(10)
+        self.self_update_lbl = QLabel("")
+        self.self_update_lbl.setWordWrap(True)
+        self.self_update_lbl.setStyleSheet("color: #f5f3ff; font-size: 9pt; font-weight: 700; background: transparent; border: none;")
+        sub_lay.addWidget(self.self_update_lbl, 1)
+        self.btn_self_upd_now = QPushButton("Update Chameleon Now")
+        self.btn_self_upd_now.setProperty("primary", "true")
+        self.btn_self_upd_now.setStyleSheet("font-size: 8.5pt; padding: 4px 12px;")
+        self.btn_self_upd_now.clicked.connect(lambda: self._apply_updates("self_update"))
+        sub_lay.addWidget(self.btn_self_upd_now)
+        self.btn_self_upd_notes = QPushButton("Release Notes")
+        self.btn_self_upd_notes.setStyleSheet("font-size: 8.3pt; padding: 4px 10px;")
+        self.btn_self_upd_notes.clicked.connect(self._open_self_update_notes)
+        sub_lay.addWidget(self.btn_self_upd_notes)
+        btn_sub_close = QPushButton("✕")
+        btn_sub_close.setFixedWidth(26)
+        btn_sub_close.setStyleSheet("font-size: 8.5pt; padding: 3px;")
+        btn_sub_close.clicked.connect(self.self_update_banner.hide)
+        sub_lay.addWidget(btn_sub_close)
+        self.self_update_banner.hide()
+        self._self_update_info: SelfUpdateInfo | None = None
+        self._last_update_mode: str = ""
+        cclay.addWidget(self.self_update_banner)
 
         # ---- Main Stacked Views ----
         # 0: Storefront (Discover/Create/Play/Work/Develop)
@@ -2112,7 +2175,8 @@ class ChameleonMainWindow(QMainWindow):
         self.stack.addWidget(self._build_sources_page())     # 5
         self.stack.addWidget(self._build_help_page())        # 6
         self.stack.addWidget(self._build_security_page())    # 7
-        blay.addWidget(self.stack, 1)
+        cclay.addWidget(self.stack, 1)
+        blay.addWidget(content_col, 1)
 
         root_lay.addWidget(body, 1)
 
@@ -2175,6 +2239,9 @@ class ChameleonMainWindow(QMainWindow):
 
         # Quietly auto-discover any existing AppImages on the system & attach repos in the background
         QTimer.singleShot(2500, self._background_appimage_discover)
+        # Quietly check GitHub Releases for a newer Chameleon Installer build on any distro
+        if os.environ.get("QT_QPA_PLATFORM") != "offscreen":
+            QTimer.singleShot(3500, lambda: self._check_self_update(manual=False))
 
     def _community_cfg_keys(self) -> tuple[str, str]:
         ct = self.community_type
@@ -4102,7 +4169,13 @@ class ChameleonMainWindow(QMainWindow):
             else:
                 self.updates_table.setItem(row_idx, 4, QTableWidgetItem("Routine"))
 
-            if upd.source_type == "appimage":
+            if upd.source_type == "chameleon_self":
+                btn = QPushButton("UPDATE APP")
+                btn.setProperty("pill", "get")
+                btn.setToolTip(f"Self-update Chameleon Installer & TUI to v{upd.new_version} from GitHub Releases")
+                btn.clicked.connect(lambda _c=False: self._apply_updates("self_update"))
+                self.updates_table.setCellWidget(row_idx, 5, btn)
+            elif upd.source_type == "appimage":
                 btn = QPushButton("UPDATE")
                 btn.setProperty("pill", "get")
                 btn.setToolTip("Update this AppImage now (or check 'Also update AppImages' in Update All)")
@@ -4165,12 +4238,17 @@ class ChameleonMainWindow(QMainWindow):
         self.progress_bar.setValue(5)
         self.progress_bar.show()
         self.btn_cancel.show()
+        self._last_update_mode = mode
         mode_desc = (
             "System + Flatpaks"
             + (" + AppImages" if mode == "all" and include_appimages else "")
             + (" + AUR" if self.is_arch and include_aur else "")
             if mode in ("all", "all_no_appimages")
-            else (f"AUR: {target_ref}" if mode == "single_aur" else mode)
+            else (
+                "Chameleon Installer Self-Update"
+                if mode == "self_update"
+                else (f"AUR: {target_ref}" if mode == "single_aur" else mode)
+            )
         )
         self._set_status(f"Applying updates ({mode_desc})…")
         self._append_log(f"\n=== Running Updates ({mode_desc}) ===")
@@ -4196,7 +4274,20 @@ class ChameleonMainWindow(QMainWindow):
         self._set_status(msg)
         self._append_log(f"[{'+' if ok else '!'}] {msg}")
         self._refresh_auth_indicator()
-        if needs_reboot:
+        if self._last_update_mode == "self_update" and ok:
+            self.self_update_banner.hide()
+            self.btn_self_upd_sb.setText("✓ Chameleon Updated")
+            ans = QMessageBox.question(
+                self,
+                "Chameleon Installer Updated",
+                f"{msg}\n\nRestart Chameleon Installer now to run the new version?",
+                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                QMessageBox.StandardButton.Yes,
+            )
+            if ans == QMessageBox.StandardButton.Yes:
+                self._restart_chameleon()
+                return
+        elif needs_reboot:
             QMessageBox.information(
                 self,
                 "Reboot Recommended",
@@ -4205,6 +4296,61 @@ class ChameleonMainWindow(QMainWindow):
         elif not ok:
             QMessageBox.warning(self, __app_name__, msg)
         self._check_updates()
+
+    def _check_self_update(self, manual: bool = False):
+        if manual:
+            self.btn_self_upd_sb.setEnabled(False)
+            self._set_status("Checking GitHub Releases for Chameleon Installer updates…")
+        w = SelfUpdateCheckWorker(force=manual)
+        w.finished_check.connect(lambda info: self._on_self_update_checked(info, manual=manual))
+        self._track_worker(w)
+        w.start()
+
+    def _on_self_update_checked(self, info: SelfUpdateInfo | None, manual: bool = False):
+        self.btn_self_upd_sb.setEnabled(True)
+        if info is None:
+            if manual:
+                QMessageBox.warning(self, __app_name__, "Could not check GitHub Releases for Chameleon updates.")
+            return
+        self._self_update_info = info
+        if info.error:
+            if manual:
+                self._set_status(info.error)
+                QMessageBox.warning(self, __app_name__, info.error)
+            return
+        if info.update_available:
+            self.self_update_lbl.setText(
+                f"✨ Chameleon Installer v{info.latest_version} is available! "
+                f"(Current: v{info.current_version} · Package: {info.asset_kind_label})"
+            )
+            self.self_update_banner.show()
+            self.btn_self_upd_sb.setText(f"⬆ Update to v{info.latest_version}")
+            if manual:
+                self._set_status(f"Chameleon v{info.latest_version} is available — click 'Update Chameleon Now' to install.")
+        else:
+            self.self_update_banner.hide()
+            if manual:
+                self._set_status(f"Chameleon Installer is up to date (v{info.current_version}).")
+                QMessageBox.information(
+                    self,
+                    __app_name__,
+                    f"Chameleon Installer & TUI is already up to date!\n\n"
+                    f"Installed: v{info.current_version}\n"
+                    f"Latest GitHub Release: v{info.latest_version}\n"
+                    f"Distro Package Target: {info.asset_kind_label}",
+                )
+
+    def _open_self_update_notes(self):
+        if self._self_update_info and self._self_update_info.release_url:
+            QDesktopServices.openUrl(QUrl(self._self_update_info.release_url))
+
+    def _restart_chameleon(self):
+        exe = shutil.which("chameleon-installer") or sys.argv[0]
+        try:
+            subprocess.Popen([exe], start_new_session=True)
+            QApplication.quit()
+        except Exception as exc:
+            QMessageBox.information(self, __app_name__, f"Please close and reopen Chameleon Installer ({exc}).")
 
     # ------------------------------------------------------------------
     # Installed ("My Apps") & AppImage Adopt / Scan
@@ -4687,6 +4833,32 @@ class ChameleonMainWindow(QMainWindow):
 
 def main(argv: list[str] | None = None) -> int:
     args = argv if argv is not None else sys.argv[1:]
+    if "--help" in args or "-h" in args:
+        print(f"Chameleon Installer v{__version__} — Cross-Distro Unified App Store & System Updater")
+        print("Usage: chameleon-installer [--updates] [--installed] [--sources] [--search <query>] [--check-self-update] [--self-update [--force]]")
+        return 0
+    if "--check-self-update" in args:
+        info = check_chameleon_self_update(force=True)
+        if info.error:
+            print(f"[!] {info.error}", file=sys.stderr)
+            return 1
+        print(f"Installed Version : v{info.current_version}")
+        print(f"Latest Release    : v{info.latest_version} ({info.latest_tag})")
+        print(f"Distro Target     : {info.distro_family} -> {info.asset_name or info.asset_kind_label}")
+        print(f"Release Page      : {info.release_url}")
+        if info.update_available:
+            print("[*] Update available! Run: chameleon-installer --self-update")
+            return 0
+        print("[+] Chameleon Installer & TUI is up to date.")
+        return 0
+    if "--self-update" in args:
+        ok, msg, _ = perform_chameleon_self_update(
+            force_reinstall=("--force" in args),
+            log_cb=print,
+        )
+        print(f"[{'+' if ok else '!'}] {msg}")
+        return 0 if ok else 1
+
     app = QApplication(sys.argv)
     app.setApplicationName(__app_name__)
     app.setDesktopFileName("chameleon-installer")

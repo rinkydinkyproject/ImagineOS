@@ -842,6 +842,130 @@ class TestChameleonUIHeadless(unittest.TestCase):
         self.assertIn("(2)", win.nav_buttons["security"].text())
         win.close()
 
+    def test_self_update_version_asset_matching_sha256_and_gui(self):
+        import hashlib
+        import subprocess
+        from unittest import mock
+        from chameleon import self_update as su
+
+        # 1. Version parsing & ordering
+        self.assertTrue(su.is_newer_version("0.8.3-BETA-20261226", "0.8.2-BETA-20261226"))
+        self.assertTrue(su.is_newer_version("chameleon-v0.8.3-BETA-20261227", "0.8.3-BETA-20261226"))
+        self.assertTrue(su.is_newer_version("0.8.3", "0.8.3-BETA-20261226"))
+        self.assertFalse(su.is_newer_version("0.8.3-BETA-20261226", "0.8.3-BETA-20261226"))
+        self.assertFalse(su.is_newer_version("0.8.1-BETA-20261225", "0.8.2-BETA-20261226"))
+
+        # 2. Zero-rate-limit Atom feed & expanded_assets HTML parsing
+        fake_atom = """<?xml version="1.0" encoding="UTF-8"?>
+        <feed xmlns="http://www.w3.org/2005/Atom">
+          <entry><link rel="alternate" href="https://github.com/rinkydinkyproject/ImagineOS/releases/tag/migration-v1.0.0-BETA-20261226"/></entry>
+          <entry><link rel="alternate" href="https://github.com/rinkydinkyproject/ImagineOS/releases/tag/chameleon-v0.8.3-BETA-20261226"/></entry>
+          <entry><link rel="alternate" href="https://github.com/rinkydinkyproject/ImagineOS/releases/tag/chameleon-v0.8.2-BETA-20261226"/></entry>
+        </feed>"""
+        tags = su.parse_chameleon_tags_from_atom(fake_atom)
+        self.assertEqual([t[0] for t in tags], ["chameleon-v0.8.3-BETA-20261226", "chameleon-v0.8.2-BETA-20261226"])
+
+        fake_html = """
+        <a href="/rinkydinkyproject/ImagineOS/releases/download/chameleon-v0.8.3-BETA-20261226/chameleon-installer-0.8.3.20261226-1-any.pkg.tar.zst">arch</a>
+        <a href="/rinkydinkyproject/ImagineOS/releases/download/chameleon-v0.8.3-BETA-20261226/chameleon-installer_0.8.3.beta.20261226-1_all.deb">deb</a>
+        <a href="/rinkydinkyproject/ImagineOS/releases/download/chameleon-v0.8.3-BETA-20261226/chameleon-installer-fedora-0.8.3.20261226-1.noarch.rpm">fed</a>
+        <a href="/rinkydinkyproject/ImagineOS/releases/download/chameleon-v0.8.3-BETA-20261226/imagineos-chameleon-0.8.3.20261226-1.noarch.rpm">suse</a>
+        <a href="/rinkydinkyproject/ImagineOS/releases/download/chameleon-v0.8.3-BETA-20261226/chameleon-installer-0.8.3_beta20261226-noarch-1_imos.txz">slack</a>
+        <a href="/rinkydinkyproject/ImagineOS/releases/download/chameleon-v0.8.3-BETA-20261226/chameleon-installer-0.8.3_beta20261226.tar.gz">tar</a>
+        <a href="/rinkydinkyproject/ImagineOS/releases/download/chameleon-v0.8.3-BETA-20261226/SHA256SUMS.txt">sums</a>
+        """
+        assets = su.parse_assets_from_expanded_html(fake_html, "chameleon-v0.8.3-BETA-20261226")
+        self.assertEqual(len(assets), 7)
+
+        expected_map = {
+            "arch": ("arch_pkg", ".pkg.tar.zst"),
+            "debian": ("deb", ".deb"),
+            "fedora": ("fedora_rpm", "fedora-"),
+            "opensuse": ("opensuse_rpm", "imagineos-chameleon-"),
+            "slackware": ("slackware_txz", ".txz"),
+            "gentoo": ("tarball", ".tar.gz"),
+            "unknown_linux": ("tarball", ".tar.gz"),
+        }
+        for fam, (exp_kind, needle) in expected_map.items():
+            a, kind, sha = su.select_release_asset_for_distro(assets, fam)
+            self.assertIsNotNone(a, f"Missing asset for {fam}")
+            self.assertEqual(kind, exp_kind)
+            self.assertIn(needle, a["name"])
+            self.assertTrue(sha.endswith("/SHA256SUMS.txt"))
+
+        # 3. SHA-256 verification (including GitHub ~ -> . filename normalization & tamper rejection)
+        payload = b"chameleon-release-test-bytes"
+        good_hex = hashlib.sha256(payload).hexdigest()
+        sums_txt = f"{good_hex}  chameleon-installer_0.8.3~beta.20261226-1_all.deb\n"
+        with tempfile.TemporaryDirectory() as td:
+            p = Path(td) / "chameleon-installer_0.8.3.beta.20261226-1_all.deb"
+            p.write_bytes(payload)
+            ok_v, msg_v = su.verify_sha256_against_sums(p, p.name, sums_txt)
+            self.assertTrue(ok_v, msg_v)
+            p.write_bytes(b"corrupted-payload")
+            bad_v, msg_bad = su.verify_sha256_against_sums(p, p.name, sums_txt)
+            self.assertFalse(bad_v)
+            self.assertIn("mismatch", msg_bad.lower())
+
+        # 4. End-to-end perform_chameleon_self_update with mocked download + privileged runner
+        captured_cmds: list[list[str]] = []
+        staged_seen: list[Path] = []
+
+        def _fake_download(url, dest, **_kw):
+            Path(dest).write_bytes(payload)
+
+        def _fake_runner(cmd, **_kw):
+            captured_cmds.append(list(cmd))
+            staged_seen.append(Path(cmd[3]))
+            self.assertTrue(Path(cmd[3]).is_file())
+            return 0
+
+        fake_info = su.SelfUpdateInfo(
+            current_version="0.8.2-BETA-20261226",
+            latest_version="0.8.3-BETA-20261226",
+            latest_tag="chameleon-v0.8.3-BETA-20261226",
+            update_available=True,
+            release_url="https://github.com/rinkydinkyproject/ImagineOS/releases/tag/chameleon-v0.8.3-BETA-20261226",
+            asset_name="chameleon-installer_0.8.3.beta.20261226-1_all.deb",
+            asset_url="https://example.invalid/chameleon.deb",
+            asset_kind="deb",
+            sha256_url="https://example.invalid/SHA256SUMS.txt",
+            distro_family="debian",
+        )
+        with mock.patch.object(su, "_download_file", side_effect=_fake_download), \
+             mock.patch.object(su, "_http_get_text", return_value=sums_txt):
+            ok_su, msg_su, needs_restart = su.perform_chameleon_self_update(
+                info=fake_info,
+                privileged_runner=_fake_runner,
+                pkg_helper_path="/usr/lib/chameleon-installer/chameleon-pkg-helper",
+            )
+        self.assertTrue(ok_su, msg_su)
+        self.assertTrue(needs_restart)
+        self.assertEqual(len(captured_cmds), 1)
+        self.assertEqual(captured_cmds[0][1], "self-update-install")
+        self.assertEqual(captured_cmds[0][2], "debian")
+        self.assertTrue(captured_cmds[0][3].startswith("/tmp/chameleon-self-update-"))
+        self.assertFalse(staged_seen[0].exists(), "Staging file must be cleaned up after install")
+
+        # 5. chameleon-pkg-helper strict path guard rejects paths outside /tmp/chameleon-self-update-*
+        helper = Path(__file__).resolve().parent.parent / "bin" / "chameleon-pkg-helper"
+        res = subprocess.run([str(helper), "self-update-install", "arch", "/etc/passwd"], capture_output=True, text=True)
+        self.assertEqual(res.returncode, 2)
+        self.assertIn("Refusing self-update-install", res.stderr)
+
+        # 6. Headless Qt6 GUI displays self-update banner & updates sidebar button
+        os.environ["QT_QPA_PLATFORM"] = "offscreen"
+        from PyQt6.QtWidgets import QApplication
+        from chameleon.ui import ChameleonMainWindow
+
+        app = QApplication.instance() or QApplication([])
+        win = ChameleonMainWindow()
+        win._on_self_update_checked(fake_info, manual=False)
+        self.assertFalse(win.self_update_banner.isHidden())
+        self.assertIn("0.8.3-BETA-20261226", win.self_update_lbl.text())
+        self.assertIn("0.8.3-BETA-20261226", win.btn_self_upd_sb.text())
+        win.close()
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -21,7 +21,7 @@ if [[ -z "$ACTION" ]]; then
 fi
 
 case "$ACTION" in
-    pacman-upgrade|apt-upgrade|dnf-upgrade|portage-upgrade|slackpkg-upgrade|rpm-upgrade|pacstall-upgrade|add-repo|remove-repo|pacman-replace-local)
+    pacman-upgrade|apt-upgrade|dnf-upgrade|portage-upgrade|slackpkg-upgrade|rpm-upgrade|pacstall-upgrade|add-repo|remove-repo|pacman-replace-local|self-update-install)
         ;;
     *)
         if [[ -z "$PKG" || ! "$PKG" =~ ^[A-Za-z0-9@._+:/-]+$ ]]; then
@@ -950,6 +950,99 @@ PYEOF
                 ;;
         esac
         echo "PROGRESS:100:Finished removing repository '${RNAME}' (exit ${RC})."
+        exit "$RC"
+        ;;
+
+    self-update-install)
+        # Usage: self-update-install <distro_family> <staged_package_file>
+        FAM="${2:-}"
+        PKG_FILE="${3:-}"
+        if [[ -z "$PKG_FILE" || "$PKG_FILE" != /tmp/chameleon-self-update-* || "$PKG_FILE" == *".."* ]]; then
+            echo "[!] Refusing self-update-install outside /tmp/chameleon-self-update-*: ${PKG_FILE}" >&2
+            exit 2
+        fi
+        if [[ ! -f "$PKG_FILE" || -L "$PKG_FILE" ]]; then
+            echo "[!] Staged self-update package not found or is a symlink: ${PKG_FILE}" >&2
+            exit 2
+        fi
+        echo "PROGRESS:72:Installing Chameleon Installer update (${FAM})..."
+        RC=1
+        case "$PKG_FILE" in
+            *.pkg.tar.zst|*.pkg.tar.xz)
+                wait_pacman_lock
+                pacman -U --noconfirm "$PKG_FILE" 2>&1
+                RC=$?
+                ;;
+            *.deb)
+                wait_apt_lock
+                export DEBIAN_FRONTEND=noninteractive
+                if command -v apt-get >/dev/null 2>&1; then
+                    apt-get install -y --allow-downgrades "$PKG_FILE" 2>&1
+                    RC=$?
+                else
+                    dpkg -i "$PKG_FILE" 2>&1
+                    RC=$?
+                fi
+                ;;
+            *.rpm)
+                if [[ "$FAM" == "opensuse" ]]; then
+                    if [[ "$IS_IMMUTABLE" -eq 1 ]]; then
+                        transactional-update --non-interactive --continue run zypper --non-interactive --no-gpg-checks install --allow-unsigned-rpm --force-resolution "$PKG_FILE" 2>&1
+                        RC=$?
+                        [[ "$RC" -eq 0 ]] && echo "REBOOT_RECOMMENDED=1"
+                    elif command -v zypper >/dev/null 2>&1; then
+                        zypper --non-interactive --no-gpg-checks install --allow-unsigned-rpm --force-resolution "$PKG_FILE" 2>&1
+                        RC=$?
+                    else
+                        rpm -Uvh --replacepkgs "$PKG_FILE" 2>&1
+                        RC=$?
+                    fi
+                else
+                    if command -v rpm-ostree >/dev/null 2>&1 && [[ -e /run/ostree-booted ]]; then
+                        rpm-ostree install --idempotent --allow-inactive "$PKG_FILE" 2>&1
+                        RC=$?
+                        [[ "$RC" -eq 0 ]] && echo "REBOOT_RECOMMENDED=1"
+                    elif command -v dnf >/dev/null 2>&1; then
+                        dnf install -y "$PKG_FILE" 2>&1 || rpm -Uvh --replacepkgs "$PKG_FILE" 2>&1
+                        RC=$?
+                    else
+                        rpm -Uvh --replacepkgs "$PKG_FILE" 2>&1
+                        RC=$?
+                    fi
+                fi
+                ;;
+            *.txz)
+                if command -v upgradepkg >/dev/null 2>&1; then
+                    upgradepkg --install-new "$PKG_FILE" 2>&1
+                    RC=$?
+                else
+                    echo "[!] upgradepkg not found on this Slackware system." >&2
+                    RC=1
+                fi
+                ;;
+            *.tar.gz)
+                EXT_DIR="$(mktemp -d /tmp/chameleon-tar-extract.XXXXXX)"
+                if tar -xzf "$PKG_FILE" -C "$EXT_DIR" 2>&1; then
+                    INST_SH="$(find "$EXT_DIR" -maxdepth 2 -type f -name install.sh | head -n 1)"
+                    if [[ -n "$INST_SH" && -f "$INST_SH" ]]; then
+                        bash "$INST_SH" 2>&1
+                        RC=$?
+                    else
+                        echo "[!] Universal tarball did not contain install.sh." >&2
+                        RC=1
+                    fi
+                else
+                    echo "[!] Failed to extract ${PKG_FILE}." >&2
+                    RC=1
+                fi
+                rm -rf "$EXT_DIR"
+                ;;
+            *)
+                echo "[!] Unsupported Chameleon self-update package format: ${PKG_FILE}" >&2
+                RC=2
+                ;;
+        esac
+        echo "PROGRESS:100:Finished Chameleon self-update (exit ${RC})."
         exit "$RC"
         ;;
 

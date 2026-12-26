@@ -141,6 +141,13 @@ SOURCE_BADGE_META = {
         "border": "#a855f7",
         "fg": "#e9d5ff",
     },
+    "chameleon_self": {
+        "short": "Chameleon",
+        "label": "App Self-Update",
+        "bg": "#4c1d95",
+        "border": "#c084fc",
+        "fg": "#ffffff",
+    },
 }
 
 

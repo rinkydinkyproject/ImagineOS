@@ -37,6 +37,10 @@ from .appimage_engine import (
     update_appimage,
 )
 from .auth_session import AUTH_SESSION
+from .self_update import (
+    check_chameleon_self_update,
+    perform_chameleon_self_update,
+)
 from .dep_resolver import (
     DependencyResolutionOption,
     build_conflict_resolution_result,
@@ -2662,12 +2666,35 @@ def execute_app_action(
     return False, f"Unknown package source type: {stype}", False
 
 
+def _check_chameleon_self_update_items(log_cb: Callable[[str], None] | None = None) -> list[UpdateItem]:
+    info = check_chameleon_self_update(force=False, log_cb=log_cb)
+    if not info.update_available:
+        return []
+    return [
+        UpdateItem(
+            id="chameleon:self",
+            name="Chameleon Installer & TUI",
+            source_type="chameleon_self",
+            source_label=f"GitHub Release · {info.asset_kind_label}",
+            current_version=info.current_version,
+            new_version=info.latest_version,
+            install_ref=info.latest_tag,
+            extra={
+                "asset_name": info.asset_name,
+                "asset_url": info.asset_url,
+                "release_url": info.release_url,
+            },
+        )
+    ]
+
+
 def check_all_updates(log_cb: Callable[[str], None] | None = None) -> list[UpdateItem]:
-    """Check AppImage, Flatpak, native system (zypper OR pacman+AUR), and bundled updates concurrently."""
+    """Check Chameleon self-update, AppImage, Flatpak, native system (zypper OR pacman+AUR), and bundled updates concurrently."""
     family = detect_distro_family()
     updates: list[UpdateItem] = []
-    with ThreadPoolExecutor(max_workers=4) as pool:
+    with ThreadPoolExecutor(max_workers=5) as pool:
         futs = [
+            pool.submit(_check_chameleon_self_update_items, log_cb),
             pool.submit(check_appimage_updates, log_cb),
             pool.submit(check_flatpak_updates),
         ]
@@ -2696,7 +2723,7 @@ def check_all_updates(log_cb: Callable[[str], None] | None = None) -> list[Updat
                 updates.extend(fut.result())
             except Exception:
                 pass
-    order = {"appimage": 0, "github_bundled": 1, "flatpak": 2, "pacman": 3, "rpm": 3, "apt": 3, "dnf": 3, "portage": 3, "slackpkg": 3, "aur": 4, "pacstall": 4}
+    order = {"chameleon_self": -1, "appimage": 0, "github_bundled": 1, "flatpak": 2, "pacman": 3, "rpm": 3, "apt": 3, "dnf": 3, "portage": 3, "slackpkg": 3, "aur": 4, "pacstall": 4}
     updates.sort(key=lambda u: (order.get(u.source_type, 9), u.name.lower()))
 
     # Enrich top pending updates with live CVE scores / urgency badges (fast cached OSV queries)
@@ -2731,6 +2758,16 @@ def apply_selected_updates(
 ) -> tuple[bool, str, bool]:
     family = detect_distro_family()
     reboot_flag = [False]
+
+    if mode == "self_update":
+        return perform_chameleon_self_update(
+            force_reinstall=(target_ref == "force"),
+            log_cb=log_cb,
+            pct_cb=pct_cb,
+            proc_cb=proc_cb,
+            privileged_runner=_run_privileged,
+            pkg_helper_path=find_pkg_helper(),
+        )
 
     if mode == "single_appimage":
         upd, fail = update_appimage(target_ref, log_cb=log_cb, pct_cb=pct_cb)
@@ -2859,7 +2896,24 @@ def apply_selected_updates(
                 reboot_flag[0],
             )
         aur_note = f"{aur_upd} AUR" if include_aur else "AUR skipped"
-        return True, f"All Arch/CachyOS updates complete! ({ai_summary} + pacman/Flatpak synced · {aur_note}).", reboot_flag[0]
+        self_note = ""
+        try:
+            su_info = check_chameleon_self_update(force=False)
+            if su_info.update_available:
+                if log_cb:
+                    log_cb(f"[*] Step 5: Self-updating Chameleon Installer & TUI to v{su_info.latest_version}…")
+                su_ok, su_msg, _ = perform_chameleon_self_update(
+                    info=su_info,
+                    log_cb=log_cb,
+                    pct_cb=pct_cb,
+                    proc_cb=proc_cb,
+                    privileged_runner=_run_privileged,
+                    pkg_helper_path=find_pkg_helper(),
+                )
+                self_note = f" · Chameleon -> v{su_info.latest_version}" if su_ok else f" · Chameleon self-update note: {su_msg}"
+        except Exception:
+            pass
+        return True, f"All Arch/CachyOS updates complete! ({ai_summary} + pacman/Flatpak synced · {aur_note}{self_note}).", reboot_flag[0]
 
     if family in ("debian", "fedora", "gentoo", "slackware"):
         upg_action = {
@@ -2883,7 +2937,24 @@ def apply_selected_updates(
             if log_cb:
                 log_cb("[*] Step 4: Updating Pacstall community packages...")
             _run_privileged([find_pkg_helper(), "pacstall-upgrade"], log_cb=log_cb, proc_cb=proc_cb)
-        return True, f"All {family.title()} updates complete! ({ai_summary} + System & Flatpaks synced).", reboot_flag[0]
+        self_note = ""
+        try:
+            su_info = check_chameleon_self_update(force=False)
+            if su_info.update_available:
+                if log_cb:
+                    log_cb(f"[*] Step 5: Self-updating Chameleon Installer & TUI to v{su_info.latest_version}…")
+                su_ok, su_msg, _ = perform_chameleon_self_update(
+                    info=su_info,
+                    log_cb=log_cb,
+                    pct_cb=pct_cb,
+                    proc_cb=proc_cb,
+                    privileged_runner=_run_privileged,
+                    pkg_helper_path=find_pkg_helper(),
+                )
+                self_note = f" · Chameleon -> v{su_info.latest_version}" if su_ok else f" · Chameleon self-update note: {su_msg}"
+        except Exception:
+            pass
+        return True, f"All {family.title()} updates complete! ({ai_summary} + System & Flatpaks synced{self_note}).", reboot_flag[0]
 
     # openSUSE / ImagineOS path
     apply_script = Path("/usr/sbin/imagineos-apply-updates.sh")

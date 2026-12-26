@@ -29,14 +29,18 @@
       ]
     },
     {
-      "version": "Chameleon Installer & TUI 0.8.2-BETA",
+      "version": "Chameleon Installer & TUI 0.8.3-BETA",
       "date": "2026-12-26",
       "status": "Latest Beta · Cross-Distro + ImagineOS OTA",
       "badge": "beta",
-      "release_url": "https://github.com/rinkydinkyproject/ImagineOS/releases/tag/chameleon-v0.8.2-BETA-20261226",
+      "release_url": "https://github.com/rinkydinkyproject/ImagineOS/releases/tag/chameleon-v0.8.3-BETA-20261226",
       "archive_url": "",
-      "summary": "Unified cross-distro Linux App Store (Qt6 Desktop GUI + pure-curses purple Chameleon-TUI) shipped automatically to ImagineOS via imagineos-repo and packaged for openSUSE, Arch/CachyOS, Debian/Ubuntu (+ Pacstall), Fedora (+ COPR), Slackware (+ SBo), and Gentoo (+ GURU).",
+      "summary": "Unified cross-distro Linux App Store (Qt6 Desktop GUI + pure-curses purple Chameleon-TUI) with built-in cross-distro self-updating from GitHub Releases, shipped automatically to ImagineOS via imagineos-repo and packaged for openSUSE, Arch/CachyOS, Debian/Ubuntu (+ Pacstall), Fedora (+ COPR), Slackware (+ SBo), and Gentoo (+ GURU).",
       "highlights": [
+        {
+          "tag": "new",
+          "text": "0.8.3-BETA — Universal Cross-Distro Self-Update Engine (GUI + TUI + --self-update CLI): automatically checks GitHub Releases via zero-rate-limit Atom/HTML feeds on every Linux distro (Arch/CachyOS, Debian/Ubuntu, Fedora, Slackware, Gentoo & openSUSE), downloads the matching native package (.pkg.tar.zst, .deb, .rpm, .txz, or universal .tar.gz), verifies SHA256SUMS.txt, and upgrades cleanly with 1-click GUI banner, Updates table button, Update All integration, TUI [U] hotkey, and optional restart."
+        },
         {
           "tag": "new",
           "text": "0.8.2-BETA — Dedicated Security Advisories Center (GUI sidebar + TUI tab + --security-audit CLI): batch-scans your installed apps via OSV.dev + CVSS v3.1 to highlight apps requiring security updates, and filters distro & base-distro advisories (Arch Security Tracker AVG-*, openSUSE security patches, Ubuntu USN, Debian DSA, Fedora Bodhi, Gentoo GLSA, Slackware Security) directly against your installed packages with 1-click Update & Advisory links."
