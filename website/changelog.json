@@ -1,15 +1,19 @@
 {
-  "updated_at": "2026-12-25",
+  "updated_at": "2026-12-26",
   "releases": [
     {
-      "version": "Chameleon Installer & TUI 0.8.0-BETA",
-      "date": "2026-12-25",
+      "version": "Chameleon Installer & TUI 0.8.1-BETA",
+      "date": "2026-12-26",
       "status": "Latest Beta · Cross-Distro + ImagineOS OTA",
       "badge": "beta",
-      "release_url": "https://github.com/rinkydinkyproject/ImagineOS/releases/tag/chameleon-v0.8.0-BETA-20261225",
+      "release_url": "https://github.com/rinkydinkyproject/ImagineOS/releases/tag/chameleon-v0.8.1-BETA-20261226",
       "archive_url": "",
       "summary": "Unified cross-distro Linux App Store (Qt6 Desktop GUI + pure-curses purple Chameleon-TUI) shipped automatically to ImagineOS via imagineos-repo and packaged for openSUSE, Arch/CachyOS, Debian/Ubuntu (+ Pacstall), Fedora (+ COPR), Slackware (+ SBo), and Gentoo (+ GURU).",
       "highlights": [
+        {
+          "tag": "fixed",
+          "text": "0.8.1-BETA — Automatic Pacman Sync DB Signature Pre-Check & Mirror Self-Healing (Arch/CachyOS): detects out-of-sync mirror .db/.db.sig mismatches before and during upgrades, clears corrupted sync DBs, refreshes/rotates broken mirrors (cachyos-rate-mirrors + safe mirrorlist rotation), auto-refreshes keyrings on trust errors, and retries pacman -Syyu cleanly; also fixed post-update AppImage Trash cleanup argument."
+        },
         {
           "tag": "new",
           "text": "0.8.0-BETA — Community Repo Security Audits (AUR, OPI & Pacstall), Universal Last-Updated & Owner Mismatch Marking, and Repo Advisories/News: static PKGBUILD & .pacscript security scanning, AUR orphan/out-of-date/ownership-transfer alerts, OPI home:* OBS risk flags, Arch Security Tracker + Current Arch/AUR News (in Updates & Detail views), openSUSE/Ubuntu USN/Debian DSA/Pacstall/Fedora Bodhi/Gentoo GLSA advisories, and universal Last Updated + Different Owner badges across all repos."

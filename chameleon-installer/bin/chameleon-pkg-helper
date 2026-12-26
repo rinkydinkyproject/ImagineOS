@@ -44,6 +44,127 @@ wait_pacman_lock() {
     done
 }
 
+# Proactive pre-check: detect half-synced mirror .db / .db.sig mismatches before pacman runs
+PACMAN_NEEDS_FORCE_SYNC=0
+preflight_pacman_sync_dbs() {
+    local sync_dir="${1:-/var/lib/pacman/sync}"
+    [[ -d "$sync_dir" ]] || return 0
+    local bad_repos=()
+    local db sig repo db_mt sig_mt diff
+    for db in "${sync_dir}"/*.db; do
+        [[ -f "$db" ]] || continue
+        sig="${db}.sig"
+        [[ -f "$sig" ]] || continue
+        repo="$(basename "$db" .db)"
+        db_mt="$(stat -c %Y "$db" 2>/dev/null || echo 0)"
+        sig_mt="$(stat -c %Y "$sig" 2>/dev/null || echo 0)"
+        diff=$(( db_mt > sig_mt ? db_mt - sig_mt : sig_mt - db_mt ))
+        if [[ "$diff" -gt 300 ]]; then
+            bad_repos+=("$repo")
+            rm -f "$db" "$sig"
+            continue
+        fi
+        if command -v gpg >/dev/null 2>&1 && [[ -d /etc/pacman.d/gnupg ]]; then
+            if ! gpg --homedir /etc/pacman.d/gnupg --batch --verify "$sig" "$db" >/dev/null 2>&1; then
+                bad_repos+=("$repo")
+                rm -f "$db" "$sig"
+            fi
+        fi
+    done
+    if [[ "${#bad_repos[@]}" -gt 0 ]]; then
+        PACMAN_NEEDS_FORCE_SYNC=1
+        echo "[!] Pre-check cleared stale/invalid pacman sync DB(s): ${bad_repos[*]} — forcing clean mirror resync (-Syy)..."
+    fi
+}
+
+# Safely rotate the failing top Server = line to the bottom of a pacman mirrorlist (keeping a backup)
+rotate_pacman_mirrorlist() {
+    local mfile="$1"
+    [[ -f "$mfile" ]] || return 1
+    python3 - "$mfile" <<'PYEOF'
+import sys
+from pathlib import Path
+
+p = Path(sys.argv[1])
+lines = p.read_text(encoding="utf-8", errors="ignore").splitlines()
+srv_idxs = [i for i, ln in enumerate(lines) if ln.lstrip().startswith("Server") and "=" in ln]
+if len(srv_idxs) < 2:
+    sys.exit(1)
+bak = Path(f"{p}.chameleon.bak")
+if not bak.exists():
+    bak.write_text("\n".join(lines) + "\n", encoding="utf-8")
+first_i = srv_idxs[0]
+bad_srv = lines.pop(first_i)
+lines.append(bad_srv)
+p.write_text("\n".join(lines) + "\n", encoding="utf-8")
+print(f"[*] Rotated out-of-sync mirror to bottom of {p.name}: {bad_srv.strip()}")
+PYEOF
+}
+
+# Recover from mirror .db.sig mismatches or outdated keyrings during pacman -Syu
+recover_pacman_upgrade_failure() {
+    local logf="$1"
+    local attempt="$2"
+    local is_sig_err=0
+    local is_keyring_err=0
+
+    if grep -Eiq 'signature from .* is invalid|invalid or corrupted database|failed to synchronize all databases' "$logf"; then
+        is_sig_err=1
+    fi
+    if grep -Eiq 'unknown trust|marginal trust|key could not be looked up|signature from .* is unknown' "$logf"; then
+        is_keyring_err=1
+    fi
+
+    if [[ "$is_keyring_err" -eq 1 && "$attempt" -eq 1 ]]; then
+        echo "PROGRESS:35:Keyring trust error detected — refreshing Arch/CachyOS keyrings..."
+        pacman-key --populate archlinux 2>&1 || true
+        [[ -f /usr/share/pacman/keyrings/cachyos.gpg ]] && pacman-key --populate cachyos 2>&1 || true
+        local kpkgs=("archlinux-keyring")
+        pacman -Qq cachyos-keyring >/dev/null 2>&1 && kpkgs+=("cachyos-keyring")
+        pacman -Sy --noconfirm "${kpkgs[@]}" 2>&1 || true
+        return 0
+    fi
+
+    if [[ "$is_sig_err" -eq 1 ]]; then
+        echo "PROGRESS:38:Mirror signature mismatch detected (attempt ${attempt}) — clearing bad sync DBs & rotating mirrors..."
+        local failed_repos
+        failed_repos="$(grep -Eo 'error: [A-Za-z0-9._-]+: signature from' "$logf" | awk '{print $2}' | tr -d ':' | sort -u || true)"
+        local need_cachy=0
+        local need_arch=0
+        if [[ -n "$failed_repos" ]]; then
+            while IFS= read -r rp; do
+                [[ -n "$rp" ]] || continue
+                rm -f "/var/lib/pacman/sync/${rp}.db" "/var/lib/pacman/sync/${rp}.db.sig"
+                if [[ "$rp" == cachyos* ]]; then
+                    need_cachy=1
+                else
+                    need_arch=1
+                fi
+            done <<< "$failed_repos"
+        else
+            rm -f /var/lib/pacman/sync/*.db /var/lib/pacman/sync/*.db.sig
+            need_cachy=1
+            need_arch=1
+        fi
+
+        if [[ "$need_cachy" -eq 1 ]]; then
+            if [[ "$attempt" -eq 1 ]] && command -v cachyos-rate-mirrors >/dev/null 2>&1; then
+                echo "PROGRESS:42:Refreshing CachyOS mirrors via cachyos-rate-mirrors..."
+                cachyos-rate-mirrors 2>&1 || true
+            else
+                for mf in /etc/pacman.d/cachyos-v3-mirrorlist /etc/pacman.d/cachyos-v4-mirrorlist /etc/pacman.d/cachyos-mirrorlist; do
+                    [[ -f "$mf" ]] && rotate_pacman_mirrorlist "$mf" || true
+                done
+            fi
+        fi
+        if [[ "$need_arch" -eq 1 && -f /etc/pacman.d/mirrorlist ]]; then
+            rotate_pacman_mirrorlist /etc/pacman.d/mirrorlist || true
+        fi
+        return 0
+    fi
+    return 1
+}
+
 wait_apt_lock() {
     local waited=0
     while fuser /var/lib/dpkg/lock-frontend /var/lib/apt/lists/lock >/dev/null 2>&1; do
@@ -151,9 +272,29 @@ case "$ACTION" in
         ;;
     pacman-upgrade)
         wait_pacman_lock
-        echo "PROGRESS:25:Running full Arch/CachyOS system upgrade (pacman -Syu)..."
-        pacman -Syu --noconfirm 2>&1
-        RC=$?
+        preflight_pacman_sync_dbs
+        SYNC_FLAG="-Syu"
+        [[ "$PACMAN_NEEDS_FORCE_SYNC" -eq 1 ]] && SYNC_FLAG="-Syyu"
+        echo "PROGRESS:25:Running full Arch/CachyOS system upgrade (pacman ${SYNC_FLAG})..."
+        TMP_UPG_LOG="$(mktemp /tmp/chameleon-pacman-upg.XXXXXX)"
+        trap 'rm -f "$TMP_UPG_LOG"' EXIT
+        pacman "$SYNC_FLAG" --noconfirm 2>&1 | tee "$TMP_UPG_LOG"
+        RC="${PIPESTATUS[0]}"
+        if [[ "$RC" -ne 0 ]]; then
+            for ATTEMPT in 1 2; do
+                if recover_pacman_upgrade_failure "$TMP_UPG_LOG" "$ATTEMPT"; then
+                    wait_pacman_lock
+                    echo "PROGRESS:55:Retrying Arch/CachyOS upgrade with clean sync (pacman -Syyu, retry ${ATTEMPT}/2)..."
+                    : > "$TMP_UPG_LOG"
+                    pacman -Syyu --noconfirm 2>&1 | tee "$TMP_UPG_LOG"
+                    RC="${PIPESTATUS[0]}"
+                    [[ "$RC" -eq 0 ]] && break
+                else
+                    break
+                fi
+            done
+        fi
+        rm -f "$TMP_UPG_LOG"
         if [[ "$RC" -eq 0 && ! -d "/usr/lib/modules/$(uname -r)" ]]; then
             echo "REBOOT_RECOMMENDED=1"
             echo "REBOOT_REASON:Linux kernel was updated — reboot recommended."
@@ -467,8 +608,11 @@ case "$ACTION" in
 
     pacman-sync-install)
         wait_pacman_lock
+        preflight_pacman_sync_dbs
+        SYNC_FLAG="-Sy"
+        [[ "$PACMAN_NEEDS_FORCE_SYNC" -eq 1 ]] && SYNC_FLAG="-Syy"
         echo "PROGRESS:25:Syncing pacman databases & installing '${PKG}'..."
-        pacman -Sy --noconfirm --needed "$PKG" 2>&1
+        pacman "$SYNC_FLAG" --noconfirm --needed "$PKG" 2>&1
         RC=$?
         echo "PROGRESS:100:Finished pacman sync & install (exit ${RC})."
         exit "$RC"

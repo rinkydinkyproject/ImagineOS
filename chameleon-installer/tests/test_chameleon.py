@@ -753,6 +753,26 @@ class TestChameleonUIHeadless(unittest.TestCase):
             [{"title": "Arch News: glibc 2.42 upgrade notice", "url": "https://archlinux.org/news/glibc/", "date": "2026-12-21", "source": "Arch / AUR News"}],
         )
         self.assertFalse(win.updates_news_card.isHidden())
+
+        # 7. Verify pacman out-of-sync .db/.db.sig detection & cleanup_duplicate_appimages kwarg
+        with tempfile.TemporaryDirectory() as sdir_s:
+            sdir = Path(sdir_s)
+            good_db = sdir / "cachyos-core-v3.db"
+            good_sig = sdir / "cachyos-core-v3.db.sig"
+            bad_db = sdir / "cachyos-v3.db"
+            bad_sig = sdir / "cachyos-v3.db.sig"
+            for f in (good_db, good_sig, bad_db, bad_sig):
+                f.write_bytes(b"data")
+            os.utime(good_db, (1766600000, 1766600000))
+            os.utime(good_sig, (1766600000, 1766600010))
+            os.utime(bad_db, (1766600000, 1766600000))
+            os.utime(bad_sig, (1766625000, 1766625000))  # ~7h skew
+            bad_list = backends.detect_corrupted_pacman_sync_dbs(sync_dir=sdir)
+            self.assertEqual(bad_list, ["cachyos-v3"])
+
+        import inspect
+        sig = inspect.signature(appimage_engine.cleanup_duplicate_appimages)
+        self.assertIn("permanent_delete", sig.parameters)
         win.close()
 
 

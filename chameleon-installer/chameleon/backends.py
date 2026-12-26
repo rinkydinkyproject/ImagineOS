@@ -448,6 +448,30 @@ def list_installed_pacman(filter_text: str = "", limit: int = 250) -> list[AppIt
         return []
 
 
+def detect_corrupted_pacman_sync_dbs(
+    sync_dir: Path | None = None,
+    max_skew_seconds: int = 300,
+) -> list[str]:
+    """Non-root pre-check for pacman sync DB / .db.sig timestamp skew (half-synced mirror detection)."""
+    sdir = sync_dir or Path("/var/lib/pacman/sync")
+    if not sdir.is_dir():
+        return []
+    bad: list[str] = []
+    try:
+        for db in sorted(sdir.glob("*.db")):
+            sig = Path(f"{db}.sig")
+            if not sig.is_file():
+                continue
+            try:
+                if abs(db.stat().st_mtime - sig.stat().st_mtime) > max_skew_seconds:
+                    bad.append(db.stem)
+            except OSError:
+                continue
+    except OSError:
+        pass
+    return bad
+
+
 def check_pacman_updates() -> list[UpdateItem]:
     if not shutil.which("pacman"):
         return []
@@ -2648,6 +2672,12 @@ def check_all_updates(log_cb: Callable[[str], None] | None = None) -> list[Updat
             pool.submit(check_flatpak_updates),
         ]
         if family == "arch":
+            bad_dbs = detect_corrupted_pacman_sync_dbs()
+            if bad_dbs and log_cb:
+                log_cb(
+                    f"[!] Detected out-of-sync pacman mirror signature(s) for: {', '.join(bad_dbs)}. "
+                    "Chameleon will automatically clear stale sync DBs & rotate mirrors on Update All."
+                )
             futs.append(pool.submit(check_pacman_updates))
             futs.append(pool.submit(check_aur_updates))
         elif family == "debian":
@@ -2765,7 +2795,7 @@ def apply_selected_updates(
                 if dup_paths:
                     if log_cb:
                         log_cb(f"[*] Moving {len(dup_paths)} superseded/duplicate AppImage(s) safely to Trash...")
-                    cres = cleanup_duplicate_appimages(dup_paths, consolidate_kept=False, permanent=False, log_cb=log_cb)
+                    cres = cleanup_duplicate_appimages(dup_paths, consolidate_kept=False, permanent_delete=False, log_cb=log_cb)
                     if log_cb:
                         log_cb(
                             f"[+] Cleanup complete: moved {cres['removed']} old AppImage(s) to Trash "
