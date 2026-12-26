@@ -412,6 +412,48 @@ class TestChameleonUIHeadless(unittest.TestCase):
         self.assertIn("Quit Magnitude", hint)
         rc_stall = backends._stream_cmd(["python3", "-c", "import time; time.sleep(5)"], idle_timeout=1)
         self.assertEqual(rc_stall, 124)
+
+        # Verify single-session auth agent socket (SO_PEERCRED + token auth + lock cleanup)
+        from chameleon.auth_session import ChameleonAuthSession
+        import socket, time as _t
+        sess = ChameleonAuthSession()
+        with sess._lock:
+            sess._secret = "test-session-secret"
+            sess._expires_at = _t.monotonic() + 60
+            sess._start_server_locked()
+            sp = sess._sock_path
+            tok = sess._token
+        self.assertTrue(sess.is_unlocked())
+        self.assertIsNotNone(sp)
+        self.assertEqual(sp.stat().st_mode & 0o777, 0o600)
+        # Valid token succeeds
+        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as s:
+            s.connect(str(sp))
+            s.sendall(f"GET {tok}\n".encode("utf-8"))
+            got = s.recv(256).decode("utf-8").strip()
+        self.assertEqual(got, "test-session-secret")
+        # Wrong token rejected
+        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as s:
+            s.connect(str(sp))
+            s.sendall(b"GET wrongtoken\n")
+            got_bad = s.recv(256).decode("utf-8").strip()
+        self.assertEqual(got_bad, "")
+        sess.lock()
+        self.assertFalse(sess.is_unlocked())
+        self.assertFalse(sp.exists())
+
+        # Verify AddRepoDialog presets, Flatpak/Native switching, and Sources table 5-col Action buttons
+        from chameleon.ui import AddRepoDialog
+        ard = AddRepoDialog(win.distro, parent=win)
+        ard.type_combo.setCurrentIndex(1)  # Flatpak
+        self.assertFalse(ard.scope_row_w.isHidden())
+        ard.preset_combo.setCurrentIndex(2)  # Flathub Beta
+        self.assertEqual(ard.name_edit.text(), "flathub-beta")
+        self.assertIn("flathub-beta.flatpakrepo", ard.url_edit.text())
+        ard._confirm()
+        self.assertEqual(ard.repo_type, "flatpak")
+        self.assertEqual(ard.repo_name, "flathub-beta")
+        self.assertEqual(win.sources_table.columnCount(), 5)
         win.close()
 
 

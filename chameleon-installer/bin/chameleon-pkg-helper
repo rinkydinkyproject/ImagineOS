@@ -21,7 +21,7 @@ if [[ -z "$ACTION" ]]; then
 fi
 
 case "$ACTION" in
-    pacman-upgrade|apt-upgrade|dnf-upgrade|portage-upgrade|slackpkg-upgrade|rpm-upgrade|pacstall-upgrade)
+    pacman-upgrade|apt-upgrade|dnf-upgrade|portage-upgrade|slackpkg-upgrade|rpm-upgrade|pacstall-upgrade|add-repo|remove-repo)
         ;;
     *)
         if [[ -z "$PKG" || ! "$PKG" =~ ^[A-Za-z0-9@._+:/-]+$ ]]; then
@@ -471,6 +471,296 @@ case "$ACTION" in
         pacman -Sy --noconfirm --needed "$PKG" 2>&1
         RC=$?
         echo "PROGRESS:100:Finished pacman sync & install (exit ${RC})."
+        exit "$RC"
+        ;;
+
+    # --- Universal Cross-Distro Add / Remove Repository Management ---
+    add-repo)
+        # Usage: add-repo <family> <name_or_alias> <url_or_spec> [gpg_key_or_extra]
+        FAM="${2:-}"
+        RNAME="${3:-}"
+        RURL="${4:-}"
+        RGPG="${5:-}"
+        if [[ -z "$FAM" || -z "$RNAME" || ! "$RNAME" =~ ^[A-Za-z0-9._:@/-]+$ ]]; then
+            echo "[!] Invalid repository name: ${RNAME}" >&2
+            exit 2
+        fi
+        if [[ "$RURL" == *$'\n'* || "$RURL" == *$'\r'* ]]; then
+            echo "[!] Invalid multiline repository specification." >&2
+            exit 2
+        fi
+        echo "PROGRESS:20:Adding ${FAM} repository '${RNAME}'..."
+        RC=1
+        case "$FAM" in
+            opensuse)
+                if [[ -z "$RURL" ]]; then
+                    echo "[!] Repository URL is required for openSUSE zypper." >&2
+                    exit 2
+                fi
+                if [[ "$IS_IMMUTABLE" -eq 1 ]]; then
+                    transactional-update --non-interactive --continue run zypper --non-interactive --gpg-auto-import-keys ar -cf "$RURL" "$RNAME" 2>&1
+                    RC=$?
+                    [[ "$RC" -eq 0 ]] && echo "REBOOT_RECOMMENDED=1"
+                else
+                    zypper --non-interactive --gpg-auto-import-keys ar -cf "$RURL" "$RNAME" 2>&1
+                    RC=$?
+                    if [[ "$RC" -eq 0 ]]; then
+                        zypper --non-interactive --gpg-auto-import-keys refresh "$RNAME" 2>&1
+                        RC=$?
+                    fi
+                fi
+                ;;
+            arch)
+                wait_pacman_lock
+                if [[ "$RNAME" == "multilib" && -f /etc/pacman.conf ]]; then
+                    sed -i '/^#\[multilib\]/,/^#Include = \/etc\/pacman.d\/mirrorlist/ s/^#//' /etc/pacman.conf
+                    pacman -Sy --noconfirm 2>&1
+                    RC=$?
+                else
+                    if [[ -z "$RURL" ]]; then
+                        echo "[!] Server URL or Include path is required for Arch/pacman repo." >&2
+                        exit 2
+                    fi
+                    if [[ -n "$RGPG" ]]; then
+                        echo "PROGRESS:35:Importing pacman GPG key '${RGPG}'..."
+                        if [[ "$RGPG" =~ ^https?:// ]]; then
+                            TMPK="$(mktemp)"
+                            curl -fsSL "$RGPG" -o "$TMPK" 2>&1 && pacman-key --add "$TMPK" 2>&1 || true
+                            rm -f "$TMPK"
+                        else
+                            pacman-key --recv-keys "$RGPG" 2>&1 || true
+                            pacman-key --lsign-key "$RGPG" 2>&1 || true
+                        fi
+                    fi
+                    CONF_DROP="/etc/pacman.d/chameleon-repos.conf"
+                    touch "$CONF_DROP"
+                    # Remove any previous duplicate block with same name
+                    python3 - "$CONF_DROP" "$RNAME" "$RURL" "$RGPG" <<'PYEOF'
+import sys, re
+from pathlib import Path
+conf_p, rname, rurl, rgpg = Path(sys.argv[1]), sys.argv[2], sys.argv[3], sys.argv[4]
+lines = conf_p.read_text(encoding="utf-8", errors="ignore").splitlines()
+out, skip = [], False
+for ln in lines:
+    m = re.match(r"^\s*\[([^\]]+)\]\s*$", ln)
+    if m:
+        skip = (m.group(1).strip() == rname)
+    if not skip:
+        out.append(ln)
+sig = "Required DatabaseOptional" if rgpg else "Optional TrustAll"
+directive = f"Include = {rurl}" if rurl.startswith("/") else f"Server = {rurl}"
+out.extend(["", f"[{rname}]", f"SigLevel = {sig}", directive])
+conf_p.write_text("\n".join(out).strip() + "\n", encoding="utf-8")
+PYEOF
+                    if ! grep -qF "Include = ${CONF_DROP}" /etc/pacman.conf 2>/dev/null; then
+                        cp -a /etc/pacman.conf /etc/pacman.conf.chameleon.bak 2>/dev/null || true
+                        printf "\n# Added by Chameleon Installer\nInclude = %s\n" "$CONF_DROP" >> /etc/pacman.conf
+                    fi
+                    pacman -Sy --noconfirm 2>&1
+                    RC=$?
+                fi
+                ;;
+            debian)
+                wait_apt_lock
+                export DEBIAN_FRONTEND=noninteractive
+                if [[ "$RURL" == ppa:* ]]; then
+                    if command -v add-apt-repository >/dev/null 2>&1; then
+                        add-apt-repository -y "$RURL" 2>&1
+                        RC=$?
+                    else
+                        echo "[!] 'add-apt-repository' (software-properties-common) is required for PPAs." >&2
+                        RC=1
+                    fi
+                else
+                    SAFE_F="$(echo "$RNAME" | tr -cd 'A-Za-z0-9._-')"
+                    KEY_OPT=""
+                    if [[ -n "$RGPG" && "$RGPG" =~ ^https?:// ]]; then
+                        mkdir -p /usr/share/keyrings
+                        KEY_FILE="/usr/share/keyrings/chameleon-${SAFE_F}.gpg"
+                        curl -fsSL "$RGPG" | gpg --dearmor -o "$KEY_FILE" 2>&1 || true
+                        [[ -s "$KEY_FILE" ]] && KEY_OPT="[signed-by=${KEY_FILE}] "
+                    fi
+                    if [[ "$RURL" == deb\ * ]]; then
+                        echo "$RURL" > "/etc/apt/sources.list.d/chameleon-${SAFE_F}.list"
+                    else
+                        SUITE="$(. /etc/os-release 2>/dev/null; echo "${VERSION_CODENAME:-stable}")"
+                        echo "deb ${KEY_OPT}${RURL} ${SUITE} main" > "/etc/apt/sources.list.d/chameleon-${SAFE_F}.list"
+                    fi
+                    apt-get update 2>&1
+                    RC=$?
+                fi
+                ;;
+            fedora)
+                if [[ "$RURL" == copr:* ]]; then
+                    dnf copr enable -y "${RURL#copr:}" 2>&1
+                    RC=$?
+                elif [[ "$RURL" == *.repo ]]; then
+                    dnf config-manager addrepo --from-repofile="$RURL" -y 2>&1 || dnf config-manager --add-repo "$RURL" 2>&1
+                    RC=$?
+                else
+                    SAFE_F="$(echo "$RNAME" | tr -cd 'A-Za-z0-9._-')"
+                    {
+                        echo "[${SAFE_F}]"
+                        echo "name=${RNAME}"
+                        echo "baseurl=${RURL}"
+                        echo "enabled=1"
+                        if [[ -n "$RGPG" ]]; then
+                            echo "gpgcheck=1"
+                            echo "gpgkey=${RGPG}"
+                        else
+                            echo "gpgcheck=0"
+                        fi
+                    } > "/etc/yum.repos.d/chameleon-${SAFE_F}.repo"
+                    dnf makecache -y 2>&1
+                    RC=$?
+                fi
+                ;;
+            gentoo)
+                if command -v eselect >/dev/null 2>&1; then
+                    if [[ -n "$RURL" ]]; then
+                        eselect repository add "$RNAME" git "$RURL" 2>&1
+                    else
+                        eselect repository enable "$RNAME" 2>&1
+                    fi
+                    RC=$?
+                    [[ "$RC" -eq 0 ]] && emaint sync -r "$RNAME" 2>&1
+                else
+                    echo "[!] Install app-eselect/eselect-repository first." >&2
+                    RC=1
+                fi
+                ;;
+            slackware)
+                if [[ -n "$RURL" && -f /etc/slackpkg/mirrors ]]; then
+                    echo "$RURL" >> /etc/slackpkg/mirrors
+                    RC=0
+                else
+                    echo "[!] Mirror URL required for Slackware." >&2
+                    RC=2
+                fi
+                ;;
+            *)
+                echo "[!] Unsupported distro family for add-repo: ${FAM}" >&2
+                RC=2
+                ;;
+        esac
+        echo "PROGRESS:100:Finished adding repository '${RNAME}' (exit ${RC})."
+        exit "$RC"
+        ;;
+
+    remove-repo)
+        # Usage: remove-repo <family> <name_or_alias>
+        FAM="${2:-}"
+        RNAME="${3:-}"
+        if [[ -z "$FAM" || -z "$RNAME" || ! "$RNAME" =~ ^[A-Za-z0-9._:@/-]+$ ]]; then
+            echo "[!] Invalid repository identifier: ${RNAME}" >&2
+            exit 2
+        fi
+        echo "PROGRESS:25:Removing ${FAM} repository '${RNAME}'..."
+        RC=1
+        case "$FAM" in
+            opensuse)
+                if [[ "$IS_IMMUTABLE" -eq 1 ]]; then
+                    transactional-update --non-interactive --continue run zypper --non-interactive rr "$RNAME" 2>&1
+                    RC=$?
+                    [[ "$RC" -eq 0 ]] && echo "REBOOT_RECOMMENDED=1"
+                else
+                    zypper --non-interactive rr "$RNAME" 2>&1
+                    RC=$?
+                fi
+                ;;
+            arch)
+                wait_pacman_lock
+                python3 - "$RNAME" <<'PYEOF'
+import sys, re
+from pathlib import Path
+target = sys.argv[1].strip()
+changed = False
+for path_str in ("/etc/pacman.d/chameleon-repos.conf", "/etc/pacman.conf"):
+    p = Path(path_str)
+    if not p.is_file():
+        continue
+    lines = p.read_text(encoding="utf-8", errors="ignore").splitlines()
+    out, in_sec, hit = [], False, False
+    for ln in lines:
+        m = re.match(r"^\s*\[([^\]]+)\]\s*$", ln)
+        if m:
+            in_sec = (m.group(1).strip() == target)
+            if in_sec:
+                hit = True
+        if in_sec:
+            if path_str == "/etc/pacman.conf":
+                out.append("#" + ln if not ln.lstrip().startswith("#") else ln)
+            # In chameleon-repos.conf, drop section completely
+            continue
+        out.append(ln)
+    if hit:
+        if path_str == "/etc/pacman.conf":
+            bak = Path("/etc/pacman.conf.chameleon.bak")
+            bak.write_text("\n".join(lines) + "\n", encoding="utf-8")
+        p.write_text("\n".join(out).strip() + "\n", encoding="utf-8")
+        changed = True
+if not changed:
+    sys.stderr.write(f"[!] Repository '[{target}]' was not found in pacman configuration.\n")
+    sys.exit(1)
+PYEOF
+                RC=$?
+                if [[ "$RC" -eq 0 ]]; then
+                    pacman -Sy --noconfirm 2>&1 || true
+                fi
+                ;;
+            debian)
+                wait_apt_lock
+                export DEBIAN_FRONTEND=noninteractive
+                SAFE_F="$(echo "$RNAME" | tr -cd 'A-Za-z0-9._-')"
+                REMOVED=0
+                if [[ "$RNAME" == ppa:* ]] && command -v add-apt-repository >/dev/null 2>&1; then
+                    add-apt-repository -y --remove "$RNAME" 2>&1 && REMOVED=1
+                fi
+                for f in "/etc/apt/sources.list.d/chameleon-${SAFE_F}.list" "/etc/apt/sources.list.d/${SAFE_F}.list" "/etc/apt/sources.list.d/${SAFE_F}.sources"; do
+                    if [[ -f "$f" ]]; then
+                        rm -f "$f"
+                        REMOVED=1
+                    fi
+                done
+                if [[ "$REMOVED" -eq 1 ]]; then
+                    apt-get update 2>&1
+                    RC=$?
+                else
+                    echo "[!] Could not locate APT source file for '${RNAME}'." >&2
+                    RC=1
+                fi
+                ;;
+            fedora)
+                SAFE_F="$(echo "$RNAME" | tr -cd 'A-Za-z0-9._-')"
+                if [[ -f "/etc/yum.repos.d/chameleon-${SAFE_F}.repo" ]]; then
+                    rm -f "/etc/yum.repos.d/chameleon-${SAFE_F}.repo"
+                    RC=0
+                elif [[ -f "/etc/yum.repos.d/${SAFE_F}.repo" ]]; then
+                    rm -f "/etc/yum.repos.d/${SAFE_F}.repo"
+                    RC=0
+                else
+                    dnf config-manager setopt "${RNAME}.enabled=0" 2>&1 || dnf config-manager --set-disabled "$RNAME" 2>&1
+                    RC=$?
+                fi
+                ;;
+            gentoo)
+                if command -v eselect >/dev/null 2>&1; then
+                    eselect repository remove -f "$RNAME" 2>&1
+                    RC=$?
+                else
+                    RC=1
+                fi
+                ;;
+            slackware)
+                echo "[!] Edit /etc/slackpkg/mirrors manually for Slackware mirror removal." >&2
+                RC=1
+                ;;
+            *)
+                echo "[!] Unsupported distro family for remove-repo: ${FAM}" >&2
+                RC=2
+                ;;
+        esac
+        echo "PROGRESS:100:Finished removing repository '${RNAME}' (exit ${RC})."
         exit "$RC"
         ;;
 

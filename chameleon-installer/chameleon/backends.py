@@ -36,6 +36,7 @@ from .appimage_engine import (
     search_appimages,
     update_appimage,
 )
+from .auth_session import AUTH_SESSION
 from .dep_resolver import DependencyResolutionOption, preflight_check_install
 from .distro_backends import (
     check_apt_updates,
@@ -1767,16 +1768,15 @@ def execute_dependency_resolution(
             return execute_app_action("install", alt, cfg, log_cb=log_cb, pct_cb=pct_cb, proc_cb=proc_cb)
         return False, "Alternate package reference missing.", False
 
-    pkexec = shutil.which("pkexec")
     helper = find_pkg_helper()
 
     if kind == "enable_repo":
         repo_id = str(payload.get("repo_id") or "")
-        if not pkexec or not repo_id:
-            return False, "pkexec is required to enable supplemental repositories.", False
+        if not repo_id:
+            return False, "Missing repository ID.", False
         if log_cb:
             log_cb(f"[*] Enabling supplemental repository '{payload.get('repo_name', repo_id)}'...")
-        rc = _stream_cmd([pkexec, helper, "enable-repo", repo_id], log_cb=log_cb, pct_cb=pct_cb, proc_cb=proc_cb)
+        rc = _run_privileged([helper, "enable-repo", repo_id], log_cb=log_cb, pct_cb=pct_cb, proc_cb=proc_cb)
         if rc != 0:
             return False, f"Failed to enable repository '{repo_id}' (exit {rc}).", False
         if log_cb:
@@ -1807,10 +1807,10 @@ def execute_dependency_resolution(
     if kind == "repair_flag":
         h_act = str(payload.get("helper_action") or "")
         pkg = str(payload.get("pkg") or item.install_ref)
-        if not pkexec or not h_act:
-            return False, "pkexec is required for package repair operations.", False
+        if not h_act:
+            return False, "Missing repair action.", False
         reboot_flag = [False]
-        rc = _stream_cmd([pkexec, helper, h_act, pkg], log_cb=log_cb, pct_cb=pct_cb, proc_cb=proc_cb, reboot_flag=reboot_flag)
+        rc = _run_privileged([helper, h_act, pkg], log_cb=log_cb, pct_cb=pct_cb, proc_cb=proc_cb, reboot_flag=reboot_flag)
         if rc == 0:
             return True, f"Resolved conflicts & installed {item.name}!", reboot_flag[0] or is_immutable_system()
         return False, f"Repair install exited with code {rc}.", reboot_flag[0]
@@ -1987,14 +1987,58 @@ def _stream_cmd(
 
 
 def _yay_env() -> dict[str, str]:
-    env = os.environ.copy()
+    return AUTH_SESSION.build_env(find_askpass_helper())
+
+
+def _run_privileged(
+    cmd: list[str],
+    log_cb: Callable[[str], None] | None = None,
+    pct_cb: Callable[[int], None] | None = None,
+    proc_cb: Callable[[subprocess.Popen], None] | None = None,
+    reboot_flag: list[bool] | None = None,
+    idle_timeout: int = 0,
+    output_tail: list[str] | None = None,
+) -> int:
+    """Run a privileged command using Chameleon's unified single-password sudo session.
+
+    Prompts for the password ONCE per session and carries across System, AUR, Flatpak,
+    and Repository management. Automatically falls back to pkexec if sudo is unavailable.
+    """
     askpass = find_askpass_helper()
-    if Path(askpass).is_file():
-        env["SUDO_ASKPASS"] = askpass
-    # Prevent git/gpg/makepkg from ever stalling on interactive prompts
-    env["GIT_TERMINAL_PROMPT"] = "0"
-    env.setdefault("QT_LOGGING_RULES", "qt.qpa.services=false")
-    return env
+    if AUTH_SESSION.sudo_available():
+        ok, err = AUTH_SESSION.ensure_authenticated(askpass, log_cb=log_cb)
+        if ok:
+            env = AUTH_SESSION.build_env(askpass)
+            return _stream_cmd(
+                ["sudo", "-A", *cmd],
+                log_cb=log_cb,
+                pct_cb=pct_cb,
+                proc_cb=proc_cb,
+                env=env,
+                reboot_flag=reboot_flag,
+                idle_timeout=idle_timeout,
+                output_tail=output_tail,
+            )
+        if AUTH_SESSION.sudo_available():
+            # User cancelled or wrong password 3 times — do not spam a second pkexec prompt
+            if log_cb:
+                log_cb(f"[!] {err}")
+            return 126
+
+    pkexec = shutil.which("pkexec")
+    if pkexec:
+        return _stream_cmd(
+            [pkexec, *cmd],
+            log_cb=log_cb,
+            pct_cb=pct_cb,
+            proc_cb=proc_cb,
+            reboot_flag=reboot_flag,
+            idle_timeout=idle_timeout,
+            output_tail=output_tail,
+        )
+    if log_cb:
+        log_cb("[!] Neither sudo nor pkexec is available for privileged operations.")
+    return 127
 
 
 def _build_aur_cmd(helper: str, pkgs: list[str] | None = None) -> list[str]:
@@ -2036,38 +2080,14 @@ def _build_aur_cmd(helper: str, pkgs: list[str] | None = None) -> list[str]:
 
 
 def _preauth_sudo_askpass(env: dict[str, str], log_cb: Callable[[str], None] | None = None) -> tuple[bool, str]:
-    """Authenticate sudo once upfront via SUDO_ASKPASS so AUR packages don't hang mid-build."""
-    if not shutil.which("sudo"):
+    """Authenticate once via Chameleon's unified single-password session agent."""
+    askpass = find_askpass_helper()
+    ok, msg = AUTH_SESSION.ensure_authenticated(askpass, log_cb=log_cb)
+    if ok:
+        # Refresh env dict in place so callers receive CHAMELEON_AUTH_SOCK & TOKEN
+        env.update(AUTH_SESSION.build_env(askpass, env))
         return True, ""
-    try:
-        # Fast check if sudo timestamp is already cached
-        chk = subprocess.run(
-            ["sudo", "-n", "-v"],
-            stdin=subprocess.DEVNULL,
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-            timeout=5,
-        )
-        if chk.returncode == 0:
-            return True, ""
-        if log_cb:
-            log_cb("[*] Requesting administrator authentication for AUR package installation…")
-        res = subprocess.run(
-            ["sudo", "-A", "-v"],
-            stdin=subprocess.DEVNULL,
-            capture_output=True,
-            text=True,
-            env=env,
-            timeout=120,
-        )
-        if res.returncode == 0:
-            return True, ""
-        err = (res.stderr or res.stdout or "Authentication cancelled or failed.").strip()
-        return False, err
-    except subprocess.TimeoutExpired:
-        return False, "Authentication prompt timed out after 120s."
-    except Exception as exc:
-        return False, f"Authentication error: {exc}"
+    return False, msg
 
 
 def _extract_aur_failure_hint(tail: list[str], rc: int) -> str:
@@ -2177,8 +2197,11 @@ def execute_app_action(
         if action == "install":
             remote = item.repo_or_remote or "flathub"
             cmd = ["flatpak", "install", scope_flag, "-y", "--noninteractive", remote, item.install_ref]
-            rc = _stream_cmd(cmd, log_cb=log_cb, pct_cb=pct_cb, proc_cb=proc_cb)
-            if rc != 0 and scope_flag == "--system":
+            if scope_flag == "--system" and AUTH_SESSION.sudo_available():
+                rc = _run_privileged(cmd, log_cb=log_cb, pct_cb=pct_cb, proc_cb=proc_cb)
+            else:
+                rc = _stream_cmd(cmd, log_cb=log_cb, pct_cb=pct_cb, proc_cb=proc_cb)
+            if rc != 0 and rc != 126 and scope_flag == "--system":
                 if log_cb:
                     log_cb("[*] Retrying Flatpak install in --user scope...")
                 rc = _stream_cmd(
@@ -2189,8 +2212,11 @@ def execute_app_action(
                 )
             return rc == 0, (f"Installed Flatpak {item.name}" if rc == 0 else f"Flatpak install failed (exit {rc})"), False
         cmd = ["flatpak", "uninstall", scope_flag, "-y", "--noninteractive", item.install_ref]
-        rc = _stream_cmd(cmd, log_cb=log_cb, pct_cb=pct_cb, proc_cb=proc_cb)
-        if rc != 0:
+        if scope_flag == "--system" and AUTH_SESSION.sudo_available():
+            rc = _run_privileged(cmd, log_cb=log_cb, pct_cb=pct_cb, proc_cb=proc_cb)
+        else:
+            rc = _stream_cmd(cmd, log_cb=log_cb, pct_cb=pct_cb, proc_cb=proc_cb)
+        if rc != 0 and rc != 126:
             rc = _stream_cmd(
                 ["flatpak", "uninstall", "-y", "--noninteractive", item.install_ref],
                 log_cb=log_cb,
@@ -2201,11 +2227,8 @@ def execute_app_action(
 
     if stype == "aur":
         if action == "remove":
-            pkexec = shutil.which("pkexec")
             helper = find_pkg_helper()
-            if not pkexec:
-                return False, "pkexec is required to remove packages.", False
-            rc = _stream_cmd([pkexec, helper, "pacman-remove", item.install_ref], log_cb=log_cb, pct_cb=pct_cb, proc_cb=proc_cb)
+            rc = _run_privileged([helper, "pacman-remove", item.install_ref], log_cb=log_cb, pct_cb=pct_cb, proc_cb=proc_cb)
             return rc == 0, (f"Removed {item.name}" if rc == 0 else f"Removal failed (exit {rc})"), False
         aur_helper = detect_aur_helper()
         if not shutil.which(aur_helper):
@@ -2222,10 +2245,7 @@ def execute_app_action(
         return False, f"AUR install failed for {item.name}: {_extract_aur_failure_hint(tail, rc)}", False
 
     if stype in ("rpm", "opi", "pacman", "apt", "pacstall", "dnf", "copr", "portage", "guru", "slackpkg", "sbo"):
-        pkexec = shutil.which("pkexec")
         helper = find_pkg_helper()
-        if not pkexec:
-            return False, "pkexec is required for system package administration.", False
         action_map = {
             ("pacman", "install"): "pacman-install",
             ("pacman", "remove"): "pacman-remove",
@@ -2251,11 +2271,11 @@ def execute_app_action(
             ("sbo", "remove"): "slackpkg-remove",
         }
         sub = action_map.get((stype, action), "rpm-install")
-        cmd = [pkexec, helper, sub, item.install_ref]
+        cmd = [helper, sub, item.install_ref]
         if stype == "copr" and action == "install" and item.extra.get("copr_pkg"):
             cmd.append(str(item.extra["copr_pkg"]))
         reboot_flag = [False]
-        rc = _stream_cmd(cmd, log_cb=log_cb, pct_cb=pct_cb, proc_cb=proc_cb, reboot_flag=reboot_flag)
+        rc = _run_privileged(cmd, log_cb=log_cb, pct_cb=pct_cb, proc_cb=proc_cb, reboot_flag=reboot_flag)
         if rc == 0:
             needs_reboot = reboot_flag[0] or ((stype in ("rpm", "opi", "dnf")) and is_immutable_system())
             suffix = " (staged in new atomic snapshot — reboot to activate)" if needs_reboot else ""
@@ -2341,10 +2361,13 @@ def apply_selected_updates(
     if mode == "flatpaks_only":
         ok = True
         if shutil.which("flatpak"):
-            for scope in ("--user", "--system"):
-                rc = _stream_cmd(["flatpak", "update", scope, "-y", "--noninteractive"], log_cb=log_cb, pct_cb=pct_cb, proc_cb=proc_cb)
-                if rc != 0 and scope == "--user":
-                    ok = False
+            rc_u = _stream_cmd(["flatpak", "update", "--user", "-y", "--noninteractive"], log_cb=log_cb, pct_cb=pct_cb, proc_cb=proc_cb)
+            if rc_u != 0:
+                ok = False
+            if AUTH_SESSION.sudo_available():
+                _run_privileged(["flatpak", "update", "--system", "-y", "--noninteractive"], log_cb=log_cb, pct_cb=pct_cb, proc_cb=proc_cb)
+            else:
+                _stream_cmd(["flatpak", "update", "--system", "-y", "--noninteractive"], log_cb=log_cb, pct_cb=pct_cb, proc_cb=proc_cb)
         return ok, "Flatpak updates finished.", False
 
     if mode == "single_aur" and family == "arch" and target_ref:
@@ -2371,6 +2394,12 @@ def apply_selected_updates(
         return False, f"AUR updates: {upd} updated, {len(failed)} failed — {fail_str}", False
 
     # --- Full unified update (mode == "all" | "all_no_appimages") ---
+    # Authenticate ONCE upfront so System, Flatpak --system, and AUR all share one session!
+    if AUTH_SESSION.sudo_available():
+        auth_ok, auth_err = AUTH_SESSION.ensure_authenticated(find_askpass_helper(), log_cb=log_cb)
+        if not auth_ok and AUTH_SESSION.sudo_available():
+            return False, f"Update cancelled: {auth_err}", False
+
     run_appimages = include_appimages and mode != "all_no_appimages"
     upd_ai, fail_ai = 0, 0
     if run_appimages:
@@ -2402,23 +2431,24 @@ def apply_selected_updates(
         if log_cb:
             log_cb("[*] Step 2: Updating Flatpak applications (user & system)...")
         _stream_cmd(["flatpak", "update", "--user", "-y", "--noninteractive"], log_cb=log_cb, proc_cb=proc_cb)
-        if family == "arch":
-            _stream_cmd(["flatpak", "update", "--system", "-y", "--noninteractive"], log_cb=log_cb, proc_cb=proc_cb)
+        if family in ("arch", "debian", "fedora", "gentoo", "slackware"):
+            if AUTH_SESSION.sudo_available():
+                _run_privileged(["flatpak", "update", "--system", "-y", "--noninteractive"], log_cb=log_cb, proc_cb=proc_cb)
+            else:
+                _stream_cmd(["flatpak", "update", "--system", "-y", "--noninteractive"], log_cb=log_cb, proc_cb=proc_cb)
 
-    pkexec = shutil.which("pkexec")
     if family == "arch":
-        if pkexec:
-            if log_cb:
-                log_cb("[*] Step 3: Running Arch/CachyOS system upgrade (pacman -Syu)...")
-            rc = _stream_cmd(
-                [pkexec, find_pkg_helper(), "pacman-upgrade"],
-                log_cb=log_cb,
-                pct_cb=pct_cb,
-                proc_cb=proc_cb,
-                reboot_flag=reboot_flag,
-            )
-            if rc != 0:
-                return False, f"pacman -Syu finished with exit code {rc} ({upd_ai} AppImage(s) updated).", reboot_flag[0]
+        if log_cb:
+            log_cb("[*] Step 3: Running Arch/CachyOS system upgrade (pacman -Syu)...")
+        rc = _run_privileged(
+            [find_pkg_helper(), "pacman-upgrade"],
+            log_cb=log_cb,
+            pct_cb=pct_cb,
+            proc_cb=proc_cb,
+            reboot_flag=reboot_flag,
+        )
+        if rc != 0:
+            return False, f"pacman -Syu finished with exit code {rc} ({ai_summary}).", reboot_flag[0]
         helper = detect_aur_helper()
         aur_failed: list[tuple[str, str]] = []
         aur_upd = 0
@@ -2456,31 +2486,30 @@ def apply_selected_updates(
             "gentoo": "portage-upgrade",
             "slackware": "slackpkg-upgrade",
         }[family]
-        if pkexec:
+        if log_cb:
+            log_cb(f"[*] Step 3: Running {family.title()} system upgrade ({upg_action})...")
+        rc = _run_privileged(
+            [find_pkg_helper(), upg_action],
+            log_cb=log_cb,
+            pct_cb=pct_cb,
+            proc_cb=proc_cb,
+            reboot_flag=reboot_flag,
+        )
+        if rc != 0:
+            return False, f"System upgrade finished with exit code {rc} ({ai_summary}).", reboot_flag[0]
+        if family == "debian" and shutil.which("pacstall"):
             if log_cb:
-                log_cb(f"[*] Step 3: Running {family.title()} system upgrade ({upg_action})...")
-            rc = _stream_cmd(
-                [pkexec, find_pkg_helper(), upg_action],
-                log_cb=log_cb,
-                pct_cb=pct_cb,
-                proc_cb=proc_cb,
-                reboot_flag=reboot_flag,
-            )
-            if rc != 0:
-                return False, f"System upgrade finished with exit code {rc} ({upd_ai} AppImage(s) updated).", reboot_flag[0]
-            if family == "debian" and shutil.which("pacstall"):
-                if log_cb:
-                    log_cb("[*] Step 4: Updating Pacstall community packages...")
-                _stream_cmd([pkexec, find_pkg_helper(), "pacstall-upgrade"], log_cb=log_cb, proc_cb=proc_cb)
+                log_cb("[*] Step 4: Updating Pacstall community packages...")
+            _run_privileged([find_pkg_helper(), "pacstall-upgrade"], log_cb=log_cb, proc_cb=proc_cb)
         return True, f"All {family.title()} updates complete! ({ai_summary} + System & Flatpaks synced).", reboot_flag[0]
 
     # openSUSE / ImagineOS path
     apply_script = Path("/usr/sbin/imagineos-apply-updates.sh")
-    if apply_script.is_file() and pkexec:
+    if apply_script.is_file():
         if log_cb:
             log_cb("[*] Step 3: Running ImagineOS system update helper (RPMs, System Flatpaks & Bundled GitHub Apps)...")
-        rc = _stream_cmd(
-            [pkexec, str(apply_script), "--with-refresh"],
+        rc = _run_privileged(
+            [str(apply_script), "--with-refresh"],
             log_cb=log_cb,
             pct_cb=pct_cb,
             proc_cb=proc_cb,
@@ -2488,11 +2517,111 @@ def apply_selected_updates(
         )
         needs_reboot = reboot_flag[0] or is_immutable_system()
         if rc != 0:
-            return False, f"System update finished with warnings (exit {rc}); AppImages updated: {upd_ai}.", needs_reboot
+            return False, f"System update finished with warnings (exit {rc}); {ai_summary}.", needs_reboot
         return True, f"All updates complete! ({ai_summary} + System RPMs & Flatpaks synced).", needs_reboot
-    elif pkexec:
-        rc = _stream_cmd([pkexec, find_pkg_helper(), "rpm-upgrade"], log_cb=log_cb, pct_cb=pct_cb, proc_cb=proc_cb, reboot_flag=reboot_flag)
-        return rc == 0, f"openSUSE upgrade complete ({ai_summary}).", reboot_flag[0]
+    rc = _run_privileged([find_pkg_helper(), "rpm-upgrade"], log_cb=log_cb, pct_cb=pct_cb, proc_cb=proc_cb, reboot_flag=reboot_flag)
+    return rc == 0, f"openSUSE upgrade complete ({ai_summary}).", reboot_flag[0]
+
+
+# ==============================================================================
+# Cross-Distro Repository & Flatpak Remote Add / Remove Management
+# ==============================================================================
+CORE_PROTECTED_REPOS = {
+    "core",
+    "extra",
+    "cachyos",
+    "cachyos-v3",
+    "cachyos-v4",
+    "cachyos-core-v3",
+    "cachyos-core-v4",
+    "cachyos-extra-v3",
+    "cachyos-extra-v4",
+    "repo-oss",
+    "repo-update",
+    "download.opensuse.org-oss",
+    "fedora",
+    "updates",
+}
+
+
+def add_repository(
+    repo_type: str,  # "flatpak" | "native"
+    name: str,
+    url_or_spec: str,
+    scope: str = "system",
+    gpg_key: str = "",
+    log_cb: Callable[[str], None] | None = None,
+    pct_cb: Callable[[int], None] | None = None,
+    proc_cb: Callable[[subprocess.Popen], None] | None = None,
+) -> tuple[bool, str, bool]:
+    """Add a Flatpak remote or native distro repository using the unified single-auth session."""
+    clean_name = name.strip()
+    clean_url = url_or_spec.strip()
+    clean_gpg = gpg_key.strip()
+    if not clean_name:
+        return False, "Repository name / alias is required.", False
+
+    if repo_type == "flatpak":
+        if not shutil.which("flatpak"):
+            return False, "Flatpak is not installed on this system.", False
+        if not clean_url:
+            return False, "Flatpak remote URL (.flatpakrepo) is required.", False
+        scope_flag = "--user" if scope == "user" else "--system"
+        cmd = ["flatpak", "remote-add", scope_flag, "--if-not-exists", clean_name, clean_url]
+        if scope_flag == "--system" and AUTH_SESSION.sudo_available():
+            rc = _run_privileged(cmd, log_cb=log_cb, pct_cb=pct_cb, proc_cb=proc_cb)
+        else:
+            rc = _stream_cmd(cmd, log_cb=log_cb, pct_cb=pct_cb, proc_cb=proc_cb)
+        if rc == 0:
+            return True, f"Added Flatpak remote '{clean_name}' ({scope}).", False
+        return False, f"Failed to add Flatpak remote '{clean_name}' (exit {rc}).", False
+
+    # Native distro repository
+    fam = detect_distro_family()
+    helper = find_pkg_helper()
+    reboot_flag = [False]
+    cmd = [helper, "add-repo", fam, clean_name, clean_url]
+    if clean_gpg:
+        cmd.append(clean_gpg)
+    rc = _run_privileged(cmd, log_cb=log_cb, pct_cb=pct_cb, proc_cb=proc_cb, reboot_flag=reboot_flag)
+    if rc == 0:
+        return True, f"Added {fam} repository '{clean_name}' and refreshed metadata.", reboot_flag[0]
+    return False, f"Failed to add repository '{clean_name}' (exit {rc}).", reboot_flag[0]
+
+
+def remove_repository(
+    repo_type: str,  # "flatpak" | "native"
+    name: str,
+    scope: str = "system",
+    log_cb: Callable[[str], None] | None = None,
+    pct_cb: Callable[[int], None] | None = None,
+    proc_cb: Callable[[subprocess.Popen], None] | None = None,
+) -> tuple[bool, str, bool]:
+    """Remove a Flatpak remote or native distro repository using the unified single-auth session."""
+    clean_name = name.strip()
+    if not clean_name:
+        return False, "Repository name is required.", False
+
+    if repo_type == "flatpak":
+        if not shutil.which("flatpak"):
+            return False, "Flatpak is not installed on this system.", False
+        scope_flag = "--user" if scope == "user" else "--system"
+        cmd = ["flatpak", "remote-delete", scope_flag, "--force", clean_name]
+        if scope_flag == "--system" and AUTH_SESSION.sudo_available():
+            rc = _run_privileged(cmd, log_cb=log_cb, pct_cb=pct_cb, proc_cb=proc_cb)
+        else:
+            rc = _stream_cmd(cmd, log_cb=log_cb, pct_cb=pct_cb, proc_cb=proc_cb)
+        if rc == 0:
+            return True, f"Removed Flatpak remote '{clean_name}' ({scope}).", False
+        return False, f"Failed to remove Flatpak remote '{clean_name}' (exit {rc}).", False
+
+    fam = detect_distro_family()
+    helper = find_pkg_helper()
+    reboot_flag = [False]
+    rc = _run_privileged([helper, "remove-repo", fam, clean_name], log_cb=log_cb, pct_cb=pct_cb, proc_cb=proc_cb, reboot_flag=reboot_flag)
+    if rc == 0:
+        return True, f"Removed {fam} repository '{clean_name}'.", reboot_flag[0]
+    return False, f"Failed to remove repository '{clean_name}' (exit {rc}).", reboot_flag[0]
 
     return fail_ai == 0, f"Updates finished ({ai_summary} + user Flatpaks).", False
 

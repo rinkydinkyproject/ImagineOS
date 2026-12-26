@@ -1,15 +1,37 @@
 #!/usr/bin/env python3
-"""Always-on-top native authentication dialog for SUDO_ASKPASS inside Chameleon Installer.
+"""Always-on-top native authentication dialog + single-session agent client for SUDO_ASKPASS.
 
-Prefers native KDE kdialog on Plasma Wayland (guaranteed focus & always-on-top),
-falling back to a WindowStaysOnTopHint PyQt6 password dialog.
+1. If Chameleon's in-memory session agent is unlocked (CHAMELEON_AUTH_SOCK + CHAMELEON_AUTH_TOKEN),
+   retrieves the verified session credential instantaneously over the 0600 SO_PEERCRED socket so
+   the user never has to re-enter their password across System, AUR, Flatpak & Repo operations.
+2. Otherwise prompts once using native KDE kdialog on Plasma Wayland (guaranteed always-on-top)
+   or a WindowStaysOnTopHint PyQt6 password dialog.
 """
 import os
 import shutil
+import socket
 import subprocess
 import sys
 
 os.environ.setdefault("QT_LOGGING_RULES", "qt.qpa.services=false")
+
+
+def _try_session_agent() -> str:
+    if os.environ.get("CHAMELEON_FORCE_PROMPT") == "1":
+        return ""
+    sock_path = os.environ.get("CHAMELEON_AUTH_SOCK", "").strip()
+    token = os.environ.get("CHAMELEON_AUTH_TOKEN", "").strip()
+    if not sock_path or not token or not os.path.exists(sock_path):
+        return ""
+    try:
+        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as s:
+            s.settimeout(2.0)
+            s.connect(sock_path)
+            s.sendall(f"GET {token}\n".encode("utf-8"))
+            data = s.recv(4096).decode("utf-8", errors="ignore").rstrip("\r\n")
+            return data
+    except Exception:
+        return ""
 
 
 def _try_kdialog(prompt: str) -> int | None:
@@ -34,7 +56,13 @@ def _try_kdialog(prompt: str) -> int | None:
 
 
 def main() -> int:
-    prompt = " ".join(sys.argv[1:]).strip() or "Enter your password to complete AUR package operation:"
+    cached = _try_session_agent()
+    if cached:
+        sys.stdout.write(cached + "\n")
+        sys.stdout.flush()
+        return 0
+
+    prompt = " ".join(sys.argv[1:]).strip() or "Enter your password for Chameleon Installer:"
     kd_rc = _try_kdialog(prompt)
     if kd_rc is not None:
         return kd_rc

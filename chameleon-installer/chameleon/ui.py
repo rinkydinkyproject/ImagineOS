@@ -69,7 +69,10 @@ from .appimage_engine import (
     scan_appimage_directory,
     set_appimage_source,
 )
+from .auth_session import AUTH_SESSION
 from .backends import (
+    CORE_PROTECTED_REPOS,
+    add_repository,
     apply_selected_updates,
     check_all_updates,
     enrich_item_detail,
@@ -83,6 +86,7 @@ from .backends import (
     list_native_repos,
     load_storefront_section,
     preflight_check_install,
+    remove_repository,
     terminate_process_tree,
     unified_search,
 )
@@ -880,6 +884,272 @@ class UpdateAllDialog(QDialog):
         self.include_appimages = self.chk_appimages.isChecked()
         self.cleanup_old_appimages = self.chk_cleanup.isChecked() if self.include_appimages else False
         self.include_aur = self.chk_aur.isChecked() if self.chk_aur is not None else False
+        self.accept()
+
+
+class RepoActionWorker(QThread):
+    log_line = pyqtSignal(str)
+    progress = pyqtSignal(int)
+    finished_repo = pyqtSignal(bool, str, bool)
+
+    def __init__(
+        self,
+        op: str,  # "add" | "remove"
+        repo_type: str,
+        name: str,
+        url_or_spec: str = "",
+        scope: str = "system",
+        gpg_key: str = "",
+    ):
+        super().__init__()
+        self.op = op
+        self.repo_type = repo_type
+        self.name = name
+        self.url_or_spec = url_or_spec
+        self.scope = scope
+        self.gpg_key = gpg_key
+        self._proc = None
+
+    def cancel(self):
+        terminate_process_tree(self._proc)
+
+    def run(self):
+        try:
+            if self.op == "add":
+                ok, msg, reb = add_repository(
+                    self.repo_type,
+                    self.name,
+                    self.url_or_spec,
+                    scope=self.scope,
+                    gpg_key=self.gpg_key,
+                    log_cb=self.log_line.emit,
+                    pct_cb=self.progress.emit,
+                    proc_cb=lambda p: setattr(self, "_proc", p),
+                )
+            else:
+                ok, msg, reb = remove_repository(
+                    self.repo_type,
+                    self.name,
+                    scope=self.scope,
+                    log_cb=self.log_line.emit,
+                    pct_cb=self.progress.emit,
+                    proc_cb=lambda p: setattr(self, "_proc", p),
+                )
+            self.finished_repo.emit(ok, msg, reb)
+        except Exception as exc:
+            self.log_line.emit(traceback.format_exc())
+            self.finished_repo.emit(False, f"Repository operation failed: {exc}", False)
+
+
+class AddRepoDialog(QDialog):
+    """Cross-distro Add Repository / Flatpak Remote dialog with quick presets."""
+
+    def __init__(self, distro: dict, parent=None):
+        super().__init__(parent)
+        self.distro = distro
+        self.family = distro.get("family", "opensuse")
+        self.setWindowTitle("Add Repository or Flatpak Remote")
+        self.setMinimumWidth(580)
+
+        self.repo_type = "native"
+        self.repo_name = ""
+        self.repo_url = ""
+        self.repo_scope = "system"
+        self.repo_gpg = ""
+
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(20, 18, 20, 18)
+        lay.setSpacing(12)
+
+        banner = QFrame()
+        banner.setObjectName("HeroBanner")
+        bl = QVBoxLayout(banner)
+        bl.setContentsMargins(16, 12, 16, 12)
+        bl.setSpacing(3)
+        bt = QLabel("Add Software Repository / Remote")
+        bt.setStyleSheet("color: #ffffff; font-size: 12.5pt; font-weight: 800; border: none; background: transparent;")
+        bl.addWidget(bt)
+        bs = QLabel(
+            f"Add a new {distro.get('native_label', 'Native')} repository or Flatpak remote. "
+            "Uses your single Chameleon authentication session."
+        )
+        bs.setWordWrap(True)
+        bs.setStyleSheet("color: #ede9fe; font-size: 9pt; border: none; background: transparent;")
+        bl.addWidget(bs)
+        lay.addWidget(banner)
+
+        form_card = QFrame()
+        form_card.setObjectName("DetailCard")
+        fl = QVBoxLayout(form_card)
+        fl.setContentsMargins(16, 14, 16, 14)
+        fl.setSpacing(10)
+
+        row_type = QHBoxLayout()
+        row_type.addWidget(QLabel("Repository Format:"))
+        self.type_combo = QComboBox()
+        self.type_combo.addItem(f"Native Distro Repo ({distro.get('native_label', 'System')})", "native")
+        self.type_combo.addItem("Flatpak Remote (.flatpakrepo)", "flatpak")
+        row_type.addWidget(self.type_combo, 1)
+        fl.addLayout(row_type)
+
+        self.scope_row_w = QWidget()
+        sr = QHBoxLayout(self.scope_row_w)
+        sr.setContentsMargins(0, 0, 0, 0)
+        sr.addWidget(QLabel("Flatpak Scope:"))
+        self.scope_combo = QComboBox()
+        self.scope_combo.addItems(["system", "user"])
+        sr.addWidget(self.scope_combo, 1)
+        fl.addWidget(self.scope_row_w)
+
+        row_pre = QHBoxLayout()
+        row_pre.addWidget(QLabel("Quick Preset:"))
+        self.preset_combo = QComboBox()
+        row_pre.addWidget(self.preset_combo, 1)
+        fl.addLayout(row_pre)
+
+        fl.addWidget(QLabel("Repository Name / Alias:"))
+        self.name_edit = QLineEdit()
+        fl.addWidget(self.name_edit)
+
+        self.url_lbl = QLabel("Repository URL / Spec:")
+        fl.addWidget(self.url_lbl)
+        self.url_edit = QLineEdit()
+        fl.addWidget(self.url_edit)
+
+        self.gpg_box = QWidget()
+        gl = QVBoxLayout(self.gpg_box)
+        gl.setContentsMargins(0, 0, 0, 0)
+        gl.setSpacing(4)
+        gl.addWidget(QLabel("Optional GPG Key URL or Key ID (leave blank if signed/automatic):"))
+        self.gpg_edit = QLineEdit()
+        self.gpg_edit.setPlaceholderText("e.g. https://example.org/repo.asc or 3056513887B78AEB")
+        gl.addWidget(self.gpg_edit)
+        fl.addWidget(self.gpg_box)
+
+        self.hint_lbl = QLabel("")
+        self.hint_lbl.setWordWrap(True)
+        self.hint_lbl.setStyleSheet("color: #a6adc8; font-size: 8.4pt; border: none; background: transparent;")
+        fl.addWidget(self.hint_lbl)
+        lay.addWidget(form_card)
+
+        btn_row = QHBoxLayout()
+        btn_row.addStretch()
+        btn_cancel = QPushButton("Cancel")
+        btn_cancel.clicked.connect(self.reject)
+        btn_row.addWidget(btn_cancel)
+        self.btn_add = QPushButton("Add Repository")
+        self.btn_add.setProperty("primary", "true")
+        self.btn_add.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_add.setStyleSheet("border-radius: 14px; padding: 7px 20px; font-weight: 700;")
+        self.btn_add.clicked.connect(self._confirm)
+        btn_row.addWidget(self.btn_add)
+        lay.addLayout(btn_row)
+
+        self.type_combo.currentIndexChanged.connect(self._on_type_changed)
+        self.preset_combo.currentIndexChanged.connect(self._on_preset_changed)
+        self._on_type_changed()
+
+    def _presets_for_mode(self, mode: str) -> list[tuple[str, str, str, str]]:
+        # (label, name, url, gpg)
+        if mode == "flatpak":
+            return [
+                ("Custom Flatpak Remote…", "", "", ""),
+                ("Flathub (Official Stable)", "flathub", "https://dl.flathub.org/repo/flathub.flatpakrepo", ""),
+                ("Flathub Beta", "flathub-beta", "https://flathub.org/beta-repo/flathub-beta.flatpakrepo", ""),
+                ("GNOME Nightly", "gnome-nightly", "https://nightly.gnome.org/gnome-nightly.flatpakrepo", ""),
+                ("KDE Apps Nightly", "kdeapps", "https://distribute.kde.org/kdeapps.flatpakrepo", ""),
+            ]
+        if self.family == "arch":
+            return [
+                ("Custom Pacman Repository…", "", "", ""),
+                ("Arch [multilib] (32-bit Gaming / Wine)", "multilib", "/etc/pacman.d/mirrorlist", ""),
+                ("Chaotic-AUR (Prebuilt AUR Packages)", "chaotic-aur", "https://cdn-mirror.chaotic.cx/$repo/$arch", "3056513887B78AEB"),
+            ]
+        if self.family == "opensuse":
+            return [
+                ("Custom openSUSE Zypper Repo…", "", "", ""),
+                ("Packman Essentials (Slowroll)", "packman-essentials", "https://ftp.gwdg.de/pub/linux/misc/packman/suse/openSUSE_Slowroll/Essentials/", ""),
+                ("openSUSE Games:Tools (Slowroll)", "games-tools", "https://download.opensuse.org/repositories/games:/tools/openSUSE_Slowroll/", ""),
+                ("ImagineOS Official RPM Repo", "imagineos", "https://rinkydinkyproject.github.io/imagineos-repo/", ""),
+            ]
+        if self.family == "debian":
+            return [
+                ("Custom APT Repository / PPA…", "", "", ""),
+                ("Mozilla Team PPA (Ubuntu Firefox/Thunderbird)", "mozillateam", "ppa:mozillateam/ppa", ""),
+                ("Kisak Mesa Fresh PPA (Gaming GPUs)", "kisak-mesa", "ppa:kisak/kisak-mesa", ""),
+            ]
+        if self.family == "fedora":
+            return [
+                ("Custom Fedora DNF / COPR Repo…", "", "", ""),
+                ("Brave Browser Official Repo", "brave-browser", "https://brave-browser-rpm-release.s3.brave.com/brave-browser.repo", ""),
+            ]
+        if self.family == "gentoo":
+            return [
+                ("Custom Gentoo Overlay…", "", "", ""),
+                ("GURU Official Community Overlay", "guru", "", ""),
+                ("Steam Overlay", "steam-overlay", "", ""),
+            ]
+        return [("Custom Repository…", "", "", "")]
+
+    def _on_type_changed(self):
+        mode = str(self.type_combo.currentData() or "native")
+        is_fp = mode == "flatpak"
+        self.scope_row_w.setVisible(is_fp)
+        self.gpg_box.setVisible(not is_fp)
+        self.btn_add.setText("Add Flatpak Remote" if is_fp else "Add Repository")
+
+        self.preset_combo.blockSignals(True)
+        self.preset_combo.clear()
+        for lbl, n, u, g in self._presets_for_mode(mode):
+            self.preset_combo.addItem(lbl, (n, u, g))
+        self.preset_combo.blockSignals(False)
+
+        if is_fp:
+            self.name_edit.setPlaceholderText("e.g. flathub-beta")
+            self.url_edit.setPlaceholderText("https://flathub.org/beta-repo/flathub-beta.flatpakrepo")
+            self.hint_lbl.setText("Paste any .flatpakrepo URL to add a Flatpak remote.")
+        elif self.family == "arch":
+            self.name_edit.setPlaceholderText("e.g. chaotic-aur or custom-repo")
+            self.url_edit.setPlaceholderText("https://mirror.example.org/$repo/os/$arch  (or /etc/pacman.d/mirrorlist)")
+            self.hint_lbl.setText("Stored cleanly in /etc/pacman.d/chameleon-repos.conf with automatic backup of pacman.conf.")
+        elif self.family == "debian":
+            self.name_edit.setPlaceholderText("e.g. my-ppa or vendor-repo")
+            self.url_edit.setPlaceholderText("ppa:owner/repo  or  deb https://repo.example.org stable main")
+            self.hint_lbl.setText("Supports Ubuntu PPAs (ppa:...), full 'deb ...' lines, or direct HTTPS repo URLs.")
+        elif self.family == "fedora":
+            self.name_edit.setPlaceholderText("e.g. my-copr or vendor-repo")
+            self.url_edit.setPlaceholderText("copr:owner/project  or  https://example.org/app.repo  or  baseurl")
+            self.hint_lbl.setText("Supports COPR (copr:owner/project), .repo files, or direct baseurl entries.")
+        else:
+            self.name_edit.setPlaceholderText("e.g. packman-essentials")
+            self.url_edit.setPlaceholderText("https://download.opensuse.org/repositories/...")
+            self.hint_lbl.setText("Adds the repository via your native package manager and refreshes metadata.")
+
+    def _on_preset_changed(self):
+        data = self.preset_combo.currentData()
+        if not data:
+            return
+        n, u, g = data
+        if n or u:
+            self.name_edit.setText(n)
+            self.url_edit.setText(u)
+            self.gpg_edit.setText(g)
+
+    def _confirm(self):
+        mode = str(self.type_combo.currentData() or "native")
+        name = self.name_edit.text().strip()
+        url = self.url_edit.text().strip()
+        if not name:
+            QMessageBox.warning(self, __app_name__, "Please enter a repository name / alias.")
+            return
+        if not url and not (mode == "native" and self.family == "gentoo"):
+            QMessageBox.warning(self, __app_name__, "Please enter a repository URL or spec.")
+            return
+        self.repo_type = mode
+        self.repo_name = name
+        self.repo_url = url
+        self.repo_scope = self.scope_combo.currentText()
+        self.repo_gpg = self.gpg_edit.text().strip()
         self.accept()
 
 
@@ -1756,6 +2026,20 @@ class ChameleonMainWindow(QMainWindow):
         self.btn_cancel.hide()
         self.btn_cancel.clicked.connect(self._cancel_active_worker)
         status_row.addWidget(self.btn_cancel)
+
+        self.btn_auth_lock = QPushButton("🔓 Session Unlocked · Lock")
+        self.btn_auth_lock.setToolTip(
+            "Your single administrator password is active across System, AUR, Flatpak & Repo operations.\n"
+            "Click to lock immediately (also locks automatically after 20 min idle or on exit)."
+        )
+        self.btn_auth_lock.setStyleSheet(
+            "QPushButton { background: #14362a; border: 1px solid #10b981; color: #a7f3d0; "
+            "border-radius: 10px; font-size: 8.2pt; font-weight: 700; padding: 3px 10px; }"
+            "QPushButton:hover { background: #7f1d1d; border-color: #ef4444; color: #ffffff; }"
+        )
+        self.btn_auth_lock.clicked.connect(self._lock_auth_session)
+        self.btn_auth_lock.hide()
+        status_row.addWidget(self.btn_auth_lock)
 
         self.btn_toggle_log = QPushButton("Show Console")
         self.btn_toggle_log.setStyleSheet("font-size: 8.5pt; padding: 4px 10px;")
@@ -2644,8 +2928,25 @@ class ChameleonMainWindow(QMainWindow):
         pl.addLayout(row_btns)
         lay.addWidget(pref_card)
 
-        self.sources_table = QTableWidget(0, 4)
-        self.sources_table.setHorizontalHeaderLabels(["Format", "Repository / Remote", "Status / Priority", "URL"])
+        repo_bar = QHBoxLayout()
+        repo_hdr = QLabel("Configured Repositories & Flatpak Remotes")
+        repo_hdr.setStyleSheet("font-size: 11.5pt; font-weight: 700; color: #f3e8ff;")
+        repo_bar.addWidget(repo_hdr)
+        repo_bar.addStretch()
+
+        btn_add_repo = QPushButton("+ Add Repository / Remote")
+        btn_add_repo.setProperty("primary", "true")
+        btn_add_repo.setCursor(Qt.CursorShape.PointingHandCursor)
+        btn_add_repo.clicked.connect(self._open_add_repo_dialog)
+        repo_bar.addWidget(btn_add_repo)
+
+        btn_ref_repos = QPushButton("Refresh")
+        btn_ref_repos.clicked.connect(self._load_sources_table)
+        repo_bar.addWidget(btn_ref_repos)
+        lay.addLayout(repo_bar)
+
+        self.sources_table = QTableWidget(0, 5)
+        self.sources_table.setHorizontalHeaderLabels(["Format", "Repository / Remote", "Status / Priority", "URL", "Action"])
         self.sources_table.setAlternatingRowColors(True)
         self.sources_table.verticalHeader().setVisible(False)
         self.sources_table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
@@ -2654,6 +2955,7 @@ class ChameleonMainWindow(QMainWindow):
         sh.setSectionResizeMode(1, QHeaderView.ResizeMode.ResizeToContents)
         sh.setSectionResizeMode(2, QHeaderView.ResizeMode.ResizeToContents)
         sh.setSectionResizeMode(3, QHeaderView.ResizeMode.Stretch)
+        sh.setSectionResizeMode(4, QHeaderView.ResizeMode.ResizeToContents)
         lay.addWidget(self.sources_table, 1)
         return page
 
@@ -3103,6 +3405,7 @@ class ChameleonMainWindow(QMainWindow):
         self.progress_bar.setValue(100 if ok else 0)
         self._set_status(msg)
         self._append_log(f"[{'+' if ok else '!'}] {msg}")
+        self._refresh_auth_indicator()
 
         if ok and action_info is not None:
             act, item = action_info
@@ -3278,12 +3581,15 @@ class ChameleonMainWindow(QMainWindow):
         self.progress_bar.setValue(100 if ok else 0)
         self._set_status(msg)
         self._append_log(f"[{'+' if ok else '!'}] {msg}")
+        self._refresh_auth_indicator()
         if needs_reboot:
             QMessageBox.information(
                 self,
                 "Reboot Recommended",
                 f"{msg}\n\nA kernel or core atomic snapshot update was installed — please reboot when convenient.",
             )
+        elif not ok:
+            QMessageBox.warning(self, __app_name__, msg)
         self._check_updates()
 
     # ------------------------------------------------------------------
@@ -3484,36 +3790,131 @@ class ChameleonMainWindow(QMainWindow):
     # ------------------------------------------------------------------
     def _load_sources_table(self):
         self.sources_table.setRowCount(0)
-        rows = [
-            ("AppImage", "AppImageHub Curated Catalog", "Cached (24h)", "https://appimage.github.io/feed.json"),
-            ("AppImage", "AM / Portable-Linux-Apps", "Cached (24h)", "https://portable-linux-apps.github.io/"),
-            ("AppImage", "Upstream Web CDN Updater", "Zero-API-Limit", "https://github.com/*/releases/latest"),
+        # Tuple: (format_lbl, display_name, status, url, rm_info)
+        rows: list[tuple[str, str, str, str, tuple[str, str, str] | None]] = [
+            ("AppImage", "AppImageHub Curated Catalog", "Cached (24h)", "https://appimage.github.io/feed.json", None),
+            ("AppImage", "AM / Portable-Linux-Apps", "Cached (24h)", "https://portable-linux-apps.github.io/", None),
+            ("AppImage", "Upstream Web CDN Updater", "Zero-API-Limit", "https://github.com/*/releases/latest", None),
         ]
         dis_key, _ = self._community_cfg_keys()
         st_disc = "Disclaimer dismissed" if self.cfg.get(dis_key) else "Disclaimer active"
         comm_rows = {
-            "arch": ("AUR", f"Arch User Repository ({self.distro['aur_helper']})", st_disc, "https://aur.archlinux.org"),
-            "debian": ("Pacstall", "Pacstall Community Packages (Debian/Ubuntu)", st_disc, "https://pacstall.dev"),
-            "fedora": ("COPR", "Fedora COPR Community Repositories", st_disc, "https://copr.fedorainfracloud.org"),
-            "gentoo": ("GURU", "Gentoo GURU Community Overlay", st_disc, "https://wiki.gentoo.org/wiki/Project:GURU"),
-            "slackware": ("SBo", "SlackBuilds.org Community Scripts", st_disc, "https://slackbuilds.org"),
-            "opensuse": ("OPI", "openSUSE Build Service (Community)", st_disc, "https://build.opensuse.org"),
+            "arch": ("AUR", f"Arch User Repository ({self.distro['aur_helper']})", st_disc, "https://aur.archlinux.org", None),
+            "debian": ("Pacstall", "Pacstall Community Packages (Debian/Ubuntu)", st_disc, "https://pacstall.dev", None),
+            "fedora": ("COPR", "Fedora COPR Community Repositories", st_disc, "https://copr.fedorainfracloud.org", None),
+            "gentoo": ("GURU", "Gentoo GURU Community Overlay", st_disc, "https://wiki.gentoo.org/wiki/Project:GURU", None),
+            "slackware": ("SBo", "SlackBuilds.org Community Scripts", st_disc, "https://slackbuilds.org", None),
+            "opensuse": ("OPI", "openSUSE Build Service (Community)", st_disc, "https://build.opensuse.org", None),
         }
         rows.append(comm_rows.get(self.distro["family"], comm_rows["opensuse"]))
 
         for r in list_flatpak_remotes():
-            rows.append(("Flatpak", f"{r['title']} ({r['scope']})", "Enabled", r["url"]))
+            rt = r["title"] if r.get("title") and r["title"] != "-" else r["name"]
+            rows.append(("Flatpak", f"{rt} ({r['scope']})", "Enabled", r["url"], ("flatpak", r["name"], r["scope"])))
         native_lbl = self.distro["native_label"]
         for r in list_native_repos():
             st = f"{'Enabled' if r['enabled'] else 'Disabled'} · {r['priority']}"
-            rows.append((native_lbl, r["name"] or r["alias"], st, r["url"]))
+            alias = r.get("alias") or r.get("name") or ""
+            rows.append((native_lbl, r["name"] or alias, st, r["url"], ("native", alias, "system")))
 
-        for idx, (t, name, st, url) in enumerate(rows):
+        for idx, (t, name, st, url, rm_info) in enumerate(rows):
             self.sources_table.insertRow(idx)
             self.sources_table.setItem(idx, 0, QTableWidgetItem(t))
             self.sources_table.setItem(idx, 1, QTableWidgetItem(name))
             self.sources_table.setItem(idx, 2, QTableWidgetItem(st))
             self.sources_table.setItem(idx, 3, QTableWidgetItem(url))
+            if rm_info is not None:
+                rtype, rname, rscope = rm_info
+                btn_rm = QPushButton("Remove")
+                btn_rm.setProperty("danger", "true")
+                btn_rm.setCursor(Qt.CursorShape.PointingHandCursor)
+                btn_rm.setStyleSheet("padding: 2px 10px; font-size: 8.2pt; border-radius: 8px;")
+                btn_rm.clicked.connect(
+                    lambda _c=False, rt=rtype, rn=rname, rs=rscope, disp=name: self._confirm_remove_repo(rt, rn, rs, disp)
+                )
+                self.sources_table.setCellWidget(idx, 4, btn_rm)
+            else:
+                built_in = QTableWidgetItem("Built-in")
+                built_in.setFlags(built_in.flags() & ~Qt.ItemFlag.ItemIsEditable)
+                self.sources_table.setItem(idx, 4, built_in)
+        self._refresh_auth_indicator()
+
+    def _open_add_repo_dialog(self):
+        if self._active_worker is not None and self._active_worker.isRunning():
+            QMessageBox.information(self, __app_name__, "Another operation is already running.")
+            return
+        dlg = AddRepoDialog(self.distro, parent=self)
+        if dlg.exec() != QDialog.DialogCode.Accepted:
+            return
+        self._run_repo_action("add", dlg.repo_type, dlg.repo_name, dlg.repo_url, dlg.repo_scope, dlg.repo_gpg)
+
+    def _confirm_remove_repo(self, repo_type: str, repo_name: str, scope: str, display_name: str):
+        if self._active_worker is not None and self._active_worker.isRunning():
+            QMessageBox.information(self, __app_name__, "Another operation is already running.")
+            return
+        extra_warn = ""
+        if repo_type == "native" and repo_name.lower() in CORE_PROTECTED_REPOS:
+            extra_warn = (
+                "\n\nWARNING: This looks like a core operating system repository! "
+                "Removing it may prevent future system updates unless you know what you are doing."
+            )
+        ans = QMessageBox.question(
+            self,
+            "Remove Repository",
+            f"Remove {repo_type} repository '{display_name}'?{extra_warn}",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel,
+            QMessageBox.StandardButton.Cancel,
+        )
+        if ans != QMessageBox.StandardButton.Yes:
+            return
+        self._run_repo_action("remove", repo_type, repo_name, "", scope, "")
+
+    def _run_repo_action(self, op: str, repo_type: str, name: str, url: str, scope: str, gpg_key: str):
+        self.console.show()
+        self.btn_toggle_log.setText("Hide Console")
+        self.progress_bar.setRange(0, 100)
+        self.progress_bar.setValue(10)
+        self.progress_bar.show()
+        self.btn_cancel.show()
+        verb = "Adding" if op == "add" else "Removing"
+        self._set_status(f"{verb} {repo_type} repository '{name}'…")
+        self._append_log(f"\n=== {verb} Repository: {name} ({repo_type}) ===")
+        w = RepoActionWorker(op, repo_type, name, url, scope, gpg_key)
+        w.log_line.connect(self._append_log)
+        w.progress.connect(self.progress_bar.setValue)
+        w.finished_repo.connect(self._on_repo_action_done)
+        self._active_worker = w
+        self._track_worker(w)
+        w.start()
+
+    def _on_repo_action_done(self, ok: bool, msg: str, needs_reboot: bool):
+        self._active_worker = None
+        self.btn_cancel.hide()
+        self.progress_bar.setValue(100 if ok else 0)
+        self._set_status(msg)
+        self._append_log(f"[{'+' if ok else '!'}] {msg}")
+        self._refresh_auth_indicator()
+        if needs_reboot:
+            QMessageBox.information(self, "Reboot Recommended", f"{msg}\n\nReboot to activate the new atomic snapshot.")
+        elif not ok:
+            QMessageBox.warning(self, __app_name__, msg)
+        self._load_sources_table()
+
+    def _refresh_auth_indicator(self):
+        try:
+            self.btn_auth_lock.setVisible(AUTH_SESSION.is_unlocked())
+        except Exception:
+            pass
+
+    def _lock_auth_session(self):
+        AUTH_SESSION.lock()
+        self._refresh_auth_indicator()
+        self._set_status("Administrator session locked — password will be requested on next privileged action.")
+        self._append_log("[*] Administrator session locked by user.")
+
+    def closeEvent(self, event):
+        AUTH_SESSION.lock()
+        super().closeEvent(event)
 
     def _refresh_appimage_catalogs(self):
         self._set_status("Refreshing AppImageHub & AM AppImage catalogs…")
