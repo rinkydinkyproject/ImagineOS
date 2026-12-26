@@ -83,6 +83,7 @@ from .backends import (
     list_native_repos,
     load_storefront_section,
     preflight_check_install,
+    terminate_process_tree,
     unified_search,
 )
 from .dep_resolver import DependencyCheckResult, DependencyResolutionOption
@@ -718,20 +719,18 @@ class ApplyUpdatesWorker(QThread):
         target_ref: str = "",
         include_appimages: bool = True,
         cleanup_old_appimages: bool = False,
+        include_aur: bool = True,
     ):
         super().__init__()
         self.mode = mode
         self.target_ref = target_ref
         self.include_appimages = include_appimages
         self.cleanup_old_appimages = cleanup_old_appimages
+        self.include_aur = include_aur
         self._proc = None
 
     def cancel(self):
-        if self._proc is not None and self._proc.poll() is None:
-            try:
-                self._proc.terminate()
-            except Exception:
-                pass
+        terminate_process_tree(self._proc)
 
     def run(self):
         try:
@@ -743,6 +742,7 @@ class ApplyUpdatesWorker(QThread):
                 proc_cb=lambda p: setattr(self, "_proc", p),
                 include_appimages=self.include_appimages,
                 cleanup_old_appimages=self.cleanup_old_appimages,
+                include_aur=self.include_aur,
             )
             self.finished_apply.emit(ok, msg, reboot)
         except Exception as exc:
@@ -751,7 +751,7 @@ class ApplyUpdatesWorker(QThread):
 
 
 class UpdateAllDialog(QDialog):
-    """Confirmation & options dialog when Update All is selected (optional AppImage updates)."""
+    """Confirmation & options dialog when Update All is selected (optional AppImages & AUR)."""
 
     def __init__(
         self,
@@ -759,18 +759,22 @@ class UpdateAllDialog(QDialog):
         distro: dict,
         default_include_appimages: bool = True,
         default_cleanup_old: bool = False,
+        default_include_aur: bool = True,
         parent=None,
     ):
         super().__init__(parent)
         self.setWindowTitle("Update All — Choose What to Update")
-        self.setMinimumWidth(540)
+        self.setMinimumWidth(560)
+        self.is_arch = distro.get("family") == "arch"
         self.include_appimages: bool = bool(default_include_appimages)
         self.cleanup_old_appimages: bool = bool(default_cleanup_old)
+        self.include_aur: bool = bool(default_include_aur)
 
         ai_count = sum(1 for u in pending_updates if u.source_type == "appimage")
         fp_count = sum(1 for u in pending_updates if u.source_type == "flatpak")
-        comm_count = sum(1 for u in pending_updates if u.source_type in ("aur", "opi", "pacstall", "copr", "guru", "sbo"))
-        native_count = max(0, len(pending_updates) - ai_count - fp_count - comm_count)
+        aur_count = sum(1 for u in pending_updates if u.source_type == "aur")
+        comm_count = sum(1 for u in pending_updates if u.source_type in ("opi", "pacstall", "copr", "guru", "sbo"))
+        native_count = max(0, len(pending_updates) - ai_count - fp_count - aur_count - comm_count)
 
         lay = QVBoxLayout(self)
         lay.setContentsMargins(20, 18, 20, 18)
@@ -785,11 +789,8 @@ class UpdateAllDialog(QDialog):
         bt.setStyleSheet("color: #ffffff; font-size: 12.5pt; font-weight: 800; border: none; background: transparent;")
         bl.addWidget(bt)
         native_lbl = distro.get("native_label", "System Packages")
-        comm_lbl = distro.get("community_label", "Community").split(" · ")[0]
         parts = [f"{native_lbl}" + (f" ({native_count})" if native_count else "")]
         parts.append("Flatpaks" + (f" ({fp_count})" if fp_count else ""))
-        if distro.get("family") == "arch" or comm_count:
-            parts.append(f"{comm_lbl}" + (f" ({comm_count})" if comm_count else ""))
         bsub = QLabel("Always included: " + "  ·  ".join(parts))
         bsub.setWordWrap(True)
         bsub.setStyleSheet("color: #ede9fe; font-size: 9.2pt; border: none; background: transparent;")
@@ -821,6 +822,27 @@ class UpdateAllDialog(QDialog):
         self.chk_cleanup.setEnabled(self.include_appimages)
         self.chk_cleanup.setStyleSheet("margin-left: 22px; font-size: 9pt;")
         ol.addWidget(self.chk_cleanup)
+
+        self.chk_aur: QCheckBox | None = None
+        if self.is_arch:
+            sep = QFrame()
+            sep.setFrameShape(QFrame.Shape.HLine)
+            sep.setStyleSheet("background-color: #2e2a48; max-height: 1px; margin: 4px 0px;")
+            ol.addWidget(sep)
+            aur_suffix = f"  ({aur_count} update{'s' if aur_count != 1 else ''} ready)" if aur_count else ""
+            self.chk_aur = QCheckBox(f"Also update AUR packages ({distro.get('aur_helper', 'yay')}){aur_suffix}")
+            self.chk_aur.setChecked(self.include_aur)
+            self.chk_aur.setStyleSheet("font-size: 10pt; font-weight: 700;")
+            ol.addWidget(self.chk_aur)
+            aur_hint = QLabel(
+                "Builds & installs each AUR package individually with upfront authentication & stall protection — "
+                "one blocked or running app will no longer block other AUR updates."
+            )
+            aur_hint.setWordWrap(True)
+            aur_hint.setStyleSheet("color: #a6adc8; font-size: 8.6pt; margin-left: 24px; border: none; background: transparent;")
+            ol.addWidget(aur_hint)
+            self.chk_aur.toggled.connect(self._sync_ui)
+
         lay.addWidget(opt_card)
 
         btn_row = QHBoxLayout()
@@ -841,15 +863,23 @@ class UpdateAllDialog(QDialog):
         self._sync_ui()
 
     def _sync_ui(self):
-        inc = self.chk_appimages.isChecked()
-        self.chk_cleanup.setEnabled(inc)
-        self.btn_go.setText(
-            "Update All (+ AppImages)" if inc else "Update System & Flatpaks Only"
-        )
+        inc_ai = self.chk_appimages.isChecked()
+        inc_aur = self.chk_aur.isChecked() if self.chk_aur is not None else False
+        self.chk_cleanup.setEnabled(inc_ai)
+        extras = []
+        if inc_ai:
+            extras.append("AppImages")
+        if inc_aur:
+            extras.append("AUR")
+        if extras:
+            self.btn_go.setText(f"Update All (+ {' && '.join(extras)})")
+        else:
+            self.btn_go.setText("Update System && Flatpaks Only")
 
     def _confirm(self):
         self.include_appimages = self.chk_appimages.isChecked()
         self.cleanup_old_appimages = self.chk_cleanup.isChecked() if self.include_appimages else False
+        self.include_aur = self.chk_aur.isChecked() if self.chk_aur is not None else False
         self.accept()
 
 
@@ -945,11 +975,7 @@ class ResolveActionWorker(QThread):
         self._proc = None
 
     def cancel(self):
-        if self._proc and self._proc.poll() is None:
-            try:
-                self._proc.terminate()
-            except Exception:
-                pass
+        terminate_process_tree(self._proc)
 
     def run(self):
         try:
@@ -3165,6 +3191,12 @@ class ChameleonMainWindow(QMainWindow):
                 btn.setToolTip("Update this AppImage now (or check 'Also update AppImages' in Update All)")
                 btn.clicked.connect(lambda _c=False, r=upd.install_ref: self._apply_updates("single_appimage", r))
                 self.updates_table.setCellWidget(row_idx, 5, btn)
+            elif upd.source_type == "aur":
+                btn = QPushButton("UPDATE")
+                btn.setProperty("pill", "get")
+                btn.setToolTip("Build & update this individual AUR package now")
+                btn.clicked.connect(lambda _c=False, r=upd.install_ref or upd.name: self._apply_updates("single_aur", r))
+                self.updates_table.setCellWidget(row_idx, 5, btn)
             else:
                 self.updates_table.setItem(row_idx, 5, QTableWidgetItem("Included in Update All"))
 
@@ -3179,18 +3211,22 @@ class ChameleonMainWindow(QMainWindow):
             self.distro,
             default_include_appimages=bool(self.cfg.get("update_all_include_appimages", True)),
             default_cleanup_old=bool(self.cfg.get("update_all_cleanup_old_appimages", False)),
+            default_include_aur=bool(self.cfg.get("update_all_include_aur", True)),
             parent=self,
         )
         if dlg.exec() != QDialog.DialogCode.Accepted:
             return
         self.cfg["update_all_include_appimages"] = dlg.include_appimages
         self.cfg["update_all_cleanup_old_appimages"] = dlg.cleanup_old_appimages
+        if self.is_arch:
+            self.cfg["update_all_include_aur"] = dlg.include_aur
         save_config(self.cfg)
         mode = "all" if dlg.include_appimages else "all_no_appimages"
         self._apply_updates(
             mode,
             include_appimages=dlg.include_appimages,
             cleanup_old_appimages=dlg.cleanup_old_appimages,
+            include_aur=dlg.include_aur,
         )
 
     def _apply_updates(
@@ -3199,8 +3235,9 @@ class ChameleonMainWindow(QMainWindow):
         target_ref: str = "",
         include_appimages: bool = True,
         cleanup_old_appimages: bool = False,
+        include_aur: bool = True,
     ):
-        if mode == "aur_only" and not self._ensure_community_acknowledged():
+        if mode in ("aur_only", "single_aur") and not self._ensure_community_acknowledged():
             return
         if self._active_worker is not None and self._active_worker.isRunning():
             QMessageBox.information(self, __app_name__, "Another operation is already running.")
@@ -3212,9 +3249,11 @@ class ChameleonMainWindow(QMainWindow):
         self.progress_bar.show()
         self.btn_cancel.show()
         mode_desc = (
-            "System + Flatpaks + AppImages"
-            if mode == "all" and include_appimages
-            else ("System + Flatpaks (AppImages skipped)" if mode == "all_no_appimages" else mode)
+            "System + Flatpaks"
+            + (" + AppImages" if mode == "all" and include_appimages else "")
+            + (" + AUR" if self.is_arch and include_aur else "")
+            if mode in ("all", "all_no_appimages")
+            else (f"AUR: {target_ref}" if mode == "single_aur" else mode)
         )
         self._set_status(f"Applying updates ({mode_desc})…")
         self._append_log(f"\n=== Running Updates ({mode_desc}) ===")
@@ -3224,6 +3263,7 @@ class ChameleonMainWindow(QMainWindow):
             target_ref,
             include_appimages=include_appimages,
             cleanup_old_appimages=cleanup_old_appimages,
+            include_aur=include_aur,
         )
         w.log_line.connect(self._append_log)
         w.progress.connect(self.progress_bar.setValue)

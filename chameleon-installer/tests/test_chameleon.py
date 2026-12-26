@@ -366,21 +366,52 @@ class TestChameleonUIHeadless(unittest.TestCase):
         btn_texts_rm = [b.text() for b in win.detail_inner.findChildren(QPushButton)]
         self.assertIn("GET  ·  Install", btn_texts_rm)
 
-        # Verify UpdateAllDialog AppImage toggle & dynamic CTA button
+        # Verify UpdateAllDialog AppImage & AUR toggles + dynamic CTA button
         from chameleon.ui import UpdateAllDialog
         fake_upds = [
             models.UpdateItem("fp:gimp", "GIMP", "flatpak", "Flathub", "3.0.1", "3.0.2", "org.gimp.GIMP"),
             models.UpdateItem("ai:obsidian", "Obsidian", "appimage", "GitHub", "1.7", "1.8", "obsidian"),
+            models.UpdateItem("aur:imagescan", "imagescan", "aur", "AUR", "3.65.0-22", "3.65.0-23", "imagescan"),
         ]
-        udlg = UpdateAllDialog(fake_upds, win.distro, default_include_appimages=True, default_cleanup_old=False, parent=win)
+        udlg = UpdateAllDialog(
+            fake_upds,
+            win.distro,
+            default_include_appimages=True,
+            default_cleanup_old=False,
+            default_include_aur=True,
+            parent=win,
+        )
         self.assertIn("AppImages", udlg.btn_go.text())
         self.assertTrue(udlg.chk_cleanup.isEnabled())
         udlg.chk_appimages.setChecked(False)
-        self.assertIn("System & Flatpaks Only", udlg.btn_go.text())
+        if udlg.chk_aur is not None:
+            udlg.chk_aur.setChecked(False)
+        self.assertIn("System && Flatpaks Only", udlg.btn_go.text())
         self.assertFalse(udlg.chk_cleanup.isEnabled())
         udlg._confirm()
         self.assertFalse(udlg.include_appimages)
         self.assertFalse(udlg.cleanup_old_appimages)
+        self.assertFalse(udlg.include_aur)
+
+        # Verify AUR command builder, failure hint extractor, and stall timeout watchdog
+        ycmd = backends._build_aur_cmd("yay", ["imagescan"])
+        self.assertIn("--noremovemake", ycmd)
+        self.assertIn("--answeredit=None", ycmd)
+        self.assertIn("imagescan", ycmd)
+        pcmd = backends._build_aur_cmd("paru", ["imagescan"])
+        self.assertIn("--nobatchinstall", pcmd)
+        self.assertIn("--nosudoloop", pcmd)
+        hint = backends._extract_aur_failure_hint(
+            [
+                "Quit Magnitude for all users before changing its installation.",
+                "error: command failed to execute correctly",
+                "Errors occurred, no packages were upgraded.",
+            ],
+            1,
+        )
+        self.assertIn("Quit Magnitude", hint)
+        rc_stall = backends._stream_cmd(["python3", "-c", "import time; time.sleep(5)"], idle_timeout=1)
+        self.assertEqual(rc_stall, 124)
         win.close()
 
 

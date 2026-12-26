@@ -388,6 +388,7 @@ DEFAULT_CONFIG: dict[str, Any] = {
     "fetch_web_screenshots": True,
     "update_all_include_appimages": True,
     "update_all_cleanup_old_appimages": False,
+    "update_all_include_aur": True,
     "cache_ttl_hours": 24,
     "github_token": "",
 }

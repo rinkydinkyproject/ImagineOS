@@ -8,8 +8,10 @@ from __future__ import annotations
 import json
 import os
 import re
+import select
 import shlex
 import shutil
+import signal
 import subprocess
 import time
 import urllib.parse
@@ -1889,6 +1891,24 @@ def unified_search(query: str, sources: set[str], cfg: dict) -> list[AppItem]:
     return results
 
 
+def terminate_process_tree(proc: subprocess.Popen | None) -> None:
+    """Cleanly terminate a subprocess AND all of its child build/sudo processes."""
+    if proc is None or proc.poll() is not None:
+        return
+    try:
+        pgid = os.getpgid(proc.pid)
+        os.killpg(pgid, signal.SIGTERM)
+        try:
+            proc.wait(timeout=3)
+        except subprocess.TimeoutExpired:
+            os.killpg(pgid, signal.SIGKILL)
+    except Exception:
+        try:
+            proc.terminate()
+        except Exception:
+            pass
+
+
 def _stream_cmd(
     cmd: list[str],
     log_cb: Callable[[str], None] | None = None,
@@ -1896,22 +1916,56 @@ def _stream_cmd(
     proc_cb: Callable[[subprocess.Popen], None] | None = None,
     env: dict[str, str] | None = None,
     reboot_flag: list[bool] | None = None,
+    idle_timeout: int = 0,
+    output_tail: list[str] | None = None,
 ) -> int:
     if log_cb:
         log_cb(f"$ {' '.join(cmd)}")
     proc = subprocess.Popen(
         cmd,
+        stdin=subprocess.DEVNULL,
         stdout=subprocess.PIPE,
         stderr=subprocess.STDOUT,
         text=True,
         bufsize=1,
         env=env,
+        start_new_session=True,
     )
     if proc_cb:
         proc_cb(proc)
     assert proc.stdout is not None
-    for raw in proc.stdout:
+
+    last_activity = time.monotonic()
+    fd = proc.stdout.fileno()
+    timed_out = False
+
+    while True:
+        if idle_timeout > 0:
+            rdy, _, _ = select.select([fd], [], [], 1.0)
+            if not rdy:
+                if proc.poll() is not None:
+                    break
+                if (time.monotonic() - last_activity) >= idle_timeout:
+                    timed_out = True
+                    if log_cb:
+                        log_cb(
+                            f"[!] Operation produced no output for {idle_timeout}s — "
+                            "aborting stalled process to prevent hanging."
+                        )
+                    terminate_process_tree(proc)
+                    break
+                continue
+        raw = proc.stdout.readline()
+        if not raw:
+            if proc.poll() is not None:
+                break
+            continue
+        last_activity = time.monotonic()
         line = raw.rstrip("\r\n")
+        if output_tail is not None and line.strip():
+            output_tail.append(line.strip())
+            if len(output_tail) > 25:
+                del output_tail[:-25]
         if line.startswith("PROGRESS:"):
             parts = line.split(":", 2)
             if len(parts) >= 2 and parts[1].isdigit() and pct_cb:
@@ -1923,7 +1977,13 @@ def _stream_cmd(
                 reboot_flag[0] = True
         elif line.strip() and log_cb:
             log_cb(line)
-    return proc.wait()
+
+    try:
+        proc.stdout.close()
+    except Exception:
+        pass
+    rc = proc.wait()
+    return 124 if timed_out else rc
 
 
 def _yay_env() -> dict[str, str]:
@@ -1931,7 +1991,162 @@ def _yay_env() -> dict[str, str]:
     askpass = find_askpass_helper()
     if Path(askpass).is_file():
         env["SUDO_ASKPASS"] = askpass
+    # Prevent git/gpg/makepkg from ever stalling on interactive prompts
+    env["GIT_TERMINAL_PROMPT"] = "0"
+    env.setdefault("QT_LOGGING_RULES", "qt.qpa.services=false")
     return env
+
+
+def _build_aur_cmd(helper: str, pkgs: list[str] | None = None) -> list[str]:
+    """Build a strictly non-interactive yay/paru command that never deadlocks on stdin."""
+    if helper == "yay":
+        base = [
+            "yay",
+            "-S" if pkgs else "-Sua",
+            "--noconfirm",
+            "--noprogressbar",
+            "--noremovemake",
+            "--answerdiff=None",
+            "--answerclean=None",
+            "--answeredit=None",
+            "--answerupgrade=None",
+            "--sudoflags=-A",
+        ]
+        if pkgs:
+            base.insert(2, "--aur")
+            base.insert(3, "--needed")
+            base.extend(pkgs)
+        return base
+    # paru
+    base = [
+        "paru",
+        "-S" if pkgs else "-Sua",
+        "--noconfirm",
+        "--noprogressbar",
+        "--skipreview",
+        "--nobatchinstall",
+        "--nosudoloop",
+        "--sudoflags=-A",
+    ]
+    if pkgs:
+        base.insert(2, "--aur")
+        base.insert(3, "--needed")
+        base.extend(pkgs)
+    return base
+
+
+def _preauth_sudo_askpass(env: dict[str, str], log_cb: Callable[[str], None] | None = None) -> tuple[bool, str]:
+    """Authenticate sudo once upfront via SUDO_ASKPASS so AUR packages don't hang mid-build."""
+    if not shutil.which("sudo"):
+        return True, ""
+    try:
+        # Fast check if sudo timestamp is already cached
+        chk = subprocess.run(
+            ["sudo", "-n", "-v"],
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            timeout=5,
+        )
+        if chk.returncode == 0:
+            return True, ""
+        if log_cb:
+            log_cb("[*] Requesting administrator authentication for AUR package installation…")
+        res = subprocess.run(
+            ["sudo", "-A", "-v"],
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            text=True,
+            env=env,
+            timeout=120,
+        )
+        if res.returncode == 0:
+            return True, ""
+        err = (res.stderr or res.stdout or "Authentication cancelled or failed.").strip()
+        return False, err
+    except subprocess.TimeoutExpired:
+        return False, "Authentication prompt timed out after 120s."
+    except Exception as exc:
+        return False, f"Authentication error: {exc}"
+
+
+def _extract_aur_failure_hint(tail: list[str], rc: int) -> str:
+    if rc == 124:
+        return "timed out (no output for 4 min)"
+    for line in reversed(tail):
+        low = line.lower()
+        if any(
+            k in low
+            for k in (
+                "quit ",
+                "is running",
+                "conflict",
+                "failed to commit",
+                "could not resolve",
+                "validity check",
+                "failed to verify",
+                "error:",
+                "aborting",
+            )
+        ):
+            if not low.startswith("error: command failed") and not low.startswith("errors occurred"):
+                return line[:110]
+    return f"exit code {rc}"
+
+
+def _run_aur_updates(
+    helper: str,
+    target_pkgs: list[str],
+    log_cb: Callable[[str], None] | None = None,
+    pct_cb: Callable[[int], None] | None = None,
+    proc_cb: Callable[[subprocess.Popen], None] | None = None,
+    pct_start: int = 10,
+    pct_end: int = 98,
+) -> tuple[int, list[tuple[str, str]]]:
+    """Update AUR packages one-by-one with upfront auth, stall watchdog, and failure isolation."""
+    env = _yay_env()
+    auth_ok, auth_err = _preauth_sudo_askpass(env, log_cb=log_cb)
+    if not auth_ok:
+        if log_cb:
+            log_cb(f"[!] AUR update cancelled: {auth_err}")
+        return 0, [("authentication", auth_err)]
+
+    updated = 0
+    failed: list[tuple[str, str]] = []
+    total = max(1, len(target_pkgs))
+
+    for idx, pkg in enumerate(target_pkgs, 1):
+        if pct_cb:
+            pct_cb(int(pct_start + ((idx - 1) / total) * (pct_end - pct_start)))
+        if log_cb:
+            log_cb(f"\n[*] AUR [{idx}/{total}]: Building & installing '{pkg}' via {helper}…")
+        # Refresh sudo timestamp silently between long builds if still cached
+        try:
+            subprocess.run(["sudo", "-n", "-v"], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=3)
+        except Exception:
+            pass
+        tail: list[str] = []
+        cmd = _build_aur_cmd(helper, [pkg])
+        rc = _stream_cmd(
+            cmd,
+            log_cb=log_cb,
+            proc_cb=proc_cb,
+            env=env,
+            idle_timeout=240,
+            output_tail=tail,
+        )
+        if rc == 0:
+            updated += 1
+            if log_cb:
+                log_cb(f"[+] AUR [{idx}/{total}]: '{pkg}' updated successfully.")
+        else:
+            reason = _extract_aur_failure_hint(tail, rc)
+            failed.append((pkg, reason))
+            if log_cb:
+                log_cb(f"[!] AUR [{idx}/{total}]: '{pkg}' failed ({reason}) — continuing with remaining packages.")
+    if pct_cb:
+        pct_cb(pct_end)
+    return updated, failed
 
 
 def execute_app_action(
@@ -1994,23 +2209,17 @@ def execute_app_action(
             return rc == 0, (f"Removed {item.name}" if rc == 0 else f"Removal failed (exit {rc})"), False
         aur_helper = detect_aur_helper()
         if not shutil.which(aur_helper):
-            return False, f"Neither yay nor paru is installed for AUR builds.", False
+            return False, "Neither yay nor paru is installed for AUR builds.", False
         env = _yay_env()
-        if aur_helper == "yay":
-            cmd = [
-                "yay",
-                "-S",
-                "--noconfirm",
-                "--needed",
-                "--answerdiff=None",
-                "--answerclean=None",
-                "--sudoflags=-A",
-                item.install_ref,
-            ]
-        else:
-            cmd = ["paru", "-S", "--noconfirm", "--needed", "--skipreview", "--sudoflags=-A", item.install_ref]
-        rc = _stream_cmd(cmd, log_cb=log_cb, pct_cb=pct_cb, proc_cb=proc_cb, env=env)
-        return rc == 0, (f"Installed AUR package {item.name} via {aur_helper}" if rc == 0 else f"AUR install failed (exit {rc})"), False
+        auth_ok, auth_err = _preauth_sudo_askpass(env, log_cb=log_cb)
+        if not auth_ok:
+            return False, f"AUR authentication failed: {auth_err}", False
+        tail: list[str] = []
+        cmd = _build_aur_cmd(aur_helper, [item.install_ref])
+        rc = _stream_cmd(cmd, log_cb=log_cb, pct_cb=pct_cb, proc_cb=proc_cb, env=env, idle_timeout=300, output_tail=tail)
+        if rc == 0:
+            return True, f"Installed AUR package {item.name} via {aur_helper}", False
+        return False, f"AUR install failed for {item.name}: {_extract_aur_failure_hint(tail, rc)}", False
 
     if stype in ("rpm", "opi", "pacman", "apt", "pacstall", "dnf", "copr", "portage", "guru", "slackpkg", "sbo"):
         pkexec = shutil.which("pkexec")
@@ -2109,13 +2318,14 @@ def check_all_updates(log_cb: Callable[[str], None] | None = None) -> list[Updat
 
 
 def apply_selected_updates(
-    mode: str,  # appimages_only | flatpaks_only | single_appimage | aur_only | all | all_no_appimages
+    mode: str,  # appimages_only | flatpaks_only | single_appimage | single_aur | aur_only | all | all_no_appimages
     target_ref: str = "",
     log_cb: Callable[[str], None] | None = None,
     pct_cb: Callable[[int], None] | None = None,
     proc_cb: Callable[[subprocess.Popen], None] | None = None,
     include_appimages: bool = True,
     cleanup_old_appimages: bool = False,
+    include_aur: bool = True,
 ) -> tuple[bool, str, bool]:
     family = detect_distro_family()
     reboot_flag = [False]
@@ -2137,18 +2347,28 @@ def apply_selected_updates(
                     ok = False
         return ok, "Flatpak updates finished.", False
 
+    if mode == "single_aur" and family == "arch" and target_ref:
+        helper = detect_aur_helper()
+        if not shutil.which(helper):
+            return False, "Neither yay nor paru is installed.", False
+        upd, failed = _run_aur_updates(helper, [target_ref], log_cb=log_cb, pct_cb=pct_cb, proc_cb=proc_cb)
+        if not failed:
+            return True, f"Updated AUR package '{target_ref}' via {helper}!", False
+        return False, f"AUR update failed for '{target_ref}': {failed[0][1]}", False
+
     if mode == "aur_only" and family == "arch":
         helper = detect_aur_helper()
         if not shutil.which(helper):
             return False, "Neither yay nor paru is installed.", False
-        env = _yay_env()
-        cmd = (
-            ["yay", "-Sua", "--noconfirm", "--answerdiff=None", "--answerclean=None", "--sudoflags=-A"]
-            if helper == "yay"
-            else ["paru", "-Sua", "--noconfirm", "--skipreview", "--sudoflags=-A"]
-        )
-        rc = _stream_cmd(cmd, log_cb=log_cb, pct_cb=pct_cb, proc_cb=proc_cb, env=env)
-        return rc == 0, (f"AUR updates via {helper} complete!" if rc == 0 else f"AUR update exited with code {rc}"), False
+        aur_pending = check_aur_updates()
+        if not aur_pending:
+            return True, "All AUR packages are already up to date!", False
+        pkgs = [u.install_ref or u.name for u in aur_pending]
+        upd, failed = _run_aur_updates(helper, pkgs, log_cb=log_cb, pct_cb=pct_cb, proc_cb=proc_cb)
+        if not failed:
+            return True, f"Updated {upd} AUR package(s) via {helper}!", False
+        fail_str = "; ".join(f"{p} ({r})" for p, r in failed[:3])
+        return False, f"AUR updates: {upd} updated, {len(failed)} failed — {fail_str}", False
 
     # --- Full unified update (mode == "all" | "all_no_appimages") ---
     run_appimages = include_appimages and mode != "all_no_appimages"
@@ -2200,19 +2420,34 @@ def apply_selected_updates(
             if rc != 0:
                 return False, f"pacman -Syu finished with exit code {rc} ({upd_ai} AppImage(s) updated).", reboot_flag[0]
         helper = detect_aur_helper()
-        if shutil.which(helper):
+        aur_failed: list[tuple[str, str]] = []
+        aur_upd = 0
+        if include_aur and shutil.which(helper):
             aur_pending = check_aur_updates()
             if aur_pending:
                 if log_cb:
-                    log_cb(f"[*] Step 4: Updating {len(aur_pending)} AUR package(s) via {helper}...")
-                env = _yay_env()
-                cmd = (
-                    ["yay", "-Sua", "--noconfirm", "--answerdiff=None", "--answerclean=None", "--sudoflags=-A"]
-                    if helper == "yay"
-                    else ["paru", "-Sua", "--noconfirm", "--skipreview", "--sudoflags=-A"]
+                    log_cb(f"[*] Step 4: Updating {len(aur_pending)} AUR package(s) one-by-one via {helper}…")
+                pkgs = [u.install_ref or u.name for u in aur_pending]
+                aur_upd, aur_failed = _run_aur_updates(
+                    helper,
+                    pkgs,
+                    log_cb=log_cb,
+                    pct_cb=pct_cb,
+                    proc_cb=proc_cb,
+                    pct_start=65,
+                    pct_end=98,
                 )
-                _stream_cmd(cmd, log_cb=log_cb, proc_cb=proc_cb, env=env)
-        return True, f"All Arch/CachyOS updates complete! ({ai_summary} + pacman/AUR/Flatpak synced).", reboot_flag[0]
+        elif not include_aur and log_cb:
+            log_cb("[*] Step 4: Skipping AUR updates (unchecked in Update All options).")
+        if aur_failed:
+            fail_str = "; ".join(f"{p} ({r})" for p, r in aur_failed[:3])
+            return (
+                False,
+                f"System & Flatpaks synced ({ai_summary}); AUR: {aur_upd} updated, {len(aur_failed)} failed — {fail_str}",
+                reboot_flag[0],
+            )
+        aur_note = f"{aur_upd} AUR" if include_aur else "AUR skipped"
+        return True, f"All Arch/CachyOS updates complete! ({ai_summary} + pacman/Flatpak synced · {aur_note}).", reboot_flag[0]
 
     if family in ("debian", "fedora", "gentoo", "slackware"):
         upg_action = {
