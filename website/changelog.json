@@ -2,14 +2,18 @@
   "updated_at": "2026-12-25",
   "releases": [
     {
-      "version": "Chameleon Installer & TUI 0.7.0-BETA",
+      "version": "Chameleon Installer & TUI 0.7.1-BETA",
       "date": "2026-12-25",
       "status": "Latest Beta · Cross-Distro + ImagineOS OTA",
       "badge": "beta",
-      "release_url": "https://github.com/rinkydinkyproject/ImagineOS/releases/tag/chameleon-v0.7.0-BETA-20261225",
+      "release_url": "https://github.com/rinkydinkyproject/ImagineOS/releases/tag/chameleon-v0.7.1-BETA-20261225",
       "archive_url": "",
       "summary": "Unified cross-distro Linux App Store (Qt6 Desktop GUI + pure-curses purple Chameleon-TUI) shipped automatically to ImagineOS via imagineos-repo and packaged for openSUSE, Arch/CachyOS, Debian/Ubuntu (+ Pacstall), Fedora (+ COPR), Slackware (+ SBo), and Gentoo (+ GURU).",
       "highlights": [
+        {
+          "tag": "visual",
+          "text": "0.7.1-BETA — Responsive Small-Screen & Resolution Scaling: automatically scales text, icons, preview screenshots, sidebar width, and 1/2/3-column grids for smaller displays (720p/768p/800p laptops, Steam Deck, Chromebooks, tiled windows), with a scroll-safe sidebar, Interface Scale picker (Auto/80%/90%/100%/115%), and Ctrl - / Ctrl + / Ctrl 0 zoom shortcuts."
+        },
         {
           "tag": "new",
           "text": "0.7.0-BETA — Single-Password Unified Session Auth (enter password once across System, AUR, System Flatpaks & Repos via an ephemeral 0600 SO_PEERCRED Unix socket with manual Lock pill) + Add & Remove Repositories and Flatpak Remotes across all 6 distro families."

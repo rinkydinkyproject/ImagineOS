@@ -381,6 +381,7 @@ DEFAULT_CONFIG: dict[str, Any] = {
     "sbo_search_enabled": False,
     "theme_mode": "imagineos_purple",  # imagineos_purple | system | midnight_slate | clean_light
     "theme_prompt_shown": False,
+    "ui_scale": "auto",  # auto | 0.80 | 0.90 | 1.00 | 1.15
     "default_flatpak_scope": "system",
     "include_github_search": True,
     "include_am_catalog": True,

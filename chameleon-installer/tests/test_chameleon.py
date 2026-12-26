@@ -454,6 +454,22 @@ class TestChameleonUIHeadless(unittest.TestCase):
         self.assertEqual(ard.repo_type, "flatpak")
         self.assertEqual(ard.repo_name, "flathub-beta")
         self.assertEqual(win.sources_table.columnCount(), 5)
+
+        # Verify responsive UI scaling for smaller screens & dynamic grid columns
+        from chameleon.themes import compute_ui_scale, scale_qss_fonts
+        self.assertLess(compute_ui_scale(1366, 768, pref="auto"), 0.95)
+        self.assertLess(compute_ui_scale(800, 600, pref="auto"), 0.85)
+        self.assertEqual(compute_ui_scale(1920, 1080, pref="auto"), 1.0)
+        self.assertEqual(compute_ui_scale(1920, 1080, pref="0.80"), 0.80)
+        self.assertIn("font-size: 8pt", scale_qss_fonts("QLabel { font-size: 10pt; }", 0.80))
+
+        win.resize(780, 560)
+        app.processEvents()
+        win._apply_responsive_scale(force_rerender=True)
+        self.assertEqual(win._grid_columns(), 1)
+        self.assertLess(win.sidebar.width(), 210)
+        small_tile = StoreAppTile(vlc_native, scale=0.80)
+        self.assertLess(small_tile._icon_size, 46)
         win.close()
 
 

@@ -8,6 +8,8 @@ Supports:
 """
 from __future__ import annotations
 
+import re
+
 from PyQt6.QtGui import QColor, QPalette
 from PyQt6.QtWidgets import QApplication
 
@@ -17,6 +19,59 @@ THEME_LABELS = {
     "midnight_slate": "Midnight Slate (Neutral Dark)",
     "clean_light": "Clean Light",
 }
+
+UI_SCALE_LABELS = {
+    "auto": "Auto (Fit Screen Resolution)",
+    "0.80": "Compact (80% — Small Screens / Netbooks)",
+    "0.90": "Small (90% — 768p / 800p Laptops)",
+    "1.00": "Standard (100%)",
+    "1.15": "Large (115%)",
+}
+
+
+def compute_ui_scale(
+    screen_w: int,
+    screen_h: int,
+    window_w: int | None = None,
+    window_h: int | None = None,
+    pref: str = "auto",
+) -> float:
+    """Compute effective UI scale factor (0.78..1.25) from user preference or display size."""
+    p = str(pref or "auto").strip().lower()
+    if p != "auto":
+        try:
+            val = float(p)
+            return max(0.75, min(1.25, val))
+        except ValueError:
+            pass
+    eff_w = window_w if (window_w and window_w > 0) else screen_w
+    eff_h = window_h if (window_h and window_h > 0) else screen_h
+    if eff_w <= 920 or eff_h <= 620:
+        return 0.82
+    if eff_w <= 1380 or eff_h <= 800:
+        return 0.90
+    return 1.00
+
+
+def scale_qss_fonts(qss: str, scale: float) -> str:
+    """Proportionally scale all `font-size: Xpt` and compact padding values in a QSS stylesheet."""
+    if abs(scale - 1.0) < 0.01:
+        return qss
+
+    def _sub_pt(m: re.Match) -> str:
+        val = float(m.group(1))
+        scaled = max(6.8, round(val * scale, 1))
+        return f"font-size: {scaled:g}pt"
+
+    out = re.sub(r"font-size:\s*([0-9]+(?:\.[0-9]+)?)pt", _sub_pt, qss)
+    if scale < 0.95:
+        def _sub_pad(m: re.Match) -> str:
+            v1 = max(2, int(round(int(m.group(1)) * scale)))
+            v2 = max(4, int(round(int(m.group(2)) * scale)))
+            return f"padding: {v1}px {v2}px"
+
+        out = re.sub(r"padding:\s*(\d+)px\s+(\d+)px", _sub_pad, out)
+    return out
 
 
 def _hex(c: QColor) -> str:
@@ -171,7 +226,11 @@ def _tokens_for_preset(mode: str, app: QApplication | None = None) -> dict[str, 
     }
 
 
-def build_theme_stylesheet(mode: str = "imagineos_purple", app: QApplication | None = None) -> tuple[str, dict[str, str]]:
+def build_theme_stylesheet(
+    mode: str = "imagineos_purple",
+    app: QApplication | None = None,
+    scale: float = 1.0,
+) -> tuple[str, dict[str, str]]:
     t = _tokens_for_preset(mode, app=app)
     is_light = t["is_light"] == "1"
     inst_bg = "#dcfce7" if is_light else "#103b31"
@@ -463,4 +522,4 @@ QComboBox {{
     color: {t['text_bright']};
 }}
 """
-    return qss, t
+    return scale_qss_fonts(qss, scale), t

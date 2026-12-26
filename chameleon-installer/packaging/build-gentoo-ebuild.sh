@@ -6,7 +6,7 @@ set -euo pipefail
 
 APP_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 DIST_DIR="${APP_DIR}/dist"
-GENTOO_VER="0.7.0_beta20261225"
+GENTOO_VER="0.7.1_beta20261225"
 TAR_NAME="chameleon-installer-${GENTOO_VER}"
 OUT_TAR="${DIST_DIR}/${TAR_NAME}.tar.gz"
 OUT_EBUILD="${DIST_DIR}/chameleon-installer-${GENTOO_VER}.ebuild"
@@ -23,7 +23,7 @@ rm -rf "${SRC}/chameleon/__pycache__"
 
 cat <<'INSTALL_EOF' > "${SRC}/install.sh"
 #!/usr/bin/env bash
-# Universal Linux Installer for Chameleon Installer (0.7.0-BETA-20261225)
+# Universal Linux Installer for Chameleon Installer (0.7.1-BETA-20261225)
 set -euo pipefail
 PREFIX="${DESTDIR:-}"
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -64,7 +64,7 @@ inherit desktop python-single-r1 xdg
 
 DESCRIPTION="Chameleon Installer — Unified App Store & Updater (Portage, GURU, Flatpak & AppImages)"
 HOMEPAGE="https://imagineos.net/ https://github.com/rinkydinkyproject/ImagineOS"
-SRC_URI="https://github.com/rinkydinkyproject/ImagineOS/releases/download/chameleon-v0.7.0-BETA-20261225/${TAR_NAME}.tar.gz"
+SRC_URI="https://github.com/rinkydinkyproject/ImagineOS/releases/download/chameleon-v0.7.1-BETA-20261225/${TAR_NAME}.tar.gz"
 
 LICENSE="GPL-3+"
 SLOT="0"

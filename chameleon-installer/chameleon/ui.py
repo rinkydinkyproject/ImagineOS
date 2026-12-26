@@ -104,7 +104,32 @@ from .models import (
     load_config,
     save_config,
 )
-from .themes import THEME_LABELS, build_theme_stylesheet
+from .themes import THEME_LABELS, UI_SCALE_LABELS, build_theme_stylesheet, compute_ui_scale
+
+
+def _sp(pt: float, scale: float) -> str:
+    """Return a cleanly scaled Qt font-size string like '8.8pt'."""
+    return f"{max(6.8, round(pt * scale, 1)):g}pt"
+
+
+def _px(val: int, scale: float, lo: int = 1) -> int:
+    """Return a cleanly scaled pixel dimension."""
+    return max(lo, int(round(val * scale)))
+
+
+def _clamp_dialog_size(dlg: QDialog, pref_w: int, pref_h: int, min_w: int = 420, min_h: int = 300) -> None:
+    """Clamp a modal dialog cleanly within the active display's available geometry."""
+    app = QApplication.instance()
+    scr = app.primaryScreen() if app is not None else None
+    if scr is not None:
+        ag = scr.availableGeometry()
+        w = min(pref_w, max(min_w, int(ag.width() * 0.90)))
+        h = min(pref_h, max(min_h, int(ag.height() * 0.88)))
+        dlg.setMinimumSize(min(min_w, w), min(min_h, h))
+        dlg.resize(w, h)
+    else:
+        dlg.setMinimumSize(min_w, min_h)
+        dlg.resize(pref_w, pref_h)
 
 STYLESHEET = """
 QMainWindow, QDialog {
@@ -531,8 +556,7 @@ class ScreenshotLightboxDialog(QDialog):
     ):
         super().__init__(parent)
         self.setWindowTitle(f"{app_name} — Screenshots")
-        self.resize(1040, 720)
-        self.setMinimumSize(640, 440)
+        _clamp_dialog_size(self, 1040, 720, min_w=520, min_h=360)
         self._paths = list(image_paths)
         self._idx = max(0, min(start_index, len(self._paths) - 1))
         self._source_label = source_label
@@ -768,7 +792,7 @@ class UpdateAllDialog(QDialog):
     ):
         super().__init__(parent)
         self.setWindowTitle("Update All — Choose What to Update")
-        self.setMinimumWidth(560)
+        self.setMinimumWidth(440)
         self.is_arch = distro.get("family") == "arch"
         self.include_appimages: bool = bool(default_include_appimages)
         self.cleanup_old_appimages: bool = bool(default_cleanup_old)
@@ -949,7 +973,7 @@ class AddRepoDialog(QDialog):
         self.distro = distro
         self.family = distro.get("family", "opensuse")
         self.setWindowTitle("Add Repository or Flatpak Remote")
-        self.setMinimumWidth(580)
+        self.setMinimumWidth(460)
 
         self.repo_type = "native"
         self.repo_name = ""
@@ -1375,7 +1399,7 @@ class AppImageCleanupDialog(QDialog):
     def __init__(self, groups: list[dict], parent=None):
         super().__init__(parent)
         self.setWindowTitle("AppImage Duplicate & Old-Version Cleanup (Optional)")
-        self.setMinimumSize(760, 540)
+        _clamp_dialog_size(self, 820, 580, min_w=520, min_h=380)
         self.groups = groups
         self.selected_paths: list[str] = []
         self.consolidate_kept: bool = False
@@ -1709,42 +1733,48 @@ class StoreAppTile(QFrame):
     clicked_detail = pyqtSignal(object)
     action_requested = pyqtSignal(str, object)
 
-    def __init__(self, item: AppItem, parent=None):
+    def __init__(self, item: AppItem, parent=None, scale: float = 1.0):
         super().__init__(parent)
         self.item = item
+        self._scale = scale
+        self._icon_size = _px(52, scale, lo=34)
+        self._icon_radius = _px(12, scale, lo=8)
         self.setObjectName("StoreTile")
         self.setCursor(Qt.CursorShape.PointingHandCursor)
         self.setMinimumWidth(0)
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
 
+        pad_x = _px(12, scale, lo=8)
+        pad_y = _px(11, scale, lo=7)
         lay = QHBoxLayout(self)
-        lay.setContentsMargins(12, 11, 12, 11)
-        lay.setSpacing(11)
+        lay.setContentsMargins(pad_x, pad_y, pad_x, pad_y)
+        lay.setSpacing(_px(11, scale, lo=7))
 
-        # 52x52 Squircle App Icon
+        # Scaled Squircle App Icon
         self.icon_lbl = QLabel()
-        self.icon_lbl.setFixedSize(52, 52)
-        self.icon_lbl.setPixmap(resolve_initial_pixmap(item, 52, 12))
+        self.icon_lbl.setFixedSize(self._icon_size, self._icon_size)
+        self.icon_lbl.setPixmap(resolve_initial_pixmap(item, self._icon_size, self._icon_radius))
         self.icon_lbl.setStyleSheet("background: transparent; border: none;")
         lay.addWidget(self.icon_lbl, 0, Qt.AlignmentFlag.AlignTop)
 
         # Middle: Title, Tagline, Rating + Downloads + Source Pill
         mid = QVBoxLayout()
-        mid.setSpacing(3)
+        mid.setSpacing(_px(3, scale, lo=2))
 
         title_row = QHBoxLayout()
         title_row.setSpacing(5)
-        name_txt = item.name if len(item.name) <= 24 else (item.name[:23] + "…")
+        max_chars = 20 if scale < 0.86 else 24
+        name_txt = item.name if len(item.name) <= max_chars else (item.name[: max_chars - 1] + "…")
         t_lbl = QLabel(name_txt)
         t_lbl.setMinimumWidth(0)
         t_lbl.setSizePolicy(QSizePolicy.Policy.Maximum, QSizePolicy.Policy.Preferred)
-        t_lbl.setStyleSheet("font-size: 10.4pt; font-weight: 700; color: #f8f5ff; background: transparent; border: none;")
+        t_lbl.setStyleSheet(f"font-size: {_sp(10.4, scale)}; font-weight: 700; color: #f8f5ff; background: transparent; border: none;")
         title_row.addWidget(t_lbl)
         if item.verified:
             v_lbl = QLabel("✓")
             v_lbl.setToolTip("Verified publisher / official repository")
             v_lbl.setStyleSheet(
-                "background: #1d4ed8; color: #ffffff; border-radius: 7px; font-size: 7.5pt; "
+                f"background: #1d4ed8; color: #ffffff; border-radius: 7px; font-size: {_sp(7.5, scale)}; "
                 "font-weight: 700; padding: 0px 4px; border: none;"
             )
             title_row.addWidget(v_lbl)
@@ -1754,23 +1784,23 @@ class StoreAppTile(QFrame):
         raw_sub = item.summary or item.developer or item.source_label
         s_lbl = ElidedLabel(raw_sub)
         s_lbl.setToolTip(raw_sub)
-        s_lbl.setStyleSheet("font-size: 8.6pt; color: #a6adc8; background: transparent; border: none;")
+        s_lbl.setStyleSheet(f"font-size: {_sp(8.6, scale)}; color: #a6adc8; background: transparent; border: none;")
         mid.addWidget(s_lbl)
 
         # Metadata row: Star rating · Downloads/Popularity · Source Pill
         meta_row = QHBoxLayout()
-        meta_row.setSpacing(6)
+        meta_row.setSpacing(_px(6, scale, lo=4))
         meta_row.setContentsMargins(0, 2, 0, 0)
 
         if item.rating > 0:
             r_lbl = QLabel(f"★ {item.rating:.1f}")
             r_lbl.setToolTip("Popularity rating derived from online install/star/vote metrics")
-            r_lbl.setStyleSheet("color: #fbbf24; font-size: 8.2pt; font-weight: 700; background: transparent; border: none;")
+            r_lbl.setStyleSheet(f"color: #fbbf24; font-size: {_sp(8.2, scale)}; font-weight: 700; background: transparent; border: none;")
             meta_row.addWidget(r_lbl)
 
         if item.downloads_label:
             d_lbl = QLabel(item.downloads_label)
-            d_lbl.setStyleSheet("color: #9399b2; font-size: 8pt; background: transparent; border: none;")
+            d_lbl.setStyleSheet(f"color: #9399b2; font-size: {_sp(8.0, scale)}; background: transparent; border: none;")
             meta_row.addWidget(d_lbl)
 
         meta_row.addWidget(make_source_pill(item.source_type))
@@ -1778,7 +1808,7 @@ class StoreAppTile(QFrame):
             alt_lbl = QLabel(f"+{len(item.alternates)}")
             alt_lbl.setToolTip("Available in additional package formats — click card to switch source")
             alt_lbl.setStyleSheet(
-                "color: #c084fc; font-size: 7.8pt; font-weight: 700; background: transparent; border: none;"
+                f"color: #c084fc; font-size: {_sp(7.8, scale)}; font-weight: 700; background: transparent; border: none;"
             )
             meta_row.addWidget(alt_lbl)
         meta_row.addStretch()
@@ -1789,7 +1819,7 @@ class StoreAppTile(QFrame):
         # Right: macOS App Store GET / OPEN + secondary Remove buttons
         right_col = QVBoxLayout()
         right_col.setAlignment(Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignRight)
-        right_col.setSpacing(4)
+        right_col.setSpacing(3)
 
         if item.installed:
             btn = QPushButton("OPEN")
@@ -1804,7 +1834,7 @@ class StoreAppTile(QFrame):
             btn_rm.setToolTip(f"Remove {item.name}")
             btn_rm.setStyleSheet(
                 "QPushButton { background: transparent; border: 1px solid #4c2330; color: #fca5a5; "
-                "border-radius: 10px; padding: 1px 10px; font-size: 7.5pt; font-weight: 600; min-height: 20px; }"
+                f"border-radius: 10px; padding: 1px 10px; font-size: {_sp(7.5, scale)}; font-weight: 600; min-height: {_px(20, scale, lo=16)}px; }}"
                 "QPushButton:hover { background: #7f1d1d; border-color: #ef4444; color: #ffffff; }"
             )
             btn_rm.clicked.connect(lambda: self.action_requested.emit("remove", self.item))
@@ -1820,7 +1850,7 @@ class StoreAppTile(QFrame):
             v_short = item.version[:12] + ("…" if len(item.version) > 12 else "")
             vl = QLabel(v_short)
             vl.setAlignment(Qt.AlignmentFlag.AlignCenter)
-            vl.setStyleSheet("color: #6c7086; font-size: 7.4pt; background: transparent; border: none;")
+            vl.setStyleSheet(f"color: #6c7086; font-size: {_sp(7.4, scale)}; background: transparent; border: none;")
             right_col.addWidget(vl)
 
         lay.addLayout(right_col)
@@ -1828,7 +1858,7 @@ class StoreAppTile(QFrame):
     def set_icon_from_file(self, path: str) -> None:
         pm = QPixmap(path)
         if not pm.isNull():
-            self.icon_lbl.setPixmap(make_squircle_pixmap(pm, 52, 12))
+            self.icon_lbl.setPixmap(make_squircle_pixmap(pm, self._icon_size, self._icon_radius))
 
     def mousePressEvent(self, event):
         if event.button() == Qt.MouseButton.LeftButton:
@@ -1868,8 +1898,27 @@ class ChameleonMainWindow(QMainWindow):
 
         self.setWindowTitle(f"{__app_name__} — Unified App Store & Updater")
         self.setWindowIcon(find_app_icon())
-        self.resize(1220, 800)
-        self.setMinimumSize(920, 620)
+        self.setMinimumSize(680, 480)
+        # Fit initial window cleanly within smaller laptop / netbook / Steam Deck screens
+        app_inst = QApplication.instance()
+        scr = app_inst.primaryScreen() if app_inst is not None else None
+        if scr is not None:
+            ag = scr.availableGeometry()
+            init_w = min(1220, max(680, int(ag.width() * 0.94)))
+            init_h = min(800, max(480, int(ag.height() * 0.92)))
+            self._screen_w, self._screen_h = ag.width(), ag.height()
+        else:
+            init_w, init_h = 1220, 800
+            self._screen_w, self._screen_h = 1920, 1080
+        self.resize(init_w, init_h)
+        self._ui_scale: float = compute_ui_scale(
+            self._screen_w, self._screen_h, window_w=init_w, window_h=init_h, pref=str(self.cfg.get("ui_scale", "auto"))
+        )
+        self._last_grid_cols: int = self._grid_columns()
+        self._resize_timer = QTimer(self)
+        self._resize_timer.setSingleShot(True)
+        self._resize_timer.setInterval(130)
+        self._resize_timer.timeout.connect(self._on_responsive_relayout)
 
         root = QWidget()
         root_lay = QVBoxLayout(root)
@@ -1881,28 +1930,37 @@ class ChameleonMainWindow(QMainWindow):
         blay.setContentsMargins(0, 0, 0, 0)
         blay.setSpacing(0)
 
-        # ---- Left macOS App Store Sidebar ----
-        sidebar = QWidget()
-        sidebar.setObjectName("Sidebar")
-        sidebar.setFixedWidth(235)
-        slay = QVBoxLayout(sidebar)
-        slay.setContentsMargins(12, 16, 12, 14)
-        slay.setSpacing(8)
+        # ---- Left macOS App Store Sidebar (scroll-safe on short screens!) ----
+        self.sidebar = QScrollArea()
+        self.sidebar.setObjectName("Sidebar")
+        self.sidebar.setWidgetResizable(True)
+        self.sidebar.setFrameShape(QFrame.Shape.NoFrame)
+        self.sidebar.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.sidebar.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
+        self.sidebar.setFixedWidth(_px(235, self._ui_scale, lo=168))
+        sb_inner = QWidget()
+        sb_inner.setObjectName("Sidebar")
+        self._sidebar_layout = QVBoxLayout(sb_inner)
+        slay = self._sidebar_layout
+        slay.setContentsMargins(_px(12, self._ui_scale, lo=8), _px(14, self._ui_scale, lo=8), _px(12, self._ui_scale, lo=8), _px(12, self._ui_scale, lo=8))
+        slay.setSpacing(_px(7, self._ui_scale, lo=4))
+        self.sidebar.setWidget(sb_inner)
 
         # Brand Header inside Sidebar
         brand_row = QHBoxLayout()
-        brand_row.setSpacing(9)
-        ico = QLabel()
-        ico.setPixmap(find_app_icon().pixmap(32, 32))
-        brand_row.addWidget(ico)
+        brand_row.setSpacing(8)
+        self._brand_ico = QLabel()
+        b_ico_sz = _px(32, self._ui_scale, lo=24)
+        self._brand_ico.setPixmap(find_app_icon().pixmap(b_ico_sz, b_ico_sz))
+        brand_row.addWidget(self._brand_ico)
         b_col = QVBoxLayout()
         b_col.setSpacing(0)
-        b_title = QLabel("Chameleon")
-        b_title.setStyleSheet("font-size: 12.5pt; font-weight: 800; color: #f5f3ff;")
-        b_sub = QLabel("Unified App Store")
-        b_sub.setStyleSheet("font-size: 8pt; color: #a855f7; font-weight: 600;")
-        b_col.addWidget(b_title)
-        b_col.addWidget(b_sub)
+        self._brand_title = QLabel("Chameleon")
+        self._brand_title.setStyleSheet(f"font-size: {_sp(12.5, self._ui_scale)}; font-weight: 800; color: #f5f3ff;")
+        self._brand_sub = QLabel("Unified App Store")
+        self._brand_sub.setStyleSheet(f"font-size: {_sp(8.0, self._ui_scale)}; color: #a855f7; font-weight: 600;")
+        b_col.addWidget(self._brand_title)
+        b_col.addWidget(self._brand_sub)
         brand_row.addLayout(b_col)
         brand_row.addStretch()
         slay.addLayout(brand_row)
@@ -1982,7 +2040,7 @@ class ChameleonMainWindow(QMainWindow):
             scl.addWidget(btn_su)
         slay.addWidget(sys_card)
 
-        blay.addWidget(sidebar)
+        blay.addWidget(self.sidebar)
 
         # ---- Main Stacked Views ----
         # 0: Storefront (Discover/Create/Play/Work/Develop)
@@ -2110,19 +2168,21 @@ class ChameleonMainWindow(QMainWindow):
 
     def _add_hero_or_section_header(self, section: str, spotlight: AppItem | None = None):
         if section == "discover":
+            sc = self._ui_scale
             hero = QFrame()
             hero.setObjectName("HeroBanner")
             hl = QHBoxLayout(hero)
-            hl.setContentsMargins(24, 22, 24, 22)
-            hl.setSpacing(20)
+            hl.setContentsMargins(_px(24, sc, lo=14), _px(22, sc, lo=12), _px(24, sc, lo=14), _px(22, sc, lo=12))
+            hl.setSpacing(_px(20, sc, lo=12))
 
             left = QVBoxLayout()
-            left.setSpacing(6)
+            left.setSpacing(_px(6, sc, lo=4))
             eye = QLabel("FEATURED  ·  UNIFIED LINUX APP STORE")
-            eye.setStyleSheet("color: #ddd6fe; font-size: 8pt; font-weight: 800; letter-spacing: 1.5px; border: none; background: transparent;")
+            eye.setStyleSheet(f"color: #ddd6fe; font-size: {_sp(8.0, sc)}; font-weight: 800; letter-spacing: 1.5px; border: none; background: transparent;")
             left.addWidget(eye)
             h1 = QLabel("Every App. Every Format. One Store.")
-            h1.setStyleSheet("color: #ffffff; font-size: 18pt; font-weight: 800; border: none; background: transparent;")
+            h1.setWordWrap(True)
+            h1.setStyleSheet(f"color: #ffffff; font-size: {_sp(18.0, sc)}; font-weight: 800; border: none; background: transparent;")
             left.addWidget(h1)
             native_name = self.distro["native_label"]
             comm_name = self.distro["community_label"]
@@ -2132,12 +2192,12 @@ class ChameleonMainWindow(QMainWindow):
             )
             sub.setTextFormat(Qt.TextFormat.RichText)
             sub.setWordWrap(True)
-            sub.setStyleSheet("color: #ede9fe; font-size: 9.6pt; border: none; background: transparent;")
+            sub.setStyleSheet(f"color: #ede9fe; font-size: {_sp(9.6, sc)}; border: none; background: transparent;")
             left.addWidget(sub)
 
             quick_row = QHBoxLayout()
-            quick_row.setSpacing(8)
-            for lbl, q in (("Browse Gaming", "steam"), ("Creative Apps", "blender"), ("Browsers", "firefox"), ("AppImages", "appimage")):
+            quick_row.setSpacing(_px(8, sc, lo=5))
+            for lbl, q in (("Gaming", "steam"), ("Creative", "blender"), ("Browsers", "firefox"), ("AppImages", "appimage")):
                 qb = QPushButton(lbl)
                 qb.setProperty("hero", "true")
                 qb.setCursor(Qt.CursorShape.PointingHandCursor)
@@ -2147,31 +2207,32 @@ class ChameleonMainWindow(QMainWindow):
             left.addLayout(quick_row)
             hl.addLayout(left, 1)
 
-            if spotlight:
+            if spotlight and self.width() >= 840:
                 spot = QFrame()
-                spot.setFixedWidth(250)
+                spot.setFixedWidth(_px(248, sc, lo=192))
                 spot.setStyleSheet(
                     "background: rgba(17, 16, 29, 0.72); border: 1px solid rgba(221,214,254,0.32); border-radius: 14px;"
                 )
                 sl = QVBoxLayout(spot)
-                sl.setContentsMargins(14, 12, 14, 12)
+                sl.setContentsMargins(_px(14, sc, lo=10), _px(12, sc, lo=9), _px(14, sc, lo=10), _px(12, sc, lo=9))
                 sl.setSpacing(6)
                 sp_tag = QLabel("TOP PICK TODAY")
-                sp_tag.setStyleSheet("color: #a7f3d0; font-size: 7.5pt; font-weight: 800; border: none; background: transparent;")
+                sp_tag.setStyleSheet(f"color: #a7f3d0; font-size: {_sp(7.5, sc)}; font-weight: 800; border: none; background: transparent;")
                 sl.addWidget(sp_tag)
                 sp_row = QHBoxLayout()
                 sp_ico = QLabel()
-                sp_ico.setFixedSize(44, 44)
-                sp_ico.setPixmap(resolve_initial_pixmap(spotlight, 44, 10))
+                sp_sz = _px(44, sc, lo=32)
+                sp_ico.setFixedSize(sp_sz, sp_sz)
+                sp_ico.setPixmap(resolve_initial_pixmap(spotlight, sp_sz, _px(10, sc, lo=7)))
                 sp_ico.setStyleSheet("border: none; background: transparent;")
                 self._spotlight_icon_label = sp_ico
                 self._spotlight_icon_url = spotlight.icon_url
                 sp_row.addWidget(sp_ico)
                 sp_col = QVBoxLayout()
                 sp_nm = QLabel(spotlight.name)
-                sp_nm.setStyleSheet("color: #ffffff; font-weight: 700; font-size: 10.5pt; border: none; background: transparent;")
+                sp_nm.setStyleSheet(f"color: #ffffff; font-weight: 700; font-size: {_sp(10.5, sc)}; border: none; background: transparent;")
                 sp_mt = QLabel(f"★ {spotlight.rating:.1f}  ·  {spotlight.downloads_label}")
-                sp_mt.setStyleSheet("color: #fbbf24; font-size: 8.2pt; font-weight: 600; border: none; background: transparent;")
+                sp_mt.setStyleSheet(f"color: #fbbf24; font-size: {_sp(8.2, sc)}; font-weight: 600; border: none; background: transparent;")
                 sp_col.addWidget(sp_nm)
                 sp_col.addWidget(sp_mt)
                 sp_row.addLayout(sp_col, 1)
@@ -2184,6 +2245,7 @@ class ChameleonMainWindow(QMainWindow):
 
             self.store_layout.addWidget(hero)
         else:
+            sc = self._ui_scale
             titles = {
                 "create": ("Create", "Design, 3D modeling, video editing, music & publishing apps."),
                 "play": ("Play", "Gaming platforms, launchers, emulators & performance overlays."),
@@ -2197,12 +2259,12 @@ class ChameleonMainWindow(QMainWindow):
             hbl.setContentsMargins(0, 0, 0, 2)
             hbl.setSpacing(4)
             hdr = QLabel(t)
-            hdr.setStyleSheet("font-size: 20pt; font-weight: 800; color: #f5f3ff; background: transparent;")
+            hdr.setStyleSheet(f"font-size: {_sp(20.0, sc)}; font-weight: 800; color: #f5f3ff; background: transparent;")
             hbl.addWidget(hdr)
             if sub:
                 sl = QLabel(sub)
                 sl.setWordWrap(True)
-                sl.setStyleSheet("color: #a6adc8; font-size: 10pt; background: transparent;")
+                sl.setStyleSheet(f"color: #a6adc8; font-size: {_sp(10.0, sc)}; background: transparent;")
                 hbl.addWidget(sl)
             self.store_layout.addWidget(hdr_box)
 
@@ -2227,27 +2289,30 @@ class ChameleonMainWindow(QMainWindow):
             self.store_layout.addStretch()
             return
 
+        cols = self._grid_columns()
+        self._last_grid_cols = cols
+        sc = self._ui_scale
         for shelf_title, items in shelves.items():
             if not items:
                 continue
             sh_lbl = QLabel(shelf_title)
-            sh_lbl.setStyleSheet("font-size: 13pt; font-weight: 700; color: #f3e8ff; margin-top: 4px;")
+            sh_lbl.setStyleSheet(f"font-size: {_sp(13.0, sc)}; font-weight: 700; color: #f3e8ff; margin-top: 4px;")
             self.store_layout.addWidget(sh_lbl)
 
             grid_w = QWidget()
             grid_w.setStyleSheet("background: transparent;")
             grid = QGridLayout(grid_w)
             grid.setContentsMargins(0, 0, 0, 0)
-            grid.setHorizontalSpacing(12)
-            grid.setVerticalSpacing(10)
-            grid.setColumnStretch(0, 1)
-            grid.setColumnStretch(1, 1)
+            grid.setHorizontalSpacing(_px(12, sc, lo=8))
+            grid.setVerticalSpacing(_px(10, sc, lo=7))
+            for c_idx in range(cols):
+                grid.setColumnStretch(c_idx, 1)
 
             for idx, it in enumerate(items):
-                tile = StoreAppTile(it)
+                tile = StoreAppTile(it, scale=sc)
                 tile.clicked_detail.connect(self._open_detail)
                 tile.action_requested.connect(self._handle_card_action)
-                grid.addWidget(tile, idx // 2, idx % 2)
+                grid.addWidget(tile, idx // cols, idx % cols)
                 if it.icon_url:
                     icon_urls.append(it.icon_url)
                     self._icon_targets.setdefault(it.icon_url, []).append(tile)
@@ -2379,32 +2444,36 @@ class ChameleonMainWindow(QMainWindow):
         top_bar.addStretch()
         self.detail_layout.addLayout(top_bar)
 
-        # Header Card (macOS App Store large icon + title + developer + GET pill)
+        # Header Card (macOS App Store scaled icon + title + developer + GET/Open pill)
+        sc = self._ui_scale
         hdr_card = QFrame()
         hdr_card.setObjectName("DetailCard")
         hl = QHBoxLayout(hdr_card)
-        hl.setContentsMargins(22, 20, 22, 20)
-        hl.setSpacing(18)
+        hl.setContentsMargins(_px(22, sc, lo=12), _px(20, sc, lo=12), _px(22, sc, lo=12), _px(20, sc, lo=12))
+        hl.setSpacing(_px(18, sc, lo=11))
 
+        d_ico_sz = _px(88, sc, lo=56)
+        self._detail_icon_size = d_ico_sz
+        self._detail_icon_radius = _px(18, sc, lo=12)
         self._detail_icon_label = QLabel()
-        self._detail_icon_label.setFixedSize(88, 88)
-        self._detail_icon_label.setPixmap(resolve_initial_pixmap(item, 88, 18))
+        self._detail_icon_label.setFixedSize(d_ico_sz, d_ico_sz)
+        self._detail_icon_label.setPixmap(resolve_initial_pixmap(item, d_ico_sz, self._detail_icon_radius))
         self._detail_icon_label.setStyleSheet("background: transparent; border: none;")
         self._detail_icon_url = item.icon_url
         hl.addWidget(self._detail_icon_label)
 
         mid = QVBoxLayout()
-        mid.setSpacing(5)
+        mid.setSpacing(_px(5, sc, lo=3))
         nm_row = QHBoxLayout()
         nm = QLabel(item.name)
-        nm.setStyleSheet("font-size: 18pt; font-weight: 800; color: #ffffff; background: transparent; border: none;")
+        nm.setStyleSheet(f"font-size: {_sp(18.0, sc)}; font-weight: 800; color: #ffffff; background: transparent; border: none;")
         nm_row.addWidget(nm)
         if item.verified:
             vb = QLabel("✓ Verified")
-            vb.setFixedHeight(22)
+            vb.setFixedHeight(_px(22, sc, lo=18))
             vb.setStyleSheet(
                 "background: #1d4ed8; color: #ffffff; border-radius: 11px; padding: 0px 10px; "
-                "font-size: 8.2pt; font-weight: 700; border: none;"
+                f"font-size: {_sp(8.2, sc)}; font-weight: 700; border: none;"
             )
             nm_row.addWidget(vb, 0, Qt.AlignmentFlag.AlignVCenter)
         nm_row.addStretch()
@@ -2412,12 +2481,12 @@ class ChameleonMainWindow(QMainWindow):
 
         dev_txt = item.developer or item.repo_or_remote or item.source_label
         dev_lbl = QLabel(dev_txt)
-        dev_lbl.setStyleSheet("color: #c084fc; font-size: 10pt; font-weight: 600; background: transparent; border: none;")
+        dev_lbl.setStyleSheet(f"color: #c084fc; font-size: {_sp(10.0, sc)}; font-weight: 600; background: transparent; border: none;")
         mid.addWidget(dev_lbl)
 
         sub_lbl = QLabel(item.summary)
         sub_lbl.setWordWrap(True)
-        sub_lbl.setStyleSheet("color: #bac2de; font-size: 9.6pt; background: transparent; border: none;")
+        sub_lbl.setStyleSheet(f"color: #bac2de; font-size: {_sp(9.6, sc)}; background: transparent; border: none;")
         mid.addWidget(sub_lbl)
 
         act_row = QHBoxLayout()
@@ -2562,21 +2631,23 @@ class ChameleonMainWindow(QMainWindow):
             sc_hdr_row.addWidget(hint_lbl)
             sbl.addLayout(sc_hdr_row)
 
+            shot_w = _px(310, sc, lo=196)
+            shot_h = _px(188, sc, lo=120)
             sc_scroll = QScrollArea()
             sc_scroll.setWidgetResizable(True)
             sc_scroll.setFrameShape(QFrame.Shape.NoFrame)
             sc_scroll.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
             sc_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
-            sc_scroll.setFixedHeight(206)
+            sc_scroll.setFixedHeight(shot_h + 18)
             sc_scroll.setStyleSheet("background: transparent; border: none;")
 
             sc_strip = QWidget()
             sc_strip.setStyleSheet("background: transparent;")
             sc_row = QHBoxLayout(sc_strip)
             sc_row.setContentsMargins(0, 0, 0, 4)
-            sc_row.setSpacing(12)
+            sc_row.setSpacing(_px(12, sc, lo=8))
             for sc_url in item.screenshots[:5]:
-                slbl = ClickableScreenshotLabel(sc_url, width=310, height=188)
+                slbl = ClickableScreenshotLabel(sc_url, width=shot_w, height=shot_h)
                 slbl.clicked_url.connect(self._open_screenshot_lightbox)
                 sc_row.addWidget(slbl)
                 self._detail_shot_labels[sc_url] = slbl
@@ -2885,6 +2956,23 @@ class ChameleonMainWindow(QMainWindow):
         row_theme.addStretch()
         pl.addLayout(row_theme)
 
+        row_scale = QHBoxLayout()
+        row_scale.addWidget(QLabel("Interface Scale (Text & Images):"))
+        self.scale_combo = QComboBox()
+        self._scale_keys = ["auto", "0.80", "0.90", "1.00", "1.15"]
+        for sk in self._scale_keys:
+            self.scale_combo.addItem(UI_SCALE_LABELS[sk], sk)
+        cur_scale = str(self.cfg.get("ui_scale", "auto"))
+        if cur_scale in self._scale_keys:
+            self.scale_combo.setCurrentIndex(self._scale_keys.index(cur_scale))
+        self.scale_combo.currentIndexChanged.connect(self._on_scale_changed)
+        row_scale.addWidget(self.scale_combo)
+        sc_hint = QLabel("Tip: Ctrl - / Ctrl + / Ctrl 0 to zoom anytime")
+        sc_hint.setStyleSheet("color: #9399b2; font-size: 8.3pt; border: none; background: transparent;")
+        row_scale.addWidget(sc_hint)
+        row_scale.addStretch()
+        pl.addLayout(row_scale)
+
         row_fp = QHBoxLayout()
         row_fp.addWidget(QLabel("Default Flatpak install scope:"))
         self.fp_scope_combo = QComboBox()
@@ -3055,14 +3143,17 @@ class ChameleonMainWindow(QMainWindow):
             try:
                 pm = QPixmap(path)
                 if not pm.isNull():
-                    self._spotlight_icon_label.setPixmap(make_squircle_pixmap(pm, 44, 10))
+                    sp_sz = _px(44, self._ui_scale, lo=32)
+                    self._spotlight_icon_label.setPixmap(make_squircle_pixmap(pm, sp_sz, _px(10, self._ui_scale, lo=7)))
             except RuntimeError:
                 pass
         if self._detail_icon_label is not None and url == self._detail_icon_url:
             try:
                 pm = QPixmap(path)
                 if not pm.isNull():
-                    self._detail_icon_label.setPixmap(make_squircle_pixmap(pm, 88, 18))
+                    d_sz = getattr(self, "_detail_icon_size", 88)
+                    d_rad = getattr(self, "_detail_icon_radius", 18)
+                    self._detail_icon_label.setPixmap(make_squircle_pixmap(pm, d_sz, d_rad))
             except RuntimeError:
                 pass
         if url in self._detail_shot_labels:
@@ -3215,23 +3306,26 @@ class ChameleonMainWindow(QMainWindow):
             self._set_status("Search finished — 0 matches.")
             return
 
+        cols = self._grid_columns()
+        self._last_grid_cols = cols
+        sc = self._ui_scale
         grid_w = QWidget()
         grid_w.setStyleSheet("background: transparent;")
         grid = QGridLayout(grid_w)
         grid.setContentsMargins(0, 0, 0, 0)
-        grid.setHorizontalSpacing(12)
-        grid.setVerticalSpacing(10)
-        grid.setColumnStretch(0, 1)
-        grid.setColumnStretch(1, 1)
+        grid.setHorizontalSpacing(_px(12, sc, lo=8))
+        grid.setVerticalSpacing(_px(10, sc, lo=7))
+        for c_idx in range(cols):
+            grid.setColumnStretch(c_idx, 1)
 
         counts: dict[str, int] = {}
         icon_urls: list[str] = []
         for idx, it in enumerate(items):
             counts[it.source_type] = counts.get(it.source_type, 0) + 1
-            tile = StoreAppTile(it)
+            tile = StoreAppTile(it, scale=sc)
             tile.clicked_detail.connect(self._open_detail)
             tile.action_requested.connect(self._handle_card_action)
-            grid.addWidget(tile, idx // 2, idx % 2)
+            grid.addWidget(tile, idx // cols, idx % cols)
             if it.icon_url:
                 icon_urls.append(it.icon_url)
                 self._icon_targets.setdefault(it.icon_url, []).append(tile)
@@ -3624,20 +3718,23 @@ class ChameleonMainWindow(QMainWindow):
             self.inst_layout.addStretch()
             return
 
+        cols = self._grid_columns()
+        self._last_grid_cols = cols
+        sc = self._ui_scale
         grid_w = QWidget()
         grid_w.setStyleSheet("background: transparent;")
         grid = QGridLayout(grid_w)
         grid.setContentsMargins(0, 0, 0, 0)
-        grid.setHorizontalSpacing(12)
-        grid.setVerticalSpacing(10)
-        grid.setColumnStretch(0, 1)
-        grid.setColumnStretch(1, 1)
+        grid.setHorizontalSpacing(_px(12, sc, lo=8))
+        grid.setVerticalSpacing(_px(10, sc, lo=7))
+        for c_idx in range(cols):
+            grid.setColumnStretch(c_idx, 1)
         icon_urls: list[str] = []
         for i, it in enumerate(items):
-            tile = StoreAppTile(it)
+            tile = StoreAppTile(it, scale=sc)
             tile.clicked_detail.connect(self._open_detail)
             tile.action_requested.connect(self._handle_card_action)
-            grid.addWidget(tile, i // 2, i % 2)
+            grid.addWidget(tile, i // cols, i % cols)
             if it.icon_url and (not it.icon_name or "/" not in it.icon_name):
                 icon_urls.append(it.icon_url)
                 self._icon_targets.setdefault(it.icon_url, []).append(tile)
@@ -3773,6 +3870,98 @@ class ChameleonMainWindow(QMainWindow):
             if self.stack.currentIndex() == 4:
                 self._load_installed()
 
+    def _grid_columns(self) -> int:
+        w = self.width()
+        if w < 860:
+            return 1
+        if w >= 1520:
+            return 3
+        return 2
+
+    def _apply_responsive_scale(self, force_rerender: bool = False):
+        pref = str(self.cfg.get("ui_scale", "auto"))
+        new_scale = compute_ui_scale(self._screen_w, self._screen_h, window_w=self.width(), window_h=self.height(), pref=pref)
+        new_cols = self._grid_columns()
+        scale_changed = abs(new_scale - self._ui_scale) >= 0.02
+        cols_changed = new_cols != self._last_grid_cols
+        if not force_rerender and not scale_changed and not cols_changed:
+            return
+        self._ui_scale = new_scale
+        self._last_grid_cols = new_cols
+
+        # Resize sidebar & brand icon/text smoothly
+        self.sidebar.setFixedWidth(_px(235, new_scale, lo=168))
+        self._sidebar_layout.setSpacing(_px(7, new_scale, lo=4))
+        self._sidebar_layout.setContentsMargins(_px(12, new_scale, lo=8), _px(14, new_scale, lo=8), _px(12, new_scale, lo=8), _px(12, new_scale, lo=8))
+        b_ico_sz = _px(32, new_scale, lo=24)
+        self._brand_ico.setPixmap(find_app_icon().pixmap(b_ico_sz, b_ico_sz))
+        self._brand_title.setStyleSheet(f"font-size: {_sp(12.5, new_scale)}; font-weight: 800; color: #f5f3ff;")
+        self._brand_sub.setStyleSheet(f"font-size: {_sp(8.0, new_scale)}; color: #a855f7; font-weight: 600;")
+
+        app = QApplication.instance()
+        if app is not None:
+            mode = str(self.cfg.get("theme_mode", "imagineos_purple"))
+            qss, _ = build_theme_stylesheet(mode, app=app, scale=new_scale)
+            app.setStyleSheet(qss)
+
+        # Re-flow active page so tiles, icons, screenshots, and grid columns adapt cleanly
+        idx = self.stack.currentIndex()
+        if idx == 0:
+            active_sec = next(
+                (k for k, btn in self.nav_buttons.items() if btn.isChecked() and k in self._section_cache),
+                None,
+            )
+            if active_sec:
+                self._render_storefront(active_sec, self._section_cache[active_sec])
+        elif idx == 1 and self._search_results:
+            self._on_search_done(self._search_results, "")
+        elif idx == 2 and self._current_detail_item is not None:
+            self._render_detail_view(self._current_detail_item)
+        elif idx == 4 and any(self._installed_cache):
+            self._render_installed_filtered()
+
+    def _on_responsive_relayout(self):
+        self._apply_responsive_scale(force_rerender=False)
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        if hasattr(self, "_resize_timer"):
+            self._resize_timer.start()
+
+    def keyPressEvent(self, event):
+        mods = event.modifiers()
+        if mods & Qt.KeyboardModifier.ControlModifier:
+            k = event.key()
+            steps = ["0.80", "0.90", "1.00", "1.15"]
+            if k == Qt.Key.Key_0:
+                self._set_ui_scale_pref("auto")
+                return
+            if k in (Qt.Key.Key_Minus, Qt.Key.Key_Underscore):
+                cur = min(steps, key=lambda s: abs(float(s) - self._ui_scale))
+                nxt = steps[max(0, steps.index(cur) - 1)]
+                self._set_ui_scale_pref(nxt)
+                return
+            if k in (Qt.Key.Key_Plus, Qt.Key.Key_Equal):
+                cur = min(steps, key=lambda s: abs(float(s) - self._ui_scale))
+                nxt = steps[min(len(steps) - 1, steps.index(cur) + 1)]
+                self._set_ui_scale_pref(nxt)
+                return
+        super().keyPressEvent(event)
+
+    def _set_ui_scale_pref(self, pref_key: str):
+        self.cfg["ui_scale"] = pref_key
+        save_config(self.cfg)
+        if hasattr(self, "scale_combo") and pref_key in self._scale_keys:
+            self.scale_combo.blockSignals(True)
+            self.scale_combo.setCurrentIndex(self._scale_keys.index(pref_key))
+            self.scale_combo.blockSignals(False)
+        self._apply_responsive_scale(force_rerender=True)
+        self._set_status(f"Interface scale set to {UI_SCALE_LABELS.get(pref_key, pref_key)} ({int(round(self._ui_scale * 100))}%).")
+
+    def _on_scale_changed(self, idx: int):
+        if 0 <= idx < len(self._scale_keys):
+            self._set_ui_scale_pref(self._scale_keys[idx])
+
     def _on_theme_changed(self, idx: int):
         if 0 <= idx < len(self._theme_keys):
             mode = self._theme_keys[idx]
@@ -3781,7 +3970,7 @@ class ChameleonMainWindow(QMainWindow):
             save_config(self.cfg)
             app = QApplication.instance()
             if app is not None:
-                qss, _ = build_theme_stylesheet(mode, app=app)
+                qss, _ = build_theme_stylesheet(mode, app=app, scale=self._ui_scale)
                 app.setStyleSheet(qss)
             self._set_status(f"Applied theme: {THEME_LABELS.get(mode, mode)}")
 
@@ -3999,7 +4188,10 @@ def main(argv: list[str] | None = None) -> int:
             cfg["theme_prompt_shown"] = True
             save_config(cfg)
 
-    qss, _ = build_theme_stylesheet(str(cfg.get("theme_mode", "imagineos_purple")), app=app)
+    scr = app.primaryScreen()
+    sw, sh = (scr.availableGeometry().width(), scr.availableGeometry().height()) if scr is not None else (1920, 1080)
+    init_scale = compute_ui_scale(sw, sh, pref=str(cfg.get("ui_scale", "auto")))
+    qss, _ = build_theme_stylesheet(str(cfg.get("theme_mode", "imagineos_purple")), app=app, scale=init_scale)
     app.setStyleSheet(qss)
 
     initial_tab = 0
