@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=ImagineOS Migration & Conversion Assistant
+GenericName=Convert openSUSE or Migrate KDE & App Data
+Comment=Convert openSUSE to ImagineOS in-place or migrate KDE Plasma settings and saved app data from any Linux distro
+Exec=/usr/bin/imagineos-migrate gui
+Icon=system-upgrade
+Terminal=false
+Categories=System;Settings;Utility;
+Keywords=migrate;convert;opensuse;kde;plasma;backup;restore;imagineos;

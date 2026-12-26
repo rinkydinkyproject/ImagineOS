@@ -684,6 +684,41 @@
 				</div>
 			</section>
 
+			<!-- Three-A2: Convert openSUSE or Migrate from Any Linux Distro -->
+			<section id="migrate" class="wrapper style2 fade-up">
+				<div class="inner">
+					<div class="chameleon-head">
+						<div>
+							<span class="dl-badge immutable" style="margin-bottom:0.45rem;">1.0.0-BETA · In-Place openSUSE Converter + Cross-Distro KDE &amp; App Data Migrator</span>
+							<h2 style="margin:0;">Convert or Migrate to ImagineOS</h2>
+							<p class="chameleon-sub">Already running openSUSE (Leap, Tumbleweed, Slowroll, Kalpa/MicroOS) or another KDE Linux distro? Switch to ImagineOS while keeping your settings, files, Flatpaks, AppImages &amp; saved app data intact.</p>
+						</div>
+					</div>
+					<div class="chameleon-pair">
+						<div class="dl-card">
+							<span class="dl-badge">Phase 1 · In-Place Converter</span>
+							<h3>Convert Any openSUSE &rarr; ImagineOS (<code>imagineos-convert</code>)</h3>
+							<ul class="chameleon-list">
+								<li><strong>All openSUSE Flavors:</strong> Supports Leap, Tumbleweed, Slowroll, MicroOS/Kalpa/Aeon, GeckoLinux &amp; derivatives with automatic Rolling vs. Immutable detection.</li>
+								<li><strong>Built-In Safety Rails:</strong> Full preflight checks, automatic <strong>Btrfs Snapper rollback snapshots</strong>, <code>/etc/zypp/repos.d</code> backup &amp; deduplication, branding conflict swap, and <strong>Full KDE</strong> vs. <strong>Core-Only</strong> mode.</li>
+							</ul>
+						</div>
+						<div class="dl-card immutable-card">
+							<span class="dl-badge immutable">Phase 2 · Any Linux Distro</span>
+							<h3>Migrate KDE Settings &amp; Saved App Data (<code>imagineos-migrate</code>)</h3>
+							<ul class="chameleon-list">
+								<li><strong>Zero-Friction App Data Transfer:</strong> Exports &amp; restores saved settings/data for <strong>Native apps</strong>, <strong>Flatpaks</strong> (<code>~/.var/app/*/config &amp; data</code>), and <strong>AppImages</strong> — plus a <strong>Native &rarr; Flatpak Data Bridge</strong> so reinstalled apps open with your settings already intact.</li>
+								<li><strong>Plasma 5 &rarr; 6 Safe + SELinux Ready:</strong> Quarantines incompatible Plasma 5 widgets, rewrites <code>/home/&lt;user&gt;</code> paths, runs <code>restorecon</code>, and includes 1-click Undo.</li>
+							</ul>
+						</div>
+					</div>
+					<div style="margin-top: 1.1rem; display: flex; gap: 0.8rem; flex-wrap: wrap; align-items: center;">
+						<a href="https://github.com/rinkydinkyproject/ImagineOS/releases/download/migration-v1.0.0-BETA-20261226/imagineos-migration-1.0.0-BETA-20261226.tar.gz" class="button primary" target="_blank" rel="noopener">Download Portable Converter &amp; Migrator (.tar.gz)</a>
+						<a href="https://github.com/rinkydinkyproject/ImagineOS/releases/tag/migration-v1.0.0-BETA-20261226" class="button" target="_blank" rel="noopener">Release Notes &amp; Usage &rarr;</a>
+					</div>
+				</div>
+			</section>
+
 			<!-- Three-B: imos Unified CLI & Benchmarks -->
 			<section id="imos-cli" class="wrapper style3 fade-up">
 				<div class="inner">

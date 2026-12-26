@@ -1,0 +1,13 @@
+#!/usr/bin/env python3
+import os
+import sys
+from pathlib import Path
+
+for cand in ("/usr/lib/imagineos-migration", str(Path(__file__).resolve().parent.parent)):
+    if os.path.isdir(os.path.join(cand, "imagineos_migrate")) and cand not in sys.path:
+        sys.path.insert(0, cand)
+
+from imagineos_migrate.cli import main_migrate
+
+if __name__ == "__main__":
+    raise SystemExit(main_migrate())

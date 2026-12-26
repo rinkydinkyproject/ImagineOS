@@ -2,6 +2,29 @@
   "updated_at": "2026-12-26",
   "releases": [
     {
+      "version": "ImagineOS Migration & Conversion Suite 1.0.0-BETA",
+      "date": "2026-12-26",
+      "status": "New Tool · ImagineOS OTA + Portable Linux Tarball",
+      "badge": "beta",
+      "release_url": "https://github.com/rinkydinkyproject/ImagineOS/releases/tag/migration-v1.0.0-BETA-20261226",
+      "archive_url": "",
+      "summary": "Convert any openSUSE installation (Leap, Tumbleweed, Slowroll, MicroOS/Kalpa/Aeon, derivatives) in-place to ImagineOS, or migrate KDE Plasma settings and saved Native/Flatpak/AppImage application data from any Linux distro.",
+      "highlights": [
+        {
+          "tag": "new",
+          "text": "Phase 1 — Safe In-Place openSUSE -> ImagineOS Converter (imagineos-convert): preflight safety checks, Btrfs Snapper rollback snapshots, repo archiving/dedup, automatic Rolling vs Immutable detection, upstream branding swap, and Full vs Core-Only mode."
+        },
+        {
+          "tag": "new",
+          "text": "Phase 2 — Cross-Distro KDE Plasma & Saved App Data Migrator (imagineos-migrate): portable .tar.gz bundle OR direct mounted /home import, Plasma 5->6 widget quarantine, /home/<user> path rewriting, Native + Flatpak (~/.var/app) + AppImage data transfer, Native->Flatpak Data Bridge, interactive App Reinstall Queue, SELinux restorecon, and 1-click Undo."
+        },
+        {
+          "tag": "improved",
+          "text": "Shipped automatically inside imagineos-tools for all ImagineOS Rolling & Immutable installs and available standalone for openSUSE, Arch, Debian/Ubuntu, Fedora, Gentoo & Slackware."
+        }
+      ]
+    },
+    {
       "version": "Chameleon Installer & TUI 0.8.2-BETA",
       "date": "2026-12-26",
       "status": "Latest Beta · Cross-Distro + ImagineOS OTA",

@@ -29,6 +29,15 @@ OVERLAY="${PROJECT_DIR}/kiwi-desc/root"
 echo "[*] Generating fresh overlay for ImagineOS RPMs (version ${RPM_VER})..."
 "${PROJECT_DIR}/generate-branding.sh" >/dev/null
 
+# Stage ImagineOS Conversion & Cross-Distro Migration Suite into overlay for imagineos-tools
+if [[ -d "${PROJECT_DIR}/imagineos-migration/imagineos_migrate" ]]; then
+    install -d "${OVERLAY}/usr/lib/imagineos-migration/imagineos_migrate"
+    cp -a "${PROJECT_DIR}/imagineos-migration/imagineos_migrate/"*.py "${OVERLAY}/usr/lib/imagineos-migration/imagineos_migrate/"
+    install -Dm 0755 "${PROJECT_DIR}/imagineos-migration/bin/imagineos-convert" "${OVERLAY}/usr/bin/imagineos-convert"
+    install -Dm 0755 "${PROJECT_DIR}/imagineos-migration/bin/imagineos-migrate" "${OVERLAY}/usr/bin/imagineos-migrate"
+    install -Dm 0644 "${PROJECT_DIR}/imagineos-migration/assets/imagineos-migrate.desktop" "${OVERLAY}/usr/share/applications/imagineos-migrate.desktop"
+fi
+
 WORK="$(mktemp -d /tmp/imagineos-rpmbuild.XXXXXX)"
 trap 'rm -rf "$WORK"' EXIT
 mkdir -p "${WORK}"/{BUILD,RPMS,SOURCES,SPECS,SRPMS}
@@ -211,7 +220,11 @@ fi
     "etc/xdg/mimeapps.list" \
     "usr/sbin/imagineos-setup-flatpaks.sh" \
     "etc/systemd/system/imagineos-flathub.service" \
-    "usr/sbin/imagineos-update-github-apps.sh"
+    "usr/sbin/imagineos-update-github-apps.sh" \
+    "usr/lib/imagineos-migration" \
+    "usr/bin/imagineos-convert" \
+    "usr/bin/imagineos-migrate" \
+    "usr/share/applications/imagineos-migrate.desktop"
 
 build_pkg "imagineos-branding-themes" \
     "ImagineOS Purple Dark System Themes & Permanent Branding Guard (OS Identity, SDDM, Plymouth, GRUB, YaST2, Cockpit, Browsers, Euro-Office)" \
