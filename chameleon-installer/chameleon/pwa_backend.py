@@ -258,18 +258,29 @@ def ensure_pwa_backend_installed(
     return False, [], "Could not auto-install LibreWolf (install LibreWolf via Chameleon or Flatpak first, or choose Helium)."
 
 
+SPONSORBLOCK_AMO_URL = "https://addons.mozilla.org/firefox/downloads/latest/sponsorblock/latest.xpi"
+
+
 def _prepare_librewolf_ssb_profile(profile_dir: Path) -> None:
-    """Configure an isolated LibreWolf profile as a clean chromeless standalone web app (SSB)."""
+    """Configure an isolated LibreWolf profile as a clean chromeless standalone web app (SSB).
+
+    Pre-marks SponsorBlock's run-once policy install URL as already handled so SponsorBlock
+    only runs on the main LibreWolf browser's first run and never pops up inside PWAs.
+    """
     profile_dir.mkdir(parents=True, exist_ok=True)
     chrome_dir = profile_dir / "chrome"
     chrome_dir.mkdir(parents=True, exist_ok=True)
+    runonce_json = json.dumps([SPONSORBLOCK_AMO_URL]).replace("\\", "\\\\").replace('"', '\\"')
     (profile_dir / "user.js").write_text(
         'user_pref("toolkit.legacyUserProfileCustomizations.stylesheets", true);\n'
         'user_pref("browser.shell.checkDefaultBrowser", false);\n'
         'user_pref("browser.startup.homepage_override.mstone", "ignore");\n'
         'user_pref("browser.tabs.warnOnClose", false);\n'
         'user_pref("privacy.clearOnShutdown.cookies", false);\n'
-        'user_pref("privacy.clearOnShutdown.offlineApps", false);\n',
+        'user_pref("privacy.clearOnShutdown.offlineApps", false);\n'
+        f'user_pref("browser.policies.runOncePerModification.extensionsInstall", "{runonce_json}");\n'
+        'user_pref("extensions.installedDistroAddon.sponsorBlocker@ajay.app", true);\n'
+        'user_pref("extensions.autoDisableScopes", 15);\n',
         encoding="utf-8",
     )
     (chrome_dir / "userChrome.css").write_text(
@@ -277,6 +288,49 @@ def _prepare_librewolf_ssb_profile(profile_dir: Path) -> None:
         "#TabsToolbar, #PersonalToolbar, #nav-bar { visibility: collapse !important; }\n",
         encoding="utf-8",
     )
+
+
+def suppress_sponsorblock_in_existing_pwas(data_dir: Path | None = None) -> int:
+    """Retroactively suppress SponsorBlock & browser extensions in already-installed Chameleon PWAs."""
+    root = data_dir or PWA_DATA_DIR
+    reg_file = root / "registry.json"
+    reg = load_installed_pwa_registry(reg_file)
+    if not reg:
+        return 0
+    updated = 0
+    changed_reg = False
+    for slug, entry in reg.items():
+        backend = str(entry.get("backend") or "helium").lower()
+        prof_str = str(entry.get("profile_dir") or "")
+        desk_str = str(entry.get("desktop_file") or "")
+        if backend == "librewolf" and prof_str:
+            prof_p = Path(prof_str)
+            if prof_p.is_dir():
+                ujs = prof_p / "user.js"
+                txt = ujs.read_text(encoding="utf-8", errors="ignore") if ujs.is_file() else ""
+                if "runOncePerModification.extensionsInstall" not in txt:
+                    _prepare_librewolf_ssb_profile(prof_p)
+                    updated += 1
+        elif backend == "helium":
+            cmd = list(entry.get("exec_cmd") or [])
+            if cmd and "--disable-extensions" not in cmd:
+                ins = len(cmd) - 1 if cmd[-1].startswith("--app=") else len(cmd)
+                cmd.insert(ins, "--disable-extensions")
+                entry["exec_cmd"] = cmd
+                changed_reg = True
+                if desk_str and Path(desk_str).is_file():
+                    try:
+                        dtxt = Path(desk_str).read_text(encoding="utf-8", errors="ignore")
+                        exec_line = "Exec=" + " ".join(shlex.quote(x) for x in cmd)
+                        new_dtxt = re.sub(r"^Exec=.*$", exec_line, dtxt, count=1, flags=re.MULTILINE)
+                        if new_dtxt != dtxt:
+                            Path(desk_str).write_text(new_dtxt, encoding="utf-8")
+                    except OSError:
+                        pass
+                updated += 1
+    if changed_reg:
+        save_installed_pwa_registry(reg, reg_file)
+    return updated
 
 
 def _cat_to_xdg(category: str) -> str:
@@ -359,6 +413,7 @@ def install_pwa(
             *exec_cmd,
             f"--user-data-dir={prof_dir}",
             f"--class={wm_class}",
+            "--disable-extensions",
             "--no-first-run",
             "--no-default-browser-check",
             f"--app={clean_url}",

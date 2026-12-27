@@ -6997,6 +6997,11 @@ cat <<'LW_POL_EOF' > "${OVERLAY_DIR}/etc/librewolf/policies/policies.json"
         "DisableTelemetry": true,
         "DontCheckDefaultBrowser": true,
         "EncryptedMediaExtensions": { "Enabled": false },
+        "Extensions": {
+            "Install": [
+                "https://addons.mozilla.org/firefox/downloads/latest/sponsorblock/latest.xpi"
+            ]
+        },
         "ExtensionSettings": {
             "*": {
                 "blocked_install_message": "LibreWolf does not allow installing Language Packs.",
@@ -7010,11 +7015,6 @@ cat <<'LW_POL_EOF' > "${OVERLAY_DIR}/etc/librewolf/policies/policies.json"
             },
             "{446900e4-71c2-419f-a6a7-df9c091e268b}": {
                 "install_url": "https://addons.mozilla.org/firefox/downloads/latest/bitwarden-password-manager/latest.xpi",
-                "installation_mode": "normal_installed",
-                "private_browsing": true
-            },
-            "sponsorBlocker@ajay.app": {
-                "install_url": "https://addons.mozilla.org/firefox/downloads/latest/sponsorblock/latest.xpi",
                 "installation_mode": "normal_installed",
                 "private_browsing": true
             },

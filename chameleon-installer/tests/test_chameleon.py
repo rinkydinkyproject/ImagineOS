@@ -1633,6 +1633,7 @@ class TestChameleonUIHeadless(unittest.TestCase):
             self.assertTrue(df_h.is_file())
             txt_h = df_h.read_text(encoding="utf-8")
             self.assertIn("Name=Photopea PWA", txt_h)
+            self.assertIn("--disable-extensions", txt_h)
             self.assertIn("--app=https://www.photopea.com/", txt_h)
             self.assertIn("--user-data-dir=", txt_h)
 
@@ -1653,6 +1654,9 @@ class TestChameleonUIHeadless(unittest.TestCase):
             self.assertIn("Name=Proton Mail PWA", txt_l)
             self.assertIn("--no-remote", txt_l)
             self.assertTrue((pwa_root / "profiles" / "librewolf" / "proton-mail" / "chrome" / "userChrome.css").is_file())
+            lw_ujs = (pwa_root / "profiles" / "librewolf" / "proton-mail" / "user.js").read_text(encoding="utf-8")
+            self.assertIn("runOncePerModification.extensionsInstall", lw_ujs)
+            self.assertIn("sponsorblock", lw_ujs)
 
             inst = pb.list_installed_pwas(data_dir=pwa_root)
             self.assertEqual(len(inst), 2)

@@ -90,7 +90,7 @@ from .default_manager import (
     swap_myrlyn_bazaar_shortcuts_to_chameleon,
 )
 from .nix_backend import detect_nix_status, get_nix_install_options
-from .pwa_backend import detect_pwa_backends
+from .pwa_backend import detect_pwa_backends, suppress_sponsorblock_in_existing_pwas
 from .snap_backend import detect_snap_status, get_snap_install_options, should_show_snaps
 from .repo_catalog import (
     CatalogRepoEntry,
@@ -6683,6 +6683,7 @@ def main(argv: list[str] | None = None) -> int:
     # Clean up any user-space overlay once the system package catches up after a reboot,
     # and import any one-time encrypted auth handoff from an automatic self-update restart.
     prune_superseded_user_overlay()
+    suppress_sponsorblock_in_existing_pwas()
     AUTH_SESSION.import_restart_handoff()
 
     # Enforce single GUI instance per user session (focuses existing window & forwards CLI args)
