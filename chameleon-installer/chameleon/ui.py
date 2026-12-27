@@ -2699,8 +2699,8 @@ class ChameleonMainWindow(QMainWindow):
             btn_su.setStyleSheet(qa_btn_style)
             btn_su.clicked.connect(self._launch_system_updater)
             qa_grid.addWidget(btn_su, 2, 0)
-            self.btn_cockpit_sb = QPushButton("⚙ Cockpit")
-            self.btn_cockpit_sb.setToolTip("Open ImagineOS System Administration (Cockpit)")
+            self.btn_cockpit_sb = QPushButton("⚙ System Settings")
+            self.btn_cockpit_sb.setToolTip("Open ImagineOS System Settings (Cockpit)")
             self.btn_cockpit_sb.setStyleSheet(qa_btn_style)
             self.btn_cockpit_sb.clicked.connect(self._open_cockpit)
             qa_grid.addWidget(self.btn_cockpit_sb, 2, 1)
@@ -4676,7 +4676,7 @@ class ChameleonMainWindow(QMainWindow):
         ok, msg = launch_imagineos_cockpit()
         self._set_status(msg)
         if not ok:
-            QMessageBox.warning(self, "ImagineOS Cockpit", msg)
+            QMessageBox.warning(self, "ImagineOS System Settings", msg)
 
     def _swap_myrlyn_bazaar_taskbar(self):
         ok, msg = swap_myrlyn_bazaar_shortcuts_to_chameleon()

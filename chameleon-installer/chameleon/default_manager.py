@@ -451,13 +451,13 @@ def launch_imagineos_cockpit() -> tuple[bool, str]:
         if cand and Path(cand).is_file():
             try:
                 subprocess.Popen([cand], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
-                return True, "Launched ImagineOS Cockpit."
+                return True, "Launched ImagineOS System Settings (Cockpit)."
             except Exception as exc:
-                return False, f"Could not launch imagineos-cockpit: {exc}"
+                return False, f"Could not launch System Settings (imagineos-cockpit): {exc}"
     if shutil.which("xdg-open"):
         try:
             subprocess.Popen(["xdg-open", "https://localhost:9090"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
-            return True, "Opened Cockpit web interface (https://localhost:9090)."
+            return True, "Opened System Settings (Cockpit — https://localhost:9090)."
         except Exception as exc:
-            return False, f"Could not open Cockpit URL: {exc}"
-    return False, "Cockpit launcher not found."
+            return False, f"Could not open System Settings URL: {exc}"
+    return False, "System Settings (Cockpit) launcher not found."
