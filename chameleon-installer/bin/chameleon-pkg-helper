@@ -968,27 +968,84 @@ PYEOF
         ;;
 
     nix-setup)
-        # Usage: nix-setup [determinate|official]
+        # Usage: nix-setup <method> [distro_family] [target_user]
+        # Methods: native_pkg | determinate | official_daemon | official
         METHOD="${2:-determinate}"
+        FAM="${3:-}"
+        TARGET_U="${4:-${SUDO_USER:-}}"
         echo "PROGRESS:15:Installing Nix package manager (${METHOD}) for cross-distro Nixpkgs support..."
         TMP_NIX="$(mktemp -d /tmp/chameleon-nix-setup.XXXXXX)"
         RC=1
-        if [[ "$METHOD" == "official" ]]; then
-            if curl -fsSL --proto '=https' --tlsv1.2 https://nixos.org/nix/install -o "${TMP_NIX}/install-nix.sh" 2>&1; then
-                sh "${TMP_NIX}/install-nix.sh" --daemon --yes 2>&1
-                RC=$?
+        case "$METHOD" in
+            native_pkg)
+                case "$FAM" in
+                    arch)
+                        wait_pacman_lock
+                        pacman -S --noconfirm --needed nix 2>&1
+                        RC=$?
+                        ;;
+                    debian)
+                        wait_apt_lock
+                        export DEBIAN_FRONTEND=noninteractive
+                        apt-get update 2>&1 || true
+                        apt-get install -y nix-setup-systemd 2>&1 || apt-get install -y nix-bin 2>&1
+                        RC=$?
+                        ;;
+                    fedora)
+                        if command -v dnf >/dev/null 2>&1; then
+                            dnf install -y nix 2>&1
+                            RC=$?
+                        fi
+                        ;;
+                    gentoo)
+                        if command -v emerge >/dev/null 2>&1; then
+                            emerge --quiet --getbinpkg=y sys-apps/nix 2>&1
+                            RC=$?
+                        fi
+                        ;;
+                    opensuse)
+                        if [[ "$IS_IMMUTABLE" -eq 1 ]]; then
+                            transactional-update --non-interactive --continue pkg install -y nix 2>&1
+                            RC=$?
+                            [[ "$RC" -eq 0 ]] && echo "REBOOT_RECOMMENDED=1"
+                        else
+                            zypper --non-interactive --gpg-auto-import-keys in -y nix 2>&1
+                            RC=$?
+                        fi
+                        ;;
+                    *)
+                        echo "[!] Native package manager Nix install is not available for '${FAM}'; choose Determinate or Official Nix installer." >&2
+                        RC=2
+                        ;;
+                esac
                 if [[ "$RC" -eq 0 ]]; then
                     mkdir -p /etc/nix
                     grep -q 'experimental-features' /etc/nix/nix.conf 2>/dev/null || \
                         echo 'experimental-features = nix-command flakes' >> /etc/nix/nix.conf
+                    if [[ -n "$TARGET_U" && "$TARGET_U" =~ ^[a-z_][a-z0-9_-]{0,31}$ ]]; then
+                        getent group nix-users >/dev/null 2>&1 && usermod -aG nix-users "$TARGET_U" 2>/dev/null || true
+                    fi
+                    systemctl enable --now nix-daemon.socket nix-daemon.service 2>/dev/null || true
                 fi
-            fi
-        else
-            if curl -fsSL --proto '=https' --tlsv1.2 https://install.determinate.systems/nix -o "${TMP_NIX}/nix-installer.sh" 2>&1; then
-                sh "${TMP_NIX}/nix-installer.sh" install --no-confirm 2>&1
-                RC=$?
-            fi
-        fi
+                ;;
+            official|official_daemon)
+                if curl -fsSL --proto '=https' --tlsv1.2 https://nixos.org/nix/install -o "${TMP_NIX}/install-nix.sh" 2>&1; then
+                    sh "${TMP_NIX}/install-nix.sh" --daemon --yes 2>&1
+                    RC=$?
+                    if [[ "$RC" -eq 0 ]]; then
+                        mkdir -p /etc/nix
+                        grep -q 'experimental-features' /etc/nix/nix.conf 2>/dev/null || \
+                            echo 'experimental-features = nix-command flakes' >> /etc/nix/nix.conf
+                    fi
+                fi
+                ;;
+            *)
+                if curl -fsSL --proto '=https' --tlsv1.2 https://install.determinate.systems/nix -o "${TMP_NIX}/nix-installer.sh" 2>&1; then
+                    sh "${TMP_NIX}/nix-installer.sh" install --no-confirm 2>&1
+                    RC=$?
+                fi
+                ;;
+        esac
         rm -rf "$TMP_NIX"
         echo "PROGRESS:100:Finished Nix package manager setup (exit ${RC})."
         exit "$RC"

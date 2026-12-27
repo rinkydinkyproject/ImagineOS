@@ -38,6 +38,7 @@ from .appimage_engine import (
 )
 from .auth_session import AUTH_SESSION
 from .nix_backend import (
+    build_nix_storefront_shelf,
     check_nix_updates,
     detect_nix_status,
     ensure_nix_xdg_profile_script,
@@ -45,6 +46,7 @@ from .nix_backend import (
     list_installed_nix,
     remove_nix_package,
     search_nix,
+    search_third_party_nix_sources,
     upgrade_nix_packages,
 )
 from .self_update import (
@@ -1652,14 +1654,21 @@ def load_storefront_section(section: str) -> dict[str, list[AppItem]]:
 
     if section == "discover":
         ai_shelf = _build_curated_appimage_shelf(ai_idx, native_idx, aur_map)
-        if ai_shelf:
-            # Place Popular AppImages prominently right after Popular Right Now!
-            ordered: dict[str, list[AppItem]] = {}
-            for k, v in shelves.items():
-                ordered[k] = v
-                if k == "Popular Right Now":
+        nix_shelf = build_nix_storefront_shelf("discover") if (load_config().get("include_nix_search", True) or detect_distro_family() == "nixos") else []
+        ordered: dict[str, list[AppItem]] = {}
+        for k, v in shelves.items():
+            ordered[k] = v
+            if k == "Popular Right Now":
+                if ai_shelf:
                     ordered["Featured Portable AppImages"] = ai_shelf
-            shelves = ordered
+                if nix_shelf:
+                    ordered["Featured Nixpkgs Apps (Reproducible)"] = nix_shelf
+        shelves = ordered
+    else:
+        if load_config().get("include_nix_search", True) or detect_distro_family() == "nixos":
+            nix_shelf = build_nix_storefront_shelf(section)
+            if nix_shelf:
+                shelves["Featured Nixpkgs Picks"] = nix_shelf
     return shelves
 
 
@@ -1793,7 +1802,7 @@ def get_item_dependencies(item: AppItem) -> tuple[list[str], list[str], str]:
 def _populate_native_provenance(item: AppItem) -> None:
     """Extract last-updated build/release dates, repo packager & upstream URL from native/AppImage metadata."""
     stype = item.source_type
-    if stype == "nix":
+    if stype in ("nix", "nix_flake"):
         if action == "install":
             ok, msg = install_nix_package(
                 item.install_ref or item.name,
@@ -2167,9 +2176,10 @@ def unified_search(query: str, sources: set[str], cfg: dict) -> list[AppItem]:
         if "sbo" in sources:
             futures[pool.submit(search_sbo, q)] = "sbo"
         if "nix" in sources or (
-            bool(cfg.get("include_nix_search", True)) and detect_nix_status()["installed"]
+            bool(cfg.get("include_nix_search", True)) and detect_distro_family() == "nixos"
         ):
             futures[pool.submit(search_nix, q)] = "nix"
+            futures[pool.submit(search_third_party_nix_sources, q)] = "nix_flake"
 
         for fut in as_completed(futures):
             try:
@@ -2580,7 +2590,7 @@ def execute_app_action(
 ) -> tuple[bool, str, bool]:
     stype = item.source_type
 
-    if stype == "nix":
+    if stype in ("nix", "nix_flake"):
         if action == "install":
             ok, msg = install_nix_package(
                 item.install_ref or item.name,
@@ -2840,23 +2850,45 @@ def apply_selected_updates(
     reboot_flag = [False]
 
     if mode == "nix_setup":
-        method = target_ref if target_ref in ("determinate", "official") else "determinate"
-        if log_cb:
-            log_cb(f"[*] Setting up Nix package manager ({method} installer, with Flakes & SELinux support)…")
-        rc = _run_privileged(
-            [find_pkg_helper(), "nix-setup", method],
-            log_cb=log_cb,
-            pct_cb=pct_cb,
-            proc_cb=proc_cb,
-        )
+        method = target_ref if target_ref in ("determinate", "native_pkg", "official_daemon", "official_single", "official") else "determinate"
+        if method == "official_single":
+            if log_cb:
+                log_cb("[*] Running official single-user Nix installer (--no-daemon, no root daemon)…")
+            cmd_single = [
+                "bash",
+                "-c",
+                "set -euo pipefail; "
+                "TMP=$(mktemp -d /tmp/chameleon-nix-user.XXXXXX); trap 'rm -rf \"$TMP\"' EXIT; "
+                "curl -fsSL --proto '=https' --tlsv1.2 https://nixos.org/nix/install -o \"$TMP/install-nix.sh\"; "
+                "sh \"$TMP/install-nix.sh\" --no-daemon --yes; "
+                "mkdir -p \"$HOME/.config/nix\"; "
+                "grep -q 'experimental-features' \"$HOME/.config/nix/nix.conf\" 2>/dev/null || "
+                "echo 'experimental-features = nix-command flakes' >> \"$HOME/.config/nix/nix.conf\"",
+            ]
+            rc = _stream_cmd(cmd_single, log_cb=log_cb, pct_cb=pct_cb, proc_cb=proc_cb)
+        else:
+            if log_cb:
+                log_cb(f"[*] Setting up Nix package manager ({method} on {family})…")
+            rc = _run_privileged(
+                [find_pkg_helper(), "nix-setup", method, family, os.environ.get("USER", "")],
+                log_cb=log_cb,
+                pct_cb=pct_cb,
+                proc_cb=proc_cb,
+                reboot_flag=reboot_flag,
+            )
         if rc == 0:
             ensure_nix_xdg_profile_script()
+            try:
+                from .repo_catalog import load_enabled_nix_sources, sync_nix_sources_to_registry
+                sync_nix_sources_to_registry(load_enabled_nix_sources(), log_cb=log_cb)
+            except Exception:
+                pass
             return (
                 True,
-                "Nix package manager installed! Nixpkgs search is now active, and installed Nix apps will be labeled 'NIX'.",
-                False,
+                f"Nix package manager installed via {method}! Nixpkgs & enabled 3rd-party Nix flakes are ready, and installed Nix apps will be labeled 'NIX'.",
+                reboot_flag[0],
             )
-        return False, f"Nix setup failed (exit {rc}).", False
+        return False, f"Nix setup ({method}) failed (exit {rc}).", reboot_flag[0]
 
     if mode == "nix_only":
         ok_n, msg_n = upgrade_nix_packages(log_cb=log_cb, pct_cb=pct_cb, proc_cb=proc_cb)

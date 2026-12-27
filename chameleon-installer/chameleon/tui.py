@@ -668,10 +668,26 @@ def main(argv: list[str] | None = None) -> int:
     args = argv if argv is not None else sys.argv[1:]
     if "--help" in args or "-h" in args:
         print(f"Chameleon-TUI v{__version__} — ImagineOS Unified Terminal App Store & Updater")
-        print("Usage: chameleon-tui [--setup-nix [--official]] [--label-shortcuts [--apply|--restore]] [--check-self-update] [--self-update [--force]] [--security-audit] [--check-deps <pkg>] [--cve <pkg> [version]] [--cleanup-appimages [--apply]] [--help]")
+        print("Usage: chameleon-tui [--setup-nix [--native|--determinate|--daemon|--single]] [--repo-catalog] [--label-shortcuts [--apply|--restore]] [--check-self-update] [--self-update [--force]] [--security-audit] [--check-deps <pkg>] [--cve <pkg> [version]] [--cleanup-appimages [--apply]] [--help]")
+        return 0
+    if "--repo-catalog" in args:
+        from .repo_catalog import get_curated_repo_catalog
+        cat = get_curated_repo_catalog(allow_remote=True)
+        print("=== Curated 3rd-Party Nix Sources & Flakes ===")
+        for e in cat["nix_sources"]:
+            print(f"  [{e.id:18s}] {e.name} — {e.url}")
+        print(f"\n=== Popular {get_distro_info()['pretty_name']} Repos ===")
+        for e in cat["native_repos"]:
+            print(f"  [{e.id:18s}] {e.name} — {e.summary}")
+        print("\n=== Flatpak Remotes ===")
+        for e in cat["flatpak_remotes"]:
+            print(f"  [{e.id:18s}] {e.name} — {e.url}")
         return 0
     if "--setup-nix" in args:
-        method = "official" if "--official" in args else "determinate"
+        method = (
+            "native_pkg" if "--native" in args
+            else ("official_single" if "--single" in args else ("official_daemon" if ("--official" in args or "--daemon" in args) else "determinate"))
+        )
         ok, msg, _ = apply_selected_updates("nix_setup", target_ref=method, log_cb=print)
         print(f"[{'+' if ok else '!'}] {msg}")
         return 0 if ok else 1

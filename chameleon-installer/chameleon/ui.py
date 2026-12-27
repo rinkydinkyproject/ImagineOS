@@ -70,7 +70,13 @@ from .appimage_engine import (
     set_appimage_source,
 )
 from .auth_session import AUTH_SESSION
-from .nix_backend import detect_nix_status
+from .nix_backend import detect_nix_status, get_nix_install_options
+from .repo_catalog import (
+    CatalogRepoEntry,
+    get_curated_repo_catalog,
+    load_enabled_nix_sources,
+    sync_nix_sources_to_registry,
+)
 from .self_update import SelfUpdateInfo, check_chameleon_self_update, perform_chameleon_self_update
 from .shortcut_labels import (
     ShortcutCandidate,
@@ -830,6 +836,249 @@ class ApplyUpdatesWorker(QThread):
         except Exception as exc:
             self.log_line.emit(traceback.format_exc())
             self.finished_apply.emit(False, f"Update error: {exc}", False)
+
+
+class NixSetupDialog(QDialog):
+    """Multi-method Nix Package Manager installer chooser (Native Pkg Manager, Determinate, Official Daemon/Single)."""
+
+    def __init__(self, distro: dict, pending_pkg_name: str = "", parent: QWidget | None = None):
+        super().__init__(parent)
+        self.selected_method = "determinate"
+        self.setWindowTitle("Set Up Nix Package Manager")
+        self.setMinimumSize(640, 440)
+
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(18, 16, 18, 16)
+        lay.setSpacing(10)
+
+        hdr = QLabel("❄ Set Up Nix Package Manager")
+        hdr.setStyleSheet("font-size: 14pt; font-weight: 800; color: #f5f3ff;")
+        lay.addWidget(hdr)
+
+        intro_txt = (
+            f"Nix is not installed on {distro['pretty_name']} yet"
+            + (f" (needed to install '{pending_pkg_name}' from Nix)." if pending_pkg_name else ".")
+            + " Choose how you would like to install Nix — once installed, apps from Nixpkgs and 3rd-party "
+            "Nix flakes appear right inside Chameleon and are automatically labeled 'ProgramName NIX' on non-NixOS systems:"
+        )
+        intro = QLabel(intro_txt)
+        intro.setWordWrap(True)
+        intro.setStyleSheet("color: #cbd5e1; font-size: 9pt;")
+        lay.addWidget(intro)
+
+        self._btn_group = QButtonGroup(self)
+        self._radios: list[tuple[QRadioButton, str]] = []
+        opts = get_nix_install_options(distro.get("family"))
+
+        for idx, opt in enumerate(opts):
+            card = QFrame()
+            card.setObjectName("AppCard")
+            cl = QVBoxLayout(card)
+            cl.setContentsMargins(12, 9, 12, 9)
+            cl.setSpacing(3)
+            rb = QRadioButton(opt["title"])
+            rb.setStyleSheet("font-weight: 700; color: #f5f3ff; font-size: 9.4pt;")
+            if idx == 0:
+                rb.setChecked(True)
+            self._btn_group.addButton(rb)
+            self._radios.append((rb, opt["id"]))
+            cl.addWidget(rb)
+
+            sub = QLabel(opt["subtitle"])
+            sub.setWordWrap(True)
+            sub.setStyleSheet("color: #9399b2; font-size: 8.4pt; margin-left: 22px; border: none; background: transparent;")
+            cl.addWidget(sub)
+            lay.addWidget(card)
+
+        lay.addStretch()
+        brow = QHBoxLayout()
+        brow.addStretch()
+        btn_cancel = QPushButton("Cancel")
+        btn_cancel.clicked.connect(self.reject)
+        btn_go = QPushButton("Install Nix Now")
+        btn_go.setProperty("primary", "true")
+        btn_go.clicked.connect(self._on_accept)
+        brow.addWidget(btn_cancel)
+        brow.addWidget(btn_go)
+        lay.addLayout(brow)
+
+    def _on_accept(self):
+        for rb, mid in self._radios:
+            if rb.isChecked():
+                self.selected_method = mid
+                break
+        self.accept()
+
+
+class CuratedRepoCatalogDialog(QDialog):
+    """Checkbox catalog to discover & add 3rd-party Nix sources, popular distro repos & Flatpak remotes."""
+
+    def __init__(
+        self,
+        distro: dict,
+        existing_native_aliases: set[str],
+        existing_flatpak_remotes: set[str],
+        parent: QWidget | None = None,
+    ):
+        super().__init__(parent)
+        self.distro = distro
+        self.existing_native = {x.lower() for x in existing_native_aliases}
+        self.existing_flatpak = {x.lower() for x in existing_flatpak_remotes}
+        self.enabled_nix = load_enabled_nix_sources()
+        self.selected_nix_sources: dict[str, str] = {}
+        self.repos_to_add: list[CatalogRepoEntry] = []
+
+        self.setWindowTitle("Browse & Add Popular Repos & 3rd-Party Nix Sources")
+        self.setMinimumSize(820, 560)
+
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(18, 16, 18, 16)
+        lay.setSpacing(10)
+
+        top = QHBoxLayout()
+        hdr = QLabel("✨ Popular Repositories & 3rd-Party Nix Sources")
+        hdr.setStyleSheet("font-size: 13.8pt; font-weight: 800; color: #f5f3ff;")
+        top.addWidget(hdr)
+        top.addStretch()
+        btn_ref = QPushButton("↻ Check Online for New Repos")
+        btn_ref.clicked.connect(lambda: self._populate_tables(force_remote=True))
+        top.addWidget(btn_ref)
+        lay.addLayout(top)
+
+        sub = QLabel(
+            "Check any 3rd-party Nix flakes (NUR, nix-gaming, chaotic-nyx, nixpkgs-wayland, hyprland, etc.), "
+            f"popular {distro['pretty_name']} repositories, or Flatpak remotes you want to enable."
+        )
+        sub.setWordWrap(True)
+        sub.setStyleSheet("color: #cbd5e1; font-size: 9pt;")
+        lay.addWidget(sub)
+
+        from PyQt6.QtWidgets import QTabWidget
+        self.tabs = QTabWidget()
+
+        self.tbl_nix = self._make_table(["Enable", "Nix Source / Flake", "Category", "Description & Flake URL"])
+        self.tbl_native = self._make_table(["Add", f"{distro['native_label']} Repository", "Category", "Description"])
+        self.tbl_fp = self._make_table(["Add", "Flatpak Remote", "Category", "Description"])
+
+        self.tabs.addTab(self.tbl_nix, "❄ Nix 3rd-Party Sources && Flakes")
+        self.tabs.addTab(self.tbl_native, f"📦 Popular {distro['family'].title()} Repos")
+        self.tabs.addTab(self.tbl_fp, "◈ Flatpak Remotes")
+        lay.addWidget(self.tabs, 1)
+
+        # Custom Nix Flake quick-add row
+        crow = QHBoxLayout()
+        crow.addWidget(QLabel("Custom Nix Flake (optional):"))
+        self.custom_nix_alias = QLineEdit()
+        self.custom_nix_alias.setPlaceholderText("alias (e.g. myflake)")
+        self.custom_nix_alias.setFixedWidth(150)
+        self.custom_nix_url = QLineEdit()
+        self.custom_nix_url.setPlaceholderText("github:owner/repo")
+        crow.addWidget(self.custom_nix_alias)
+        crow.addWidget(self.custom_nix_url, 1)
+        lay.addLayout(crow)
+
+        brow = QHBoxLayout()
+        brow.addStretch()
+        btn_cancel = QPushButton("Cancel")
+        btn_cancel.clicked.connect(self.reject)
+        btn_apply = QPushButton("Apply Checked Sources & Repos")
+        btn_apply.setProperty("primary", "true")
+        btn_apply.clicked.connect(self._on_apply)
+        brow.addWidget(btn_cancel)
+        brow.addWidget(btn_apply)
+        lay.addLayout(brow)
+
+        self._nix_rows: list[tuple[QCheckBox, CatalogRepoEntry]] = []
+        self._native_rows: list[tuple[QCheckBox, CatalogRepoEntry]] = []
+        self._fp_rows: list[tuple[QCheckBox, CatalogRepoEntry]] = []
+        self._populate_tables(force_remote=False)
+
+    def _make_table(self, headers: list[str]) -> QTableWidget:
+        tbl = QTableWidget(0, len(headers))
+        tbl.setHorizontalHeaderLabels(headers)
+        tbl.verticalHeader().setVisible(False)
+        tbl.setAlternatingRowColors(True)
+        tbl.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
+        hh = tbl.horizontalHeader()
+        hh.setSectionResizeMode(0, QHeaderView.ResizeMode.ResizeToContents)
+        hh.setSectionResizeMode(1, QHeaderView.ResizeMode.ResizeToContents)
+        hh.setSectionResizeMode(2, QHeaderView.ResizeMode.ResizeToContents)
+        hh.setSectionResizeMode(3, QHeaderView.ResizeMode.Stretch)
+        return tbl
+
+    def _populate_tables(self, force_remote: bool = False):
+        cat = get_curated_repo_catalog(
+            distro_family=self.distro.get("family"),
+            allow_remote=force_remote,
+            force_refresh=force_remote,
+        )
+
+        # 1. Nix Sources
+        self.tbl_nix.setRowCount(0)
+        self._nix_rows.clear()
+        for e in cat["nix_sources"]:
+            r = self.tbl_nix.rowCount()
+            self.tbl_nix.insertRow(r)
+            chk = QCheckBox()
+            chk.setChecked(e.id in self.enabled_nix)
+            self._nix_rows.append((chk, e))
+            self.tbl_nix.setCellWidget(r, 0, chk)
+            self.tbl_nix.setItem(r, 1, QTableWidgetItem(e.name))
+            self.tbl_nix.setItem(r, 2, QTableWidgetItem(e.category))
+            self.tbl_nix.setItem(r, 3, QTableWidgetItem(f"{e.summary} ({e.url})"))
+
+        # 2. Native Distro Repos
+        self.tbl_native.setRowCount(0)
+        self._native_rows.clear()
+        for e in cat["native_repos"]:
+            r = self.tbl_native.rowCount()
+            self.tbl_native.insertRow(r)
+            already = e.id.lower() in self.existing_native
+            chk = QCheckBox()
+            chk.setChecked(already)
+            chk.setEnabled(not already)
+            self._native_rows.append((chk, e))
+            self.tbl_native.setCellWidget(r, 0, chk)
+            nm = f"{e.name} ✓" if already else e.name
+            self.tbl_native.setItem(r, 1, QTableWidgetItem(nm))
+            self.tbl_native.setItem(r, 2, QTableWidgetItem(e.category))
+            self.tbl_native.setItem(r, 3, QTableWidgetItem(e.summary))
+
+        # 3. Flatpak Remotes
+        self.tbl_fp.setRowCount(0)
+        self._fp_rows.clear()
+        for e in cat["flatpak_remotes"]:
+            r = self.tbl_fp.rowCount()
+            self.tbl_fp.insertRow(r)
+            already = e.id.lower() in self.existing_flatpak
+            chk = QCheckBox()
+            chk.setChecked(already)
+            chk.setEnabled(not already)
+            self._fp_rows.append((chk, e))
+            self.tbl_fp.setCellWidget(r, 0, chk)
+            nm = f"{e.name} ✓" if already else e.name
+            self.tbl_fp.setItem(r, 1, QTableWidgetItem(nm))
+            self.tbl_fp.setItem(r, 2, QTableWidgetItem(e.category))
+            self.tbl_fp.setItem(r, 3, QTableWidgetItem(e.summary))
+
+    def _on_apply(self):
+        self.selected_nix_sources = {}
+        for chk, e in self._nix_rows:
+            if chk.isChecked():
+                self.selected_nix_sources[e.id] = e.url
+        ca = self.custom_nix_alias.text().strip()
+        cu = self.custom_nix_url.text().strip()
+        if ca and cu:
+            self.selected_nix_sources[ca] = cu
+
+        self.repos_to_add = []
+        for chk, e in self._native_rows:
+            if chk.isEnabled() and chk.isChecked():
+                self.repos_to_add.append(e)
+        for chk, e in self._fp_rows:
+            if chk.isEnabled() and chk.isChecked():
+                self.repos_to_add.append(e)
+        self.accept()
 
 
 class ShortcutLabelDialog(QDialog):
@@ -2582,8 +2831,10 @@ class ChameleonMainWindow(QMainWindow):
             (self.native_type, self.distro["native_label"], True, "true"),
             ("flatpak", "Flatpak", True, "true"),
             ("appimage", "AppImage", True, "true"),
-            (self.community_type, self.distro["community_label"], comm_enabled, "community"),
         ]
+        if self.native_type != "nix":
+            chip_defs.append(("nix", "Nix · Nixpkgs", bool(self.cfg.get("include_nix_search", True)), "true"))
+        chip_defs.append((self.community_type, self.distro["community_label"], comm_enabled, "community"))
         for key, text, initial_checked, chip_style in chip_defs:
             btn = QPushButton(text)
             btn.setCheckable(True)
@@ -3397,12 +3648,16 @@ class ChameleonMainWindow(QMainWindow):
         self.lbl_nix_status.setStyleSheet("color: #93c5fd; font-size: 8.8pt; font-weight: 600; border: none; background: transparent;")
         row_nix.addWidget(self.lbl_nix_status, 1)
         if not nix_st["is_nixos"] and not nix_st["installed"]:
-            self.btn_setup_nix = QPushButton("❄ Set Up Nix (Cross-Distro)…")
+            self.btn_setup_nix = QPushButton("❄ Set Up Nix (Package Manager / Official)…")
             self.btn_setup_nix.setToolTip(
-                "Installs Nix with Flakes & SELinux support (Determinate Nix Installer, includes clean /nix/nix-installer uninstall)."
+                "Choose between your distro's native package manager, Determinate Nix Installer, or official NixOS installers."
             )
             self.btn_setup_nix.clicked.connect(self._prompt_setup_nix)
             row_nix.addWidget(self.btn_setup_nix)
+        btn_nix_sources = QPushButton("❄ 3rd-Party Nix Sources…")
+        btn_nix_sources.setToolTip("Checkbox-add 3rd-party Nix flakes (NUR, nix-gaming, chaotic-nyx, nixpkgs-wayland, hyprland, etc.)")
+        btn_nix_sources.clicked.connect(lambda: self._open_repo_catalog_dialog(initial_tab=0))
+        row_nix.addWidget(btn_nix_sources)
         pl.addLayout(row_nix)
 
         row_btns = QHBoxLayout()
@@ -3431,6 +3686,11 @@ class ChameleonMainWindow(QMainWindow):
         repo_hdr.setStyleSheet("font-size: 11.5pt; font-weight: 700; color: #f3e8ff;")
         repo_bar.addWidget(repo_hdr)
         repo_bar.addStretch()
+
+        btn_cat_repo = QPushButton("✨ Browse Popular Repos & Nix Sources…")
+        btn_cat_repo.setCursor(Qt.CursorShape.PointingHandCursor)
+        btn_cat_repo.clicked.connect(lambda: self._open_repo_catalog_dialog(initial_tab=1))
+        repo_bar.addWidget(btn_cat_repo)
 
         btn_add_repo = QPushButton("+ Add Repository / Remote")
         btn_add_repo.setProperty("primary", "true")
@@ -3914,21 +4174,46 @@ class ChameleonMainWindow(QMainWindow):
         self.cfg["include_nix_search"] = self.chk_nix_search.isChecked()
         save_config(self.cfg)
 
-    def _prompt_setup_nix(self):
-        ans = QMessageBox.question(
-            self,
-            "Set Up Cross-Distro Nix Package Manager",
-            "Install the Nix package manager on this Linux system?\n\n"
-            "• Uses the official Determinate Nix Installer (native SELinux, systemd & Flakes support)\n"
-            "• Gives access to 100,000+ reproducible Nixpkgs packages right inside Chameleon\n"
-            "• Automatically labels Nix desktop shortcuts as 'ProgramName NIX' on non-NixOS distros\n"
-            "• Cleanly reversible anytime via: /nix/nix-installer uninstall\n\n"
-            "Proceed with Nix setup?",
-            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
-            QMessageBox.StandardButton.Yes,
+    def _prompt_setup_nix(self, pending_pkg_name: str = ""):
+        dlg = NixSetupDialog(self.distro, pending_pkg_name=pending_pkg_name, parent=self)
+        if dlg.exec() == QDialog.DialogCode.Accepted:
+            self._apply_updates("nix_setup", target_ref=dlg.selected_method)
+
+    def _open_repo_catalog_dialog(self, initial_tab: int = 0):
+        existing_native = {str(r.get("alias") or r.get("name") or "") for r in list_native_repos()}
+        existing_fp = {str(r.get("name") or "") for r in list_flatpak_remotes()}
+        dlg = CuratedRepoCatalogDialog(
+            self.distro,
+            existing_native_aliases=existing_native,
+            existing_flatpak_remotes=existing_fp,
+            parent=self,
         )
-        if ans == QMessageBox.StandardButton.Yes:
-            self._apply_updates("nix_setup", target_ref="determinate")
+        dlg.tabs.setCurrentIndex(initial_tab)
+        if dlg.exec() != QDialog.DialogCode.Accepted:
+            return
+        added_nx, rem_nx = sync_nix_sources_to_registry(dlg.selected_nix_sources, log_cb=self._append_log)
+        if added_nx or rem_nx:
+            self._set_status(f"Updated 3rd-party Nix sources (+{added_nx}, -{rem_nx}).")
+        for entry in dlg.repos_to_add:
+            scope = "system" if self.cfg.get("default_flatpak_scope", "system") == "system" else "user"
+            ok_r, msg_r, _ = add_repository(
+                "flatpak" if entry.kind == "flatpak" else "native",
+                entry.id,
+                entry.url,
+                scope=scope,
+                gpg_key=entry.gpg_key,
+                log_cb=self._append_log,
+            )
+            self._append_log(f"[{'+' if ok_r else '!'}] {entry.name}: {msg_r}")
+        if dlg.repos_to_add:
+            self._load_sources_table()
+        if added_nx or rem_nx or dlg.repos_to_add:
+            QMessageBox.information(
+                self,
+                "Sources & Repositories Updated",
+                f"Nix sources updated (+{added_nx} / -{rem_nx}) and {len(dlg.repos_to_add)} repository/remote(s) processed.\n"
+                "Check the console drawer for details.",
+            )
 
     def _open_shortcut_labeler(self):
         prune_orphaned_flatpak_overrides()
@@ -4134,6 +4419,11 @@ class ChameleonMainWindow(QMainWindow):
                     self._load_installed()
             return
 
+        if item.source_type in ("nix", "nix_flake") and action == "install":
+            if not detect_nix_status()["installed"]:
+                self._prompt_setup_nix(pending_pkg_name=item.name)
+                return
+
         if item.source_type in ("opi", "aur", "pacstall", "copr", "guru", "sbo") and action == "install":
             if not self._ensure_community_acknowledged():
                 return
@@ -4143,7 +4433,7 @@ class ChameleonMainWindow(QMainWindow):
             return
 
         # Run YaST-style non-destructive dependency preflight BEFORE installing native/community packages!
-        if action == "install" and item.source_type not in ("flatpak", "appimage"):
+        if action == "install" and item.source_type not in ("flatpak", "appimage", "nix", "nix_flake"):
             self._run_preflight_check(item, interactive_only=False)
             return
 
@@ -5045,7 +5335,10 @@ def main(argv: list[str] | None = None) -> int:
         print("Usage: chameleon-installer [--updates] [--installed] [--sources] [--search <query>] [--setup-nix [--official]] [--label-shortcuts [--apply|--restore]] [--check-self-update] [--self-update [--force]]")
         return 0
     if "--setup-nix" in args:
-        method = "official" if "--official" in args else "determinate"
+        method = (
+            "native_pkg" if "--native" in args
+            else ("official_single" if "--single" in args else ("official_daemon" if ("--official" in args or "--daemon" in args) else "determinate"))
+        )
         ok, msg, _ = apply_selected_updates("nix_setup", target_ref=method, log_cb=print)
         print(f"[{'+' if ok else '!'}] {msg}")
         return 0 if ok else 1

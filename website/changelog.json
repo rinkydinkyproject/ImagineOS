@@ -33,14 +33,18 @@
       ]
     },
     {
-      "version": "Chameleon Installer & TUI 0.9.0-BETA",
+      "version": "Chameleon Installer & TUI 0.9.1-BETA",
       "date": "2026-12-26",
       "status": "Latest Beta · 7 Distro Families + ImagineOS OTA",
       "badge": "beta",
-      "release_url": "https://github.com/rinkydinkyproject/ImagineOS/releases/tag/chameleon-v0.9.0-BETA-20261226",
+      "release_url": "https://github.com/rinkydinkyproject/ImagineOS/releases/tag/chameleon-v0.9.1-BETA-20261226",
       "archive_url": "",
-      "summary": "Unified cross-distro Linux App Store (Qt6 Desktop GUI + pure-curses purple Chameleon-TUI) with native NixOS support, 1-click cross-distro Nix setup, built-in self-updating, and universal FPAK / AIMG / NIX shortcut labeling across openSUSE/ImagineOS, Arch/CachyOS, Debian/Ubuntu (+ Pacstall), Fedora (+ COPR), Slackware (+ SBo), Gentoo (+ GURU), and NixOS.",
+      "summary": "Unified cross-distro Linux App Store (Qt6 Desktop GUI + pure-curses purple Chameleon-TUI) with native NixOS support, multi-method cross-distro Nix setup, graphical Nixpkgs browsing, checkbox repo & 3rd-party Nix source catalog, built-in self-updating, and universal FPAK / AIMG / NIX shortcut labeling.",
       "highlights": [
+        {
+          "tag": "new",
+          "text": "0.9.1-BETA — Multi-Method Nix Setup Chooser (native distro package manager, Determinate Nix, Official Multi-User Daemon, or Single-User No-Root), Unified Graphical Nix Storefront Shelves & Search Filter Chip, and Auto-Refreshable Checkbox Repo & 3rd-Party Nix Source Catalog (NUR, nix-gaming, Chaotic-Nyx, nixpkgs-wayland, Hyprland, Home Manager + curated distro repos & Flatpak remotes synced via repo-catalog.json)."
+        },
         {
           "tag": "new",
           "text": "0.9.0-BETA — Native NixOS Edition (flake.nix + default.nix + nixosModules.default) & Cross-Distro Nix Package Manager Setup: full Nixpkgs search, nix profile install/remove/upgrade, nixos-rebuild support on NixOS, plus 1-click Determinate Nix Setup (SELinux + Flakes ready) on all other distros — AND automatic FPAK / AIMG / NIX shortcut labeling (ProgramName FPAK, ProgramName AIMG, and ProgramName NIX on non-NixOS systems) with a permission-gated retroactive relabeler & 1-click Restore in GUI, TUI ([L]), CLI (--label-shortcuts), and imos label-shortcuts."

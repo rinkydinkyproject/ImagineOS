@@ -13,7 +13,7 @@ let
 in
 stdenvNoCC.mkDerivation rec {
   pname = if withGui then "chameleon-installer" else "chameleon-tui";
-  version = "0.9.0-BETA-20261226";
+  version = "0.9.1-BETA-20261226";
 
   src = ./.;
 

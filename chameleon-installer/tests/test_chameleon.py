@@ -1160,6 +1160,57 @@ class TestChameleonUIHeadless(unittest.TestCase):
             self.assertEqual(pruned, 1)
             self.assertFalse((user_apps / "blender.desktop").exists())
 
+    def test_multi_method_nix_setup_storefront_and_checkbox_repo_catalog(self):
+        from chameleon import nix_backend as nb
+        from chameleon import repo_catalog as rc
+
+        # 1. Multi-method Nix setup options include Native Package Manager + Official/Determinate installers
+        for fam in ("arch", "debian", "fedora", "opensuse", "gentoo"):
+            opts = nb.get_nix_install_options(fam)
+            ids = [o["id"] for o in opts]
+            self.assertIn("native_pkg", ids, f"Missing native_pkg option for {fam}")
+            self.assertIn("determinate", ids)
+            self.assertIn("official_daemon", ids)
+            self.assertIn("official_single", ids)
+
+        # 2. Graphical Nix storefront shelf produces unified AppItems
+        shelf = nb.build_nix_storefront_shelf("discover")
+        self.assertGreaterEqual(len(shelf), 6)
+        self.assertTrue(all(it.source_type == "nix" for it in shelf))
+        self.assertTrue(any(it.install_ref == "blender" and it.icon_url for it in shelf))
+
+        # 3. 3rd-party Nix flake search surfaces packages from enabled community flakes
+        flake_hits = nb.search_third_party_nix_sources(
+            "wine",
+            enabled_sources={"nix-gaming": "github:fufexan/nix-gaming", "chaotic": "github:chaotic-cx/nyx"},
+        )
+        self.assertTrue(any(it.source_type == "nix_flake" and "wine-ge" in it.install_ref for it in flake_hits))
+
+        # 4. Curated checkbox catalog covers Nix sources, distro repos & Flatpak remotes
+        cat = rc.get_curated_repo_catalog("arch", allow_remote=False)
+        self.assertGreaterEqual(len(cat["nix_sources"]), 8)
+        self.assertTrue(any(e.id == "nur" for e in cat["nix_sources"]))
+        self.assertTrue(any(e.id == "chaotic-aur" for e in cat["native_repos"]))
+        self.assertTrue(any(e.id == "flathub-beta" for e in cat["flatpak_remotes"]))
+
+        # 5. Headless Qt6 NixSetupDialog & CuratedRepoCatalogDialog render cleanly
+        os.environ["QT_QPA_PLATFORM"] = "offscreen"
+        from PyQt6.QtWidgets import QApplication
+        from chameleon.models import get_distro_info
+        from chameleon.ui import CuratedRepoCatalogDialog, NixSetupDialog
+
+        _app = QApplication.instance() or QApplication([])
+        dinfo = get_distro_info()
+        ndlg = NixSetupDialog(dinfo, pending_pkg_name="Blender")
+        self.assertGreaterEqual(len(ndlg._radios), 3)
+        ndlg.close()
+
+        cdlg = CuratedRepoCatalogDialog(dinfo, existing_native_aliases={"multilib"}, existing_flatpak_remotes={"flathub"})
+        self.assertEqual(cdlg.tabs.count(), 3)
+        self.assertGreaterEqual(cdlg.tbl_nix.rowCount(), 8)
+        self.assertGreaterEqual(cdlg.tbl_fp.rowCount(), 4)
+        cdlg.close()
+
 
 if __name__ == "__main__":
     unittest.main()

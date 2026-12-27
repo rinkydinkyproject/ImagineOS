@@ -1,0 +1,110 @@
+{
+  "schema_version": 1,
+  "updated_at": "2026-12-26",
+  "note": "Live auto-refreshable repository & 3rd-party Nix source catalog for Chameleon Installer & TUI. New community repos and Nix flakes added here automatically appear in Chameleon's checkbox Repo Catalog.",
+  "nix_sources": [
+    {
+      "id": "nixpkgs-unstable",
+      "name": "Nixpkgs Unstable (Rolling)",
+      "kind": "nix_source",
+      "distro_family": "all",
+      "url": "github:NixOS/nixpkgs/nixpkgs-unstable",
+      "summary": "Official rolling Nixpkgs channel (~120,000+ latest packages & tools).",
+      "category": "Official Nix",
+      "community": false,
+      "default_enabled": true
+    },
+    {
+      "id": "nixos-stable",
+      "name": "Nixpkgs Stable (24.11)",
+      "kind": "nix_source",
+      "distro_family": "all",
+      "url": "github:NixOS/nixpkgs/nixos-24.11",
+      "summary": "Official stable Nixpkgs release branch with conservative tested updates.",
+      "category": "Official Nix",
+      "community": false
+    },
+    {
+      "id": "nur",
+      "name": "NUR — Nix User Repository",
+      "kind": "nix_source",
+      "distro_family": "all",
+      "url": "github:nix-community/NUR",
+      "summary": "Community-maintained Nix packages, Firefox addons, themes & custom apps (AUR equivalent for Nix).",
+      "category": "Community Nix",
+      "community": true
+    },
+    {
+      "id": "nix-gaming",
+      "name": "Nix-Gaming Flake (fufexan)",
+      "kind": "nix_source",
+      "distro_family": "all",
+      "url": "github:fufexan/nix-gaming",
+      "summary": "Linux gaming packages for Nix: Wine-GE/TKG, Proton builds, osu-lazer, Star Citizen & Steam helpers.",
+      "category": "Gaming · Nix",
+      "community": true
+    },
+    {
+      "id": "chaotic",
+      "name": "Chaotic-Nyx (CachyOS / Bleeding-Edge Nix)",
+      "kind": "nix_source",
+      "distro_family": "all",
+      "url": "github:chaotic-cx/nyx",
+      "summary": "CachyOS kernels, Mesa-git, Proton-CachyOS, scx schedulers & fresh Wayland/gaming builds for Nix.",
+      "category": "Gaming & Perf · Nix",
+      "community": true
+    },
+    {
+      "id": "nixpkgs-wayland",
+      "name": "Nixpkgs-Wayland (Automated Daily Builds)",
+      "kind": "nix_source",
+      "distro_family": "all",
+      "url": "github:nix-community/nixpkgs-wayland",
+      "summary": "Daily bleeding-edge builds of Wayland compositors, wlroots, foot, waybar, grim & slurp.",
+      "category": "Wayland · Nix",
+      "community": true
+    },
+    {
+      "id": "hyprland",
+      "name": "Hyprland Upstream Flake",
+      "kind": "nix_source",
+      "distro_family": "all",
+      "url": "github:hyprwm/Hyprland",
+      "summary": "Official upstream Hyprland dynamic tiling Wayland compositor & plugins.",
+      "category": "Desktop · Nix",
+      "community": true
+    },
+    {
+      "id": "home-manager",
+      "name": "Home Manager (Declarative User Apps & Dotfiles)",
+      "kind": "nix_source",
+      "distro_family": "all",
+      "url": "github:nix-community/home-manager",
+      "summary": "Manage user packages, shell configs, and desktop dotfiles declaratively across any Linux distro.",
+      "category": "System · Nix",
+      "community": true
+    },
+    {
+      "id": "nix-alien",
+      "name": "nix-alien (Run Unpatched Binaries on Nix)",
+      "kind": "nix_source",
+      "distro_family": "all",
+      "url": "github:thiagokokada/nix-alien",
+      "summary": "Automatically runs unpatched dynamically-linked Linux binaries inside Nix environments.",
+      "category": "Utilities · Nix",
+      "community": true
+    },
+    {
+      "id": "nixvim",
+      "name": "Nixvim (Declarative Neovim Distribution)",
+      "kind": "nix_source",
+      "distro_family": "all",
+      "url": "github:nix-community/nixvim",
+      "summary": "Configure and install Neovim + LSPs + Treesitter plugins cleanly through Nix.",
+      "category": "Develop · Nix",
+      "community": true
+    }
+  ],
+  "native_repos": [],
+  "flatpak_remotes": []
+}

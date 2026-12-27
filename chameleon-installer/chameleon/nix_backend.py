@@ -395,6 +395,180 @@ def check_nix_updates() -> list[UpdateItem]:
     ]
 
 
+def get_nix_install_options(distro_family: str | None = None) -> list[dict[str, Any]]:
+    """Return all supported Nix installation options tailored to the host distro."""
+    fam = (distro_family or detect_distro_family()).lower()
+    native_meta = {
+        "arch": ("pacman -S nix (+ nix-daemon & nix-users group)", "Arch / CachyOS Official Repo"),
+        "debian": ("apt install nix-setup-systemd (+ flakes)", "Debian / Ubuntu APT"),
+        "fedora": ("dnf install nix (+ nix-daemon & flakes)", "Fedora DNF Repo"),
+        "gentoo": ("emerge sys-apps/nix (+ nix-daemon & flakes)", "Gentoo Portage"),
+        "opensuse": ("zypper install nix (from devel:tools / OSS)", "openSUSE / ImagineOS Zypper"),
+    }
+    opts: list[dict[str, Any]] = [
+        {
+            "id": "determinate",
+            "title": "Determinate Nix Installer (Recommended — SELinux, Flakes & Easy Uninstall)",
+            "subtitle": "Official cross-distro installer with native SELinux & systemd support, flakes enabled out of the box, and 1-command `/nix/nix-installer uninstall`.",
+            "requires_root": True,
+            "recommended": True,
+        }
+    ]
+    if fam in native_meta:
+        cmd_hint, pm_lbl = native_meta[fam]
+        opts.append(
+            {
+                "id": "native_pkg",
+                "title": f"Native Package Manager — {pm_lbl}",
+                "subtitle": f"Installs Nix directly via your distro's package manager ({cmd_hint}) and configures nix-daemon + flakes.",
+                "requires_root": True,
+                "recommended": False,
+            }
+        )
+    opts.extend(
+        [
+            {
+                "id": "official_daemon",
+                "title": "Official NixOS Multi-User Daemon Installer (--daemon)",
+                "subtitle": "Standard upstream nixos.org/nix/install multi-user systemd daemon installer.",
+                "requires_root": True,
+                "recommended": False,
+            },
+            {
+                "id": "official_single",
+                "title": "Official NixOS Single-User Installer (--no-daemon)",
+                "subtitle": "Installs Nix for your user account without a background root daemon (creates /nix owned by you).",
+                "requires_root": False,
+                "recommended": False,
+            },
+        ]
+    )
+    return opts
+
+
+CURATED_NIX_STOREFRONT: dict[str, list[tuple[str, str, str, str, str]]] = {
+    # section: [(attr, display_name, summary, flathub_id_for_icon, category)]
+    "discover": [
+        ("blender", "Blender", "Free and open-source 3D creation, modeling & VFX suite", "org.blender.Blender", "Graphics"),
+        ("obs-studio", "OBS Studio", "Live streaming and screen recording studio", "com.obsproject.Studio", "AudioVideo"),
+        ("vscodium", "VSCodium", "Telemetry-free open-source build of Visual Studio Code", "com.vscodium.codium", "Development"),
+        ("gimp", "GIMP", "GNU Image Manipulation Program for photo retouching", "org.gimp.GIMP", "Graphics"),
+        ("krita", "Krita", "Professional digital painting & illustration studio", "org.kde.krita", "Graphics"),
+        ("vlc", "VLC Media Player", "Universal open-source multimedia player", "org.videolan.VLC", "AudioVideo"),
+        ("neovim", "Neovim", "Hyperextensible modern Vim-based text editor", "io.neovim.nvim", "Development"),
+        ("godot_4", "Godot Engine", "Feature-packed open-source 2D and 3D game engine", "org.godotengine.Godot", "Development"),
+    ],
+    "create": [
+        ("blender", "Blender", "Free and open-source 3D creation suite", "org.blender.Blender", "Graphics"),
+        ("krita", "Krita", "Digital painting and illustration studio", "org.kde.krita", "Graphics"),
+        ("inkscape", "Inkscape", "Vector graphics editor (SVG)", "org.inkscape.Inkscape", "Graphics"),
+        ("kdenlive", "Kdenlive", "Non-linear video editor by KDE", "org.kde.kdenlive", "AudioVideo"),
+        ("audacity", "Audacity", "Multi-track audio editor and recorder", "org.audacityteam.Audacity", "AudioVideo"),
+        ("darktable", "darktable", "Photography workflow & RAW developer", "org.darktable.Darktable", "Graphics"),
+    ],
+    "play": [
+        ("lutris", "Lutris", "Open gaming platform for Linux", "net.lutris.Lutris", "Game"),
+        ("heroic", "Heroic Games Launcher", "Epic Games, GOG & Amazon Games launcher", "com.heroicgameslauncher.hgl", "Game"),
+        ("prismlauncher", "Prism Launcher", "Custom Minecraft launcher with mod support", "org.prismlauncher.PrismLauncher", "Game"),
+        ("retroarch", "RetroArch", "Multi-system retro game emulator frontend", "org.libretro.RetroArch", "Game"),
+        ("mangohud", "MangoHud", "Vulkan/OpenGL performance monitoring overlay", "", "Game"),
+        ("protonup-qt", "ProtonUp-Qt", "Manage Proton-GE & Wine-GE compatibility tools", "net.davidotek.pupgui2", "Game"),
+    ],
+    "work": [
+        ("libreoffice-qt6", "LibreOffice", "Full open-source office suite (Writer, Calc, Impress)", "org.libreoffice.LibreOffice", "Office"),
+        ("obsidian", "Obsidian", "Private Markdown knowledge base & note-taking", "md.obsidian.Obsidian", "Office"),
+        ("thunderbird", "Thunderbird", "Open-source email, calendar & contacts client", "org.mozilla.Thunderbird", "Network"),
+        ("bitwarden-desktop", "Bitwarden", "Open-source password manager", "com.bitwarden.desktop", "Utility"),
+        ("firefox", "Firefox", "Fast, private open-source web browser", "org.mozilla.firefox", "Network"),
+        ("signal-desktop", "Signal Desktop", "Private end-to-end encrypted messenger", "org.signal.Signal", "Network"),
+    ],
+    "develop": [
+        ("vscodium", "VSCodium", "Open-source VS Code without telemetry", "com.vscodium.codium", "Development"),
+        ("zed-editor", "Zed Editor", "High-performance multiplayer code editor in Rust", "dev.zed.Zed", "Development"),
+        ("neovim", "Neovim", "Hyperextensible modern Vim-based editor", "io.neovim.nvim", "Development"),
+        ("ghostty", "Ghostty", "GPU-accelerated cross-platform terminal emulator", "", "System"),
+        ("lazygit", "Lazygit", "Simple terminal UI for Git workflows", "", "Development"),
+        ("devenv", "devenv", "Fast, declarative developer environments powered by Nix", "", "Development"),
+    ],
+}
+
+
+def build_nix_storefront_shelf(section: str = "discover") -> list[AppItem]:
+    """Build curated Nixpkgs AppItem cards for the graphical Storefront (works even before Nix is installed)."""
+    installed = _installed_nix_map()
+    nixos = is_nixos_host()
+    lbl = "NixOS · Nixpkgs" if nixos else "Nix · Nixpkgs"
+    rows = CURATED_NIX_STOREFRONT.get(section, CURATED_NIX_STOREFRONT["discover"])
+    out: list[AppItem] = []
+    for attr, name, summary, fh_id, cat in rows:
+        is_inst = attr.lower() in installed or name.lower() in installed
+        ver = installed.get(attr.lower(), {}).get("version") or "nixpkgs"
+        icon_url = f"https://dl.flathub.org/media/{fh_id.replace('.', '/')}/icons/128x128/{fh_id}.png" if fh_id else ""
+        out.append(
+            AppItem(
+                id=f"nix:{attr}",
+                name=name,
+                summary=summary,
+                version=ver,
+                source_type="nix",
+                source_label=lbl,
+                repo_or_remote="nixpkgs",
+                install_ref=attr,
+                installed=is_inst,
+                icon_url=icon_url,
+                icon_name=name.lower().replace(" ", "-"),
+                rating=4.7,
+                downloads_label="Nixpkgs · Reproducible",
+                verified=True,
+                category=cat,
+                arch=get_system_arch(),
+                extra={"flathub_app_id": fh_id} if fh_id else {},
+            )
+        )
+    return out
+
+
+def search_third_party_nix_sources(query: str, enabled_sources: dict[str, str] | None = None) -> list[AppItem]:
+    """Search curated/enabled 3rd-party Nix flakes (NUR, nix-gaming, chaotic, nixpkgs-wayland, etc.)."""
+    from .repo_catalog import get_curated_repo_catalog, load_enabled_nix_sources
+
+    qlow = query.strip().lower()
+    if not qlow:
+        return []
+    enabled = enabled_sources if enabled_sources is not None else load_enabled_nix_sources()
+    cat = get_curated_repo_catalog(allow_remote=False)["nix_sources"]
+    by_id = {e.id: e for e in cat}
+    items: list[AppItem] = []
+
+    for alias, flake_url in enabled.items():
+        if alias in ("nixpkgs-unstable", "nixos-stable"):
+            continue
+        entry = by_id.get(alias)
+        samples = entry.sample_packages if entry else []
+        for pkg in samples:
+            if qlow in pkg.lower() or qlow in alias.lower() or (entry and qlow in entry.summary.lower()):
+                ref = f"{flake_url}#{pkg}"
+                items.append(
+                    AppItem(
+                        id=f"nix_flake:{alias}:{pkg}",
+                        name=pkg,
+                        summary=f"From 3rd-party Nix flake '{alias}' ({entry.name if entry else flake_url})",
+                        version=alias,
+                        source_type="nix_flake",
+                        source_label=f"Nix Flake · {alias}",
+                        repo_or_remote=flake_url,
+                        install_ref=ref,
+                        installed=False,
+                        icon_name=pkg.lower(),
+                        downloads_label=f"Flake · {alias}",
+                        verified=False,
+                        repo_maintainer=alias,
+                        arch=get_system_arch(),
+                    )
+                )
+    return items
+
+
 def build_nix_setup_command(method: str = "determinate") -> list[str]:
     """Return the installer command to set up Nix on any non-NixOS Linux distro.
 
@@ -459,7 +633,7 @@ def install_nix_package(
     cfg: dict | None = None,
 ) -> tuple[bool, str]:
     """Install a Nixpkgs package and (on non-NixOS hosts) label its desktop shortcuts with 'NIX'."""
-    clean_attr = re.sub(r"[^A-Za-z0-9._+-]", "", attr.strip())
+    clean_attr = re.sub(r"[^A-Za-z0-9._+:\/#-]", "", attr.strip())
     if not clean_attr:
         return False, "Invalid Nix package attribute name."
 
@@ -474,6 +648,7 @@ def install_nix_package(
 
     if pct_cb:
         pct_cb(15)
+    flake_target = clean_attr if "#" in clean_attr else f"nixpkgs#{clean_attr}"
     if nix_bin:
         cmd = [
             nix_bin,
@@ -481,10 +656,10 @@ def install_nix_package(
             "nix-command flakes",
             "profile",
             "install",
-            f"nixpkgs#{clean_attr}",
+            flake_target,
         ]
     else:
-        cmd = [nix_env, "-iA", f"nixpkgs.{clean_attr}"]
+        cmd = [nix_env, "-iA", f"nixpkgs.{clean_attr.split('#')[-1]}"]
 
     if log_cb:
         log_cb(f"$ {' '.join(cmd)}")
