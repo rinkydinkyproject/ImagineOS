@@ -1,10 +1,96 @@
 {
-  "updated_at": "2026-12-26",
+  "updated_at": "2026-12-27",
   "releases": [
+    {
+      "version": "0.9-2026.12.26-2126",
+      "date": "2026-12-27",
+      "status": "Latest Published Release",
+      "badge": "latest",
+      "release_url": "https://github.com/rinkydinkyproject/ImagineOS/releases/tag/v0.9-2026.12.26-2126",
+      "archive_url": "",
+      "summary": "Verified ImagineOS 0.9-2026.12.26-2126 DVD-USB and Live + Calamares release.",
+      "highlights": [
+        {
+          "tag": "improved",
+          "text": "Chameleon 0.9.9-BETA: cross-machine app/data Backup, Migration & Import wizard across GUI, TUI & imos CLI (`e2d447b`)"
+        },
+        {
+          "tag": "improved",
+          "text": "Chameleon 0.9.8-BETA: true single-login (1A) + cross-distro immutable live user-space overlay self-update (2C) (`3f28985`)"
+        },
+        {
+          "tag": "improved",
+          "text": "Set default ImagineOS hostname to imagineos-<last4mac> across Live, Calamares, YaST & ARM64 (`d31eec1`)"
+        },
+        {
+          "tag": "improved",
+          "text": "Rename Cockpit sidebar button in Chameleon to System Settings (`ea25d06`)"
+        },
+        {
+          "tag": "improved",
+          "text": "Remove Myrlyn & Bazaar shortcuts from KDE Plasma Panel and pin Chameleon Installer automatically (`3e5112f`)"
+        },
+        {
+          "tag": "improved",
+          "text": "Chameleon 0.9.7-BETA: single-instance lock/IPC activation & clickable tray desktop toast popups (`d7e8bd1`)"
+        },
+        {
+          "tag": "visual",
+          "text": "Update ImagineOS default Fastfetch cosmic lightbulb ASCII logo & universal shell/TTY autoload (`f2d301b`)"
+        },
+        {
+          "tag": "improved",
+          "text": "Chameleon 0.9.6-BETA: Unified PWA Store & Engine (Helium + LibreWolf auto-deps), ImagineOS/openSUSE Myrlyn/Bazaar taskbar swapper & ImagineOS Cockpit shortcut (`edae767`)"
+        }
+      ],
+      "details": [
+        "Chameleon 0.9.9-BETA: cross-machine app/data Backup, Migration & Import wizard across GUI, TUI & imos CLI (`e2d447b`)",
+        "Chameleon 0.9.8-BETA: true single-login (1A) + cross-distro immutable live user-space overlay self-update (2C) (`3f28985`)",
+        "Set default ImagineOS hostname to imagineos-<last4mac> across Live, Calamares, YaST & ARM64 (`d31eec1`)",
+        "Rename Cockpit sidebar button in Chameleon to System Settings (`ea25d06`)",
+        "Remove Myrlyn & Bazaar shortcuts from KDE Plasma Panel and pin Chameleon Installer automatically (`3e5112f`)",
+        "Chameleon 0.9.7-BETA: single-instance lock/IPC activation & clickable tray desktop toast popups (`d7e8bd1`)",
+        "Update ImagineOS default Fastfetch cosmic lightbulb ASCII logo & universal shell/TTY autoload (`f2d301b`)",
+        "Chameleon 0.9.6-BETA: Unified PWA Store & Engine (Helium + LibreWolf auto-deps), ImagineOS/openSUSE Myrlyn/Bazaar taskbar swapper & ImagineOS Cockpit shortcut (`edae767`)",
+        "Chameleon 0.9.5-BETA & ImagineOS update: env_reset-proof single-login auth (15m AFK), integrated System Updater, cross-distro imos CLI, Chameleon taskbar/favorites, Guide TUI docs & ImagineOS ASCII fastfetch (`5d9d370`)",
+        "Chameleon 0.9.4-BETA: Default Package Manager, Taskbar Update Notifier (chameleon-tray), forced auto self-update & restart, and Snap/3rd-party backends with hide toggle & SNAP labels (`0a0b815`)",
+        "Chameleon 0.9.3-BETA: Full Nix application icons from origin sites, repos & AppStream across Discover, Search, Flakes & My Apps (`a6bbadd`)",
+        "Chameleon 0.9.2-BETA: MacBook Air & small-screen visual scaling polish, collapsible sidebar, compact tiles & clamped dialogs (`3b89694`)",
+        "feat(chameleon): multi-method Nix setup, graphical Nix storefront & checkbox repo/Nix catalog (0.9.1-BETA) (`4bcc95c`)",
+        "feat(chameleon): add NixOS edition, cross-distro Nix setup & FPAK/AIMG/NIX shortcut labeling (0.9.0-BETA) (`23e7eb3`)",
+        "security: apply full audit hardening pass (F-01 through F-11) (`9eb0990`)",
+        "feat(chameleon): add cross-distro self-updater for GUI, TUI & CLI (0.8.3-BETA) (`45d4987`)",
+        "feat(storage): add YaST vs Calamares guide and ImagineOS LVM/RAID/JBOD Storage Wizard (`2d9c6e4`)",
+        "feat(migration): add ImagineOS openSUSE in-place converter & cross-distro KDE/app-data migrator (Phases 1 & 2) (`2241f9e`)",
+        "feat(chameleon): release 0.8.2-BETA installed-app CVE & distro security advisories center (`fecbff1`)",
+        "fix(chameleon): release 0.8.1-BETA automatic pacman mirror signature healing & cleanup fix (`633c949`)",
+        "feat(chameleon): release 0.8.0-BETA AUR/OPI/Pacstall security audits, provenance & repo news (`64255e9`)",
+        "fix(chameleon): release 0.7.3-BETA reliable AUR atomic swap via pacman -U --ask=4 (`724daa8`)",
+        "feat(chameleon): release 0.7.2-BETA interactive AUR/pacman conflict detection & atomic swap (`fdbe210`)",
+        "feat(chameleon): release 0.7.1-BETA responsive small-screen text/image scaling & zoom controls (`adf15dc`)",
+        "feat(chameleon): release 0.7.0-BETA single-session unified auth & cross-distro add/remove repos (`34f9ca6`)",
+        "fix(chameleon): release 0.6.6-BETA hardened per-package AUR updates, upfront askpass & stall watchdog (`a9664bd`)",
+        "feat(chameleon): release 0.6.5-BETA Update All AppImage sync & cleanup dialog (`7dcf1e1`)",
+        "feat(chameleon): release 0.6.4-BETA instant Open + Remove buttons & universal app launcher (`5be1795`)",
+        "feat(chameleon): release 0.6.3-BETA universal 6-tier app screenshots & zoom lightbox (`7a45597`)",
+        "feat(chameleon): release 0.6.2-BETA AppImage duplicate cleanup tool & add Chameleon GUI/TUI section to website (`6fb4ede`)",
+        "Release Chameleon 0.6.1-BETA-20261225 (YaST-style dep resolver, OSV CVEs, Chameleon-TUI, Help & auto-install in ImagineOS) (`24cf253`)",
+        "Release Chameleon Installer 0.6-BETA-20261224 (multi-distro, macOS App Store UI, auto-discovery & themes) (`09a55c5`)",
+        "Tag ARM64 builds as Beta and activate all 12 verified SourceForge, Archive.org & direct-WebSeed .torrent links (`c81e8f5`)",
+        "Unify x86_64 & ARM64 download UI with SourceForge primary + per-build alternates, fluid typography, and ARM64 SourceForge mirroring (`a5baa85`)",
+        "Enable verified SourceForge download mirrors for ImagineOS 0.9-2026.12.17-1253 (`9d76378`)",
+        "Enable direct-WebSeed .torrent generation for all ARM64 builds & publish 8 live 0.9-2026.12.20-arm64 torrents (`7db3078`)",
+        "Fix BitTorrent HTTP WebSeeds: drop 0-peer magnet links, verify Archive.org uploads & embed direct non-redirecting WebSeed URLs (`c1d30f9`)",
+        "feat(updates): add upstream GitHub RPM sync (Goverlay 2.1.1, protonup-rs, rttx, RustDesk) and on-device GitHub app updater (Euro-Office, Helium, ArtCraft, AM-GUI, BentoPDF) (`33e617f`)",
+        "fix(website): restore verified Archive.org direct download URLs for ImagineOS 0.9-2026.12.17-1253 (`e73dec8`)",
+        "Publish ImagineOS ARM64 (immutable) 0.9-2026.12.20-arm64 to website (`f6a7e1c`)",
+        "Publish ImagineOS ARM64 (rolling) 0.9-2026.12.20-arm64 to website (`ae937fe`)"
+      ]
+    },
     {
       "version": "ImagineOS Migration & Conversion Suite 1.0.0-BETA",
       "date": "2026-12-26",
-      "status": "New Tool · ImagineOS OTA + Portable Linux Tarball",
+      "status": "New Tool \u00b7 ImagineOS OTA + Portable Linux Tarball",
       "badge": "beta",
       "release_url": "https://github.com/rinkydinkyproject/ImagineOS/releases/tag/migration-v1.0.0-BETA-20261226",
       "archive_url": "",
@@ -12,19 +98,19 @@
       "highlights": [
         {
           "tag": "new",
-          "text": "Phase 1 — Safe In-Place openSUSE -> ImagineOS Converter (imagineos-convert): preflight safety checks, Btrfs Snapper rollback snapshots, repo archiving/dedup, automatic Rolling vs Immutable detection, upstream branding swap, and Full vs Core-Only mode."
+          "text": "Phase 1 \u2014 Safe In-Place openSUSE -> ImagineOS Converter (imagineos-convert): preflight safety checks, Btrfs Snapper rollback snapshots, repo archiving/dedup, automatic Rolling vs Immutable detection, upstream branding swap, and Full vs Core-Only mode."
         },
         {
           "tag": "new",
-          "text": "Phase 2 — Cross-Distro KDE Plasma & Saved App Data Migrator (imagineos-migrate): portable .tar.gz bundle OR direct mounted /home import, Plasma 5->6 widget quarantine, /home/<user> path rewriting, Native + Flatpak (~/.var/app) + AppImage data transfer, Native->Flatpak Data Bridge, interactive App Reinstall Queue, SELinux restorecon, and 1-click Undo."
+          "text": "Phase 2 \u2014 Cross-Distro KDE Plasma & Saved App Data Migrator (imagineos-migrate): portable .tar.gz bundle OR direct mounted /home import, Plasma 5->6 widget quarantine, /home/<user> path rewriting, Native + Flatpak (~/.var/app) + AppImage data transfer, Native->Flatpak Data Bridge, interactive App Reinstall Queue, SELinux restorecon, and 1-click Undo."
         },
         {
           "tag": "new",
-          "text": "ImagineOS Storage Onboarding Wizard (imagineos-storage-wizard): guided Qt6 + CLI wizard for setting up LVM (single or multi-disk JBOD), mdadm Software RAID (0/1/5/10 + LVM), and Btrfs multi-disk pools cleanly before Calamares or as secondary storage — with active-disk lockouts, dry-run command preview, mandatory ERASE data-loss confirmation, and lvm2/mdadm pre-installed on all ISOs."
+          "text": "ImagineOS Storage Onboarding Wizard (imagineos-storage-wizard): guided Qt6 + CLI wizard for setting up LVM (single or multi-disk JBOD), mdadm Software RAID (0/1/5/10 + LVM), and Btrfs multi-disk pools cleanly before Calamares or as secondary storage \u2014 with active-disk lockouts, dry-run command preview, mandatory ERASE data-loss confirmation, and lvm2/mdadm pre-installed on all ISOs."
         },
         {
           "tag": "fixed",
-          "text": "Security Audit Hardening Pass (F-01–F-11): fixed ARM64 live sudoers cleanup and matched x86_64 default-off sshd/tailscaled posture, added SHA-256 digest verification and safe tar/zip extraction to imagineos-update-github-apps.sh, replaced predictable /tmp root scripts with atomic 0700 temp dirs, removed --no-gpg-checks on scx install, upgraded core/AnyDesk repo & GPG key URLs to HTTPS, tightened Polkit rules to subject.active, added AutoYaST password cleanup EXIT trap, added strict tar home-directory containment in imagineos-migrate, added SSH hardening drop-in (PermitRootLogin no), raised Calamares default minimum password length to 8, and added website CSP/HSTS headers."
+          "text": "Security Audit Hardening Pass (F-01\u2013F-11): fixed ARM64 live sudoers cleanup and matched x86_64 default-off sshd/tailscaled posture, added SHA-256 digest verification and safe tar/zip extraction to imagineos-update-github-apps.sh, replaced predictable /tmp root scripts with atomic 0700 temp dirs, removed --no-gpg-checks on scx install, upgraded core/AnyDesk repo & GPG key URLs to HTTPS, tightened Polkit rules to subject.active, added AutoYaST password cleanup EXIT trap, added strict tar home-directory containment in imagineos-migrate, added SSH hardening drop-in (PermitRootLogin no), raised Calamares default minimum password length to 8, and added website CSP/HSTS headers."
         },
         {
           "tag": "improved",
@@ -35,107 +121,107 @@
     {
       "version": "Chameleon Installer, TUI, Tray & imos CLI 0.9.6-BETA",
       "date": "2026-12-26",
-      "status": "Latest Beta · 7 Distro Families + ImagineOS OTA",
+      "status": "Latest Beta \u00b7 7 Distro Families + ImagineOS OTA",
       "badge": "beta",
       "release_url": "https://github.com/rinkydinkyproject/ImagineOS/releases/tag/chameleon-v0.9.6-BETA-20261226",
       "archive_url": "",
-      "summary": "Unified cross-distro Linux App Store, Integrated System Updater, Progressive Web App (PWA) Store (Helium & LibreWolf backends), Taskbar Notifier (chameleon-tray), Chameleon-TUI & cross-distro imos CLI — with ImagineOS/openSUSE taskbar migration & ImagineOS Cockpit integration.",
+      "summary": "Unified cross-distro Linux App Store, Integrated System Updater, Progressive Web App (PWA) Store (Helium & LibreWolf backends), Taskbar Notifier (chameleon-tray), Chameleon-TUI & cross-distro imos CLI \u2014 with ImagineOS/openSUSE taskbar migration & ImagineOS Cockpit integration.",
       "highlights": [
         {
           "tag": "new",
-          "text": "0.9.6-BETA — Unified Progressive Web Apps (PWA) Store & Dual Independent Backends (Helium + LibreWolf) + ImagineOS/openSUSE Taskbar Swap & Cockpit Link: 38+ categorized PWAs (Create, Play, Work & Web, Develop) + custom URL PWA creator integrated into Discover, Search & imos CLI with isolated profiles, origin icons, ProgramName PWA launchers, and automatic Helium/LibreWolf backend installation if missing; plus 1-click Myrlyn & Bazaar -> Chameleon taskbar/favorites swapper (ImagineOS/openSUSE only, keeps apps installed) and direct Cockpit link on ImagineOS."
+          "text": "0.9.6-BETA \u2014 Unified Progressive Web Apps (PWA) Store & Dual Independent Backends (Helium + LibreWolf) + ImagineOS/openSUSE Taskbar Swap & Cockpit Link: 38+ categorized PWAs (Create, Play, Work & Web, Develop) + custom URL PWA creator integrated into Discover, Search & imos CLI with isolated profiles, origin icons, ProgramName PWA launchers, and automatic Helium/LibreWolf backend installation if missing; plus 1-click Myrlyn & Bazaar -> Chameleon taskbar/favorites swapper (ImagineOS/openSUSE only, keeps apps installed) and direct Cockpit link on ImagineOS."
         },
         {
           "tag": "fixed",
-          "text": "0.9.5-BETA — True Single-Login Session Auth (15-Min AFK Timeout): eliminated duplicate sudo/polkit login prompts by introducing a private 0700 per-session socket-client askpass shim that survives sudo's env_reset sanitization while keeping the credential strictly in RAM (kernel SO_PEERCRED UID verified, auto-locks after 15 minutes AFK or on app exit)."
+          "text": "0.9.5-BETA \u2014 True Single-Login Session Auth (15-Min AFK Timeout): eliminated duplicate sudo/polkit login prompts by introducing a private 0700 per-session socket-client askpass shim that survives sudo's env_reset sanitization while keeping the credential strictly in RAM (kernel SO_PEERCRED UID verified, auto-locks after 15 minutes AFK or on app exit)."
         },
         {
           "tag": "new",
-          "text": "0.9.5-BETA — Integrated System Updater + Cross-Distro imos CLI Wrapper + ImagineOS Desktop & Fastfetch Polish: merged the System Updater UI directly into Chameleon (default on ImagineOS, 1-click opt-in on all other distros via GUI & chameleon-tray), replaced Myrlyn & Bazaar in the updater, KDE favorites & taskbar with Chameleon (keeping both installed), added 1-click Open Chameleon-TUI terminal links, shipped cross-distro imos CLI (imos search/install/remove/update/tui/security) & guaranteed chameleon-tui bundling in every distro package, updated the ImagineOS Guide with chameleon-tui docs, and added a refined 3-color ImagineOS Lightbulb+Galaxy+Rocket ASCII fastfetch logo on interactive bash/zsh/fish startup."
+          "text": "0.9.5-BETA \u2014 Integrated System Updater + Cross-Distro imos CLI Wrapper + ImagineOS Desktop & Fastfetch Polish: merged the System Updater UI directly into Chameleon (default on ImagineOS, 1-click opt-in on all other distros via GUI & chameleon-tray), replaced Myrlyn & Bazaar in the updater, KDE favorites & taskbar with Chameleon (keeping both installed), added 1-click Open Chameleon-TUI terminal links, shipped cross-distro imos CLI (imos search/install/remove/update/tui/security) & guaranteed chameleon-tui bundling in every distro package, updated the ImagineOS Guide with chameleon-tui docs, and added a refined 3-color ImagineOS Lightbulb+Galaxy+Rocket ASCII fastfetch logo on interactive bash/zsh/fish startup."
         },
         {
           "tag": "new",
-          "text": "0.9.4-BETA — Default Package Manager + Taskbar Update Notifier (chameleon-tray) + Forced Self-Updates + Full Snap/snapd & 3rd-Party Snap Backends: register Chameleon as default handler for Flatpak/RPM/DEB/AppImage/appstream:// with 1-click Restore; launch the dynamically badged taskbar updater/CVE notifier & reversibly replace native tray updaters; force-update & auto-restart Chameleon automatically whenever a new release drops; browse/install Snaps with official Snapcraft icons, SNAP shortcut labels, Ubuntu auto-default, 3rd-party/custom Snap Store & sideload setup options, or hide Snap completely with one checkbox."
+          "text": "0.9.4-BETA \u2014 Default Package Manager + Taskbar Update Notifier (chameleon-tray) + Forced Self-Updates + Full Snap/snapd & 3rd-Party Snap Backends: register Chameleon as default handler for Flatpak/RPM/DEB/AppImage/appstream:// with 1-click Restore; launch the dynamically badged taskbar updater/CVE notifier & reversibly replace native tray updaters; force-update & auto-restart Chameleon automatically whenever a new release drops; browse/install Snaps with official Snapcraft icons, SNAP shortcut labels, Ubuntu auto-default, 3rd-party/custom Snap Store & sideload setup options, or hide Snap completely with one checkbox."
         },
         {
           "tag": "improved",
-          "text": "0.9.3-BETA — Full Nix Application Icons Everywhere (Discover, Search, 3rd-Party Flakes, Detail & My Apps): fixed static Flathub icon paths on Nix storefront cards and added a multi-tier origin icon resolver pulling high-res icons from live verified Flathub AppStream (with v2 self-healing), origin GitHub repos, official project websites (apple-touch-icon / <link rel=\"icon\"> PNG/SVG/ICO), cross-format search sharing, and local Nix .desktop files."
+          "text": "0.9.3-BETA \u2014 Full Nix Application Icons Everywhere (Discover, Search, 3rd-Party Flakes, Detail & My Apps): fixed static Flathub icon paths on Nix storefront cards and added a multi-tier origin icon resolver pulling high-res icons from live verified Flathub AppStream (with v2 self-healing), origin GitHub repos, official project websites (apple-touch-icon / <link rel=\"icon\"> PNG/SVG/ICO), cross-format search sharing, and local Nix .desktop files."
         },
         {
           "tag": "improved",
-          "text": "0.9.2-BETA — MacBook Air & Small-Screen Responsive Scaling Polish: refined auto-scaling curve for 11\" MacBook Air (1366x768), 13\" MacBook Air (1440x900), Steam Deck (1280x800), and ARM Chromebooks + new 75% Ultra Compact preset; proportional QSS pill/chip/margin/icon scaling; slimmer sidebar with compact 2x2 quick-action footer & collapsible toggle (☰ / Ctrl+B); content-width grid columns, elided tile titles, adaptive Hero Banner & 3x2 Detail Metrics strip, scrollable Sources & Settings page, and screen-clamped modal dialogs."
+          "text": "0.9.2-BETA \u2014 MacBook Air & Small-Screen Responsive Scaling Polish: refined auto-scaling curve for 11\" MacBook Air (1366x768), 13\" MacBook Air (1440x900), Steam Deck (1280x800), and ARM Chromebooks + new 75% Ultra Compact preset; proportional QSS pill/chip/margin/icon scaling; slimmer sidebar with compact 2x2 quick-action footer & collapsible toggle (\u2630 / Ctrl+B); content-width grid columns, elided tile titles, adaptive Hero Banner & 3x2 Detail Metrics strip, scrollable Sources & Settings page, and screen-clamped modal dialogs."
         },
         {
           "tag": "new",
-          "text": "0.9.1-BETA — Multi-Method Nix Setup Chooser (native distro package manager, Determinate Nix, Official Multi-User Daemon, or Single-User No-Root), Unified Graphical Nix Storefront Shelves & Search Filter Chip, and Auto-Refreshable Checkbox Repo & 3rd-Party Nix Source Catalog (NUR, nix-gaming, Chaotic-Nyx, nixpkgs-wayland, Hyprland, Home Manager + curated distro repos & Flatpak remotes synced via repo-catalog.json)."
+          "text": "0.9.1-BETA \u2014 Multi-Method Nix Setup Chooser (native distro package manager, Determinate Nix, Official Multi-User Daemon, or Single-User No-Root), Unified Graphical Nix Storefront Shelves & Search Filter Chip, and Auto-Refreshable Checkbox Repo & 3rd-Party Nix Source Catalog (NUR, nix-gaming, Chaotic-Nyx, nixpkgs-wayland, Hyprland, Home Manager + curated distro repos & Flatpak remotes synced via repo-catalog.json)."
         },
         {
           "tag": "new",
-          "text": "0.9.0-BETA — Native NixOS Edition (flake.nix + default.nix + nixosModules.default) & Cross-Distro Nix Package Manager Setup: full Nixpkgs search, nix profile install/remove/upgrade, nixos-rebuild support on NixOS, plus 1-click Determinate Nix Setup (SELinux + Flakes ready) on all other distros — AND automatic FPAK / AIMG / NIX shortcut labeling (ProgramName FPAK, ProgramName AIMG, and ProgramName NIX on non-NixOS systems) with a permission-gated retroactive relabeler & 1-click Restore in GUI, TUI ([L]), CLI (--label-shortcuts), and imos label-shortcuts."
+          "text": "0.9.0-BETA \u2014 Native NixOS Edition (flake.nix + default.nix + nixosModules.default) & Cross-Distro Nix Package Manager Setup: full Nixpkgs search, nix profile install/remove/upgrade, nixos-rebuild support on NixOS, plus 1-click Determinate Nix Setup (SELinux + Flakes ready) on all other distros \u2014 AND automatic FPAK / AIMG / NIX shortcut labeling (ProgramName FPAK, ProgramName AIMG, and ProgramName NIX on non-NixOS systems) with a permission-gated retroactive relabeler & 1-click Restore in GUI, TUI ([L]), CLI (--label-shortcuts), and imos label-shortcuts."
         },
         {
           "tag": "new",
-          "text": "0.8.3-BETA — Universal Cross-Distro Self-Update Engine (GUI + TUI + --self-update CLI): automatically checks GitHub Releases via zero-rate-limit Atom/HTML feeds on every Linux distro (Arch/CachyOS, Debian/Ubuntu, Fedora, Slackware, Gentoo & openSUSE), downloads the matching native package (.pkg.tar.zst, .deb, .rpm, .txz, or universal .tar.gz), verifies SHA256SUMS.txt, and upgrades cleanly with 1-click GUI banner, Updates table button, Update All integration, TUI [U] hotkey, and optional restart."
+          "text": "0.8.3-BETA \u2014 Universal Cross-Distro Self-Update Engine (GUI + TUI + --self-update CLI): automatically checks GitHub Releases via zero-rate-limit Atom/HTML feeds on every Linux distro (Arch/CachyOS, Debian/Ubuntu, Fedora, Slackware, Gentoo & openSUSE), downloads the matching native package (.pkg.tar.zst, .deb, .rpm, .txz, or universal .tar.gz), verifies SHA256SUMS.txt, and upgrades cleanly with 1-click GUI banner, Updates table button, Update All integration, TUI [U] hotkey, and optional restart."
         },
         {
           "tag": "new",
-          "text": "0.8.2-BETA — Dedicated Security Advisories Center (GUI sidebar + TUI tab + --security-audit CLI): batch-scans your installed apps via OSV.dev + CVSS v3.1 to highlight apps requiring security updates, and filters distro & base-distro advisories (Arch Security Tracker AVG-*, openSUSE security patches, Ubuntu USN, Debian DSA, Fedora Bodhi, Gentoo GLSA, Slackware Security) directly against your installed packages with 1-click Update & Advisory links."
+          "text": "0.8.2-BETA \u2014 Dedicated Security Advisories Center (GUI sidebar + TUI tab + --security-audit CLI): batch-scans your installed apps via OSV.dev + CVSS v3.1 to highlight apps requiring security updates, and filters distro & base-distro advisories (Arch Security Tracker AVG-*, openSUSE security patches, Ubuntu USN, Debian DSA, Fedora Bodhi, Gentoo GLSA, Slackware Security) directly against your installed packages with 1-click Update & Advisory links."
         },
         {
           "tag": "fixed",
-          "text": "0.8.1-BETA — Automatic Pacman Sync DB Signature Pre-Check & Mirror Self-Healing (Arch/CachyOS): detects out-of-sync mirror .db/.db.sig mismatches before and during upgrades, clears corrupted sync DBs, refreshes/rotates broken mirrors (cachyos-rate-mirrors + safe mirrorlist rotation), auto-refreshes keyrings on trust errors, and retries pacman -Syyu cleanly; also fixed post-update AppImage Trash cleanup argument."
+          "text": "0.8.1-BETA \u2014 Automatic Pacman Sync DB Signature Pre-Check & Mirror Self-Healing (Arch/CachyOS): detects out-of-sync mirror .db/.db.sig mismatches before and during upgrades, clears corrupted sync DBs, refreshes/rotates broken mirrors (cachyos-rate-mirrors + safe mirrorlist rotation), auto-refreshes keyrings on trust errors, and retries pacman -Syyu cleanly; also fixed post-update AppImage Trash cleanup argument."
         },
         {
           "tag": "new",
-          "text": "0.8.0-BETA — Community Repo Security Audits (AUR, OPI & Pacstall), Universal Last-Updated & Owner Mismatch Marking, and Repo Advisories/News: static PKGBUILD & .pacscript security scanning, AUR orphan/out-of-date/ownership-transfer alerts, OPI home:* OBS risk flags, Arch Security Tracker + Current Arch/AUR News (in Updates & Detail views), openSUSE/Ubuntu USN/Debian DSA/Pacstall/Fedora Bodhi/Gentoo GLSA advisories, and universal Last Updated + Different Owner badges across all repos."
+          "text": "0.8.0-BETA \u2014 Community Repo Security Audits (AUR, OPI & Pacstall), Universal Last-Updated & Owner Mismatch Marking, and Repo Advisories/News: static PKGBUILD & .pacscript security scanning, AUR orphan/out-of-date/ownership-transfer alerts, OPI home:* OBS risk flags, Arch Security Tracker + Current Arch/AUR News (in Updates & Detail views), openSUSE/Ubuntu USN/Debian DSA/Pacstall/Fedora Bodhi/Gentoo GLSA advisories, and universal Last Updated + Different Owner badges across all repos."
         },
         {
           "tag": "fixed",
-          "text": "0.7.3-BETA — Fixed AUR Atomic Swap: works around yay --useask not passing --ask=4 to its final pacman -U step by extracting the freshly built .pkg.tar.* package and completing the atomic swap via chameleon-pkg-helper pacman-replace-local (pacman -U --noconfirm --ask=4) with zero extra password prompts."
+          "text": "0.7.3-BETA \u2014 Fixed AUR Atomic Swap: works around yay --useask not passing --ask=4 to its final pacman -U step by extracting the freshly built .pkg.tar.* package and completing the atomic swap via chameleon-pkg-helper pacman-replace-local (pacman -U --noconfirm --ask=4) with zero extra password prompts."
         },
         {
           "tag": "improved",
-          "text": "0.7.2-BETA — Interactive AUR & Pacman Conflict Resolution: pre-install AUR RPC + local pacman DB conflict detection (e.g. visual-studio-code-bin vs installed code) with 1-click Atomic Swap (--useask / --ask=4), side-by-side Flatpak/AppImage option, Keep Existing option, and reactive mid-transaction conflict recovery."
+          "text": "0.7.2-BETA \u2014 Interactive AUR & Pacman Conflict Resolution: pre-install AUR RPC + local pacman DB conflict detection (e.g. visual-studio-code-bin vs installed code) with 1-click Atomic Swap (--useask / --ask=4), side-by-side Flatpak/AppImage option, Keep Existing option, and reactive mid-transaction conflict recovery."
         },
         {
           "tag": "visual",
-          "text": "0.7.1-BETA — Responsive Small-Screen & Resolution Scaling: automatically scales text, icons, preview screenshots, sidebar width, and 1/2/3-column grids for smaller displays (720p/768p/800p laptops, Steam Deck, Chromebooks, tiled windows), with a scroll-safe sidebar, Interface Scale picker (Auto/80%/90%/100%/115%), and Ctrl - / Ctrl + / Ctrl 0 zoom shortcuts."
+          "text": "0.7.1-BETA \u2014 Responsive Small-Screen & Resolution Scaling: automatically scales text, icons, preview screenshots, sidebar width, and 1/2/3-column grids for smaller displays (720p/768p/800p laptops, Steam Deck, Chromebooks, tiled windows), with a scroll-safe sidebar, Interface Scale picker (Auto/80%/90%/100%/115%), and Ctrl - / Ctrl + / Ctrl 0 zoom shortcuts."
         },
         {
           "tag": "new",
-          "text": "0.7.0-BETA — Single-Password Unified Session Auth (enter password once across System, AUR, System Flatpaks & Repos via an ephemeral 0600 SO_PEERCRED Unix socket with manual Lock pill) + Add & Remove Repositories and Flatpak Remotes across all 6 distro families."
+          "text": "0.7.0-BETA \u2014 Single-Password Unified Session Auth (enter password once across System, AUR, System Flatpaks & Repos via an ephemeral 0600 SO_PEERCRED Unix socket with manual Lock pill) + Add & Remove Repositories and Flatpak Remotes across all 6 distro families."
         },
         {
           "tag": "fixed",
-          "text": "0.6.6-BETA — Fixed hanging/stalled AUR updates (yay & paru): isolated per-package builds with live progress, upfront always-on-top authentication (kdialog on KDE Wayland), strict non-interactive stdin=DEVNULL execution, 4-minute idle-stall watchdog, process-tree Cancel, per-row AUR UPDATE buttons, and an AUR toggle in Update All."
+          "text": "0.6.6-BETA \u2014 Fixed hanging/stalled AUR updates (yay & paru): isolated per-package builds with live progress, upfront always-on-top authentication (kdialog on KDE Wayland), strict non-interactive stdin=DEVNULL execution, 4-minute idle-stall watchdog, process-tree Cancel, per-row AUR UPDATE buttons, and an AUR toggle in Update All."
         },
         {
           "tag": "improved",
-          "text": "0.6.5-BETA — Update All Options Dialog (GUI + TUI): clicking Update All now prompts with a remembered toggle to also update AppImages at the same time (plus optional automatic Trash cleanup of superseded older AppImages)."
+          "text": "0.6.5-BETA \u2014 Update All Options Dialog (GUI + TUI): clicking Update All now prompts with a remembered toggle to also update AppImages at the same time (plus optional automatic Trash cleanup of superseded older AppImages)."
         },
         {
           "tag": "improved",
-          "text": "0.6.4-BETA — Instant GET · Install -> Open + Secondary Remove button transition on both Detail pages and Storefront tiles, backed by a universal app launcher across AppImages, Flatpaks, and native/community .desktop apps."
+          "text": "0.6.4-BETA \u2014 Instant GET \u00b7 Install -> Open + Secondary Remove button transition on both Detail pages and Storefront tiles, backed by a universal app launcher across AppImages, Flatpaks, and native/community .desktop apps."
         },
         {
           "tag": "visual",
-          "text": "0.6.3-BETA — Universal 6-Tier App Screenshot Sourcing & Interactive Zoom Lightbox: every app description page (Flatpak, native repos, AppImages & community packages) now automatically sources preview screenshots via Flathub, AppImageHub, GitHub READMEs, Snapcraft, Official Sites, or Web Previews with click-to-zoom navigation."
+          "text": "0.6.3-BETA \u2014 Universal 6-Tier App Screenshot Sourcing & Interactive Zoom Lightbox: every app description page (Flatpak, native repos, AppImages & community packages) now automatically sources preview screenshots via Flathub, AppImageHub, GitHub READMEs, Snapcraft, Official Sites, or Web Previews with click-to-zoom navigation."
         },
         {
           "tag": "new",
-          "text": "0.6.2-BETA — Optional AppImage Duplicate & Old-Version Cleanup / Consolidation Tool (GUI + TUI + CLI): finds redundant older AppImage versions across standard folders, protects the newest complete binary (rejecting partial stubs), optionally consolidates into ~/Applications with .desktop repointing, and moves duplicates safely to Trash."
+          "text": "0.6.2-BETA \u2014 Optional AppImage Duplicate & Old-Version Cleanup / Consolidation Tool (GUI + TUI + CLI): finds redundant older AppImage versions across standard folders, protects the newest complete binary (rejecting partial stubs), optionally consolidates into ~/Applications with .desktop repointing, and moves duplicates safely to Trash."
         },
         {
           "tag": "new",
-          "text": "0.6.1-BETA — YaST-style Cross-Distro Dependency Preflight & Interactive Resolver (missing repo auto-enablement, conflict options, and Flatpak/AppImage escape hatch) plus live OSV.dev CVSS v3.1 CVE severity badges & urgency guidance."
+          "text": "0.6.1-BETA \u2014 YaST-style Cross-Distro Dependency Preflight & Interactive Resolver (missing repo auto-enablement, conflict options, and Flatpak/AppImage escape hatch) plus live OSV.dev CVSS v3.1 CVE severity badges & urgency guidance."
         },
         {
           "tag": "new",
-          "text": "0.6.1-BETA — Launched Chameleon-TUI (zero-dependency purple Python curses App Store for SSH/TTY/terminal workflows) and built-in distro-aware Help & Guide."
+          "text": "0.6.1-BETA \u2014 Launched Chameleon-TUI (zero-dependency purple Python curses App Store for SSH/TTY/terminal workflows) and built-in distro-aware Help & Guide."
         },
         {
           "tag": "new",
-          "text": "0.6-BETA — macOS App Store-inspired Qt6 storefront unifying Native Repos, Flatpak (Flathub v2 ratings & icons), AppImages (6-tier auto-discovery, real icon extraction & zero-rate-limit GitHub CDN updater), and community helpers across 6 Linux distro families with a first-run Match Running System Theme option."
+          "text": "0.6-BETA \u2014 macOS App Store-inspired Qt6 storefront unifying Native Repos, Flatpak (Flathub v2 ratings & icons), AppImages (6-tier auto-discovery, real icon extraction & zero-rate-limit GitHub CDN updater), and community helpers across 6 Linux distro families with a first-run Match Running System Theme option."
         },
         {
           "tag": "improved",
@@ -153,8 +239,8 @@
     {
       "version": "0.9-2026.12.17-1253",
       "date": "2026-12-17",
-      "status": "Latest Published Release",
-      "badge": "latest",
+      "status": "Published Release",
+      "badge": "archive",
       "release_url": "https://github.com/rinkydinkyproject/ImagineOS/releases/tag/v0.9-2026.12.17-1253",
       "archive_url": "",
       "summary": "Verified ImagineOS 0.9-2026.12.17-1253 DVD-USB and Live + Calamares release.",
