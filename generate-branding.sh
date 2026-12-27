@@ -12184,6 +12184,60 @@ X-GNOME-Autostart-enabled=true
 X-KDE-autostart-phase=2
 CHAM_TRAY_AUTO_EOF
 
+# One-time per-user KDE Plasma panel migration for existing ImagineOS installs:
+# Removes Myrlyn & Bazaar shortcuts from the Panel & favorites (keeping both installed) and pins Chameleon Installer
+mkdir -p "${OVERLAY_DIR}/usr/bin"
+cat <<'PANEL_MIG_BIN_EOF' > "${OVERLAY_DIR}/usr/bin/imagineos-migrate-panel-chameleon"
+#!/usr/bin/env python3
+"""One-time per-user KDE Plasma Panel migration: replace Myrlyn & Bazaar panel shortcuts with Chameleon Installer."""
+import os
+import sys
+import time
+from pathlib import Path
+
+STAMP = Path(os.environ.get("XDG_DATA_HOME") or (Path.home() / ".local" / "share")) / "imagineos" / "panel-chameleon-migrated-v1"
+
+
+def main() -> int:
+    if STAMP.is_file() and "--force" not in sys.argv:
+        return 0
+    # Wait briefly for plasmashell D-Bus to settle at login
+    if "--no-wait" not in sys.argv:
+        time.sleep(3)
+    for cand in ("/usr/lib/chameleon-installer",):
+        if os.path.isdir(cand) and cand not in sys.path:
+            sys.path.insert(0, cand)
+    try:
+        from chameleon.default_manager import swap_myrlyn_bazaar_shortcuts_to_chameleon
+        swap_myrlyn_bazaar_shortcuts_to_chameleon(reload_plasma=True)
+    except Exception:
+        pass
+    try:
+        STAMP.parent.mkdir(parents=True, exist_ok=True)
+        STAMP.write_text("migrated\n", encoding="utf-8")
+    except OSError:
+        pass
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
+PANEL_MIG_BIN_EOF
+chmod 0755 "${OVERLAY_DIR}/usr/bin/imagineos-migrate-panel-chameleon"
+
+cat <<'PANEL_MIG_AUTO_EOF' > "${OVERLAY_DIR}/etc/xdg/autostart/imagineos-panel-chameleon-migrate.desktop"
+[Desktop Entry]
+Type=Application
+Version=1.0
+Name=ImagineOS Panel Chameleon Migration
+Comment=One-time migration replacing Myrlyn and Bazaar Plasma panel shortcuts with Chameleon Installer
+Exec=/usr/bin/imagineos-migrate-panel-chameleon
+OnlyShowIn=KDE;
+NoDisplay=true
+Terminal=false
+X-KDE-autostart-phase=2
+PANEL_MIG_AUTO_EOF
+
 # Repack branding-overlay.tar.gz so installed systems get the custom ImagineOS Plymouth boot logo
 tar --owner=0 --group=0 \
     --exclude='./etc/calamares' \

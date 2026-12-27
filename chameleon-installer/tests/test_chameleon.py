@@ -1666,14 +1666,17 @@ class TestChameleonUIHeadless(unittest.TestCase):
             rc_file = cfg_home / "plasma-org.kde.plasma.desktop-appletsrc"
             rc_file.write_text(
                 "[Containments][2][Applets][3][Configuration][General]\n"
-                "favorites=org.kde.dolphin.desktop,myrlyn-sudo.desktop,io.github.kolunmi.Bazaar.desktop,imagineos-updater.desktop\n"
-                "launchers=applications:org.kde.dolphin.desktop,applications:myrlyn-sudo.desktop,applications:io.github.kolunmi.Bazaar.desktop\n",
+                "favorites=org.kde.dolphin.desktop,myrlyn-sudo.desktop,org.opensuse.myrlyn.desktop,io.github.kolunmi.Bazaar.desktop,imagineos-updater.desktop\n"
+                "launchers=applications:org.kde.dolphin.desktop,file:///usr/share/applications/myrlyn-sudo.desktop,file:///var/lib/flatpak/exports/share/applications/io.github.kolunmi.Bazaar.desktop\n"
+                "launcherUrls=file:///usr/share/applications/myrlyn.desktop,file:///usr/share/applications/org.kde.dolphin.desktop\n",
                 encoding="utf-8",
             )
             ok_sw, _ = dm.swap_myrlyn_bazaar_shortcuts_to_chameleon(config_home=cfg_home, reload_plasma=False)
             self.assertTrue(ok_sw)
             swapped = rc_file.read_text(encoding="utf-8")
             self.assertNotIn("myrlyn-sudo.desktop", swapped)
+            self.assertNotIn("org.opensuse.myrlyn.desktop", swapped)
+            self.assertNotIn("myrlyn.desktop", swapped)
             self.assertNotIn("io.github.kolunmi.Bazaar.desktop", swapped)
             self.assertIn("chameleon-installer.desktop", swapped)
             self.assertIn("applications:chameleon-installer.desktop", swapped)

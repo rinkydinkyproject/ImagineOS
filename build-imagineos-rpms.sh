@@ -279,6 +279,9 @@ fi
     "etc/systemd/resolved.conf.d/10-imagineos-dns.conf" \
     "etc/systemd/system/systemd-resolved.service.d/10-imagineos-after-local-fs.conf" \
     "usr/share/plasma/look-and-feel/org.imagineos.desktop/contents/splash/Splash.qml" \
+    "usr/share/plasma/layout-templates/org.imagineos.desktop.defaultPanel" \
+    "usr/bin/imagineos-migrate-panel-chameleon" \
+    "etc/xdg/autostart/imagineos-panel-chameleon-migrate.desktop" \
     "usr/share/plymouth/themes/imagineos/title.png" \
     "etc/NetworkManager/conf.d/20-imagineos-privacy-dns.conf" \
     "etc/xdg/PlasmaUserFeedback" \

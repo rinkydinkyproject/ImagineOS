@@ -314,19 +314,27 @@ def swap_myrlyn_bazaar_shortcuts_to_chameleon(
     config_home: Path | None = None,
     reload_plasma: bool = True,
 ) -> tuple[bool, str]:
-    """ImagineOS / openSUSE helper: remove Myrlyn & Bazaar shortcuts from KDE Plasma taskbar & favorites
-    and add Chameleon Installer + Updater in their place (keeps Myrlyn & Bazaar applications installed!).
+    """ImagineOS / openSUSE helper: remove Myrlyn & Bazaar shortcuts from the KDE Plasma panel,
+    taskbar, quicklaunch, standalone panel icons, and favorites — and pin Chameleon Installer in
+    their place (keeps Myrlyn & Bazaar applications installed!).
     """
     cfg_dir = config_home or _xdg_config_home()
     applets_rc = cfg_dir / "plasma-org.kde.plasma.desktop-appletsrc"
     remove_bare = {
         "myrlyn-sudo.desktop",
         "myrlyn.desktop",
-        "io.github.kolunmi.Bazaar.desktop",
+        "org.opensuse.myrlyn.desktop",
+        "io.github.kolunmi.bazaar.desktop",
         "imagineos-bazaar.desktop",
         "imagineos-updater.desktop",
     }
     chameleon_bare = ["chameleon-installer.desktop", "chameleon-updater.desktop"]
+
+    def _entry_basename(entry: str) -> str:
+        s = entry.strip().removeprefix("applications:").removeprefix("preferred://")
+        if s.startswith("file://"):
+            s = s[len("file://"):]
+        return os.path.basename(s).lower()
 
     changed_lists = 0
     if applets_rc.is_file():
@@ -337,26 +345,27 @@ def swap_myrlyn_bazaar_shortcuts_to_chameleon(
                 backup.write_text(orig_txt, encoding="utf-8")
             new_lines: list[str] = []
             for line in orig_txt.splitlines():
-                if line.startswith(("favorites=", "launchers=")):
+                if line.startswith(("favorites=", "launchers=", "launcherUrls=")):
                     key, raw_val = line.split("=", 1)
                     entries = [e.strip() for e in raw_val.split(",") if e.strip()]
                     use_app_prefix = (key == "launchers") or any(e.startswith("applications:") for e in entries)
                     out_entries: list[str] = []
                     insert_at = -1
                     for e in entries:
-                        bare = e.removeprefix("applications:")
-                        if bare in remove_bare:
+                        if _entry_basename(e) in remove_bare:
                             if insert_at < 0:
                                 insert_at = len(out_entries)
                             continue
                         out_entries.append(e)
-                    to_add = [f"applications:{c}" if use_app_prefix else c for c in chameleon_bare]
-                    missing = [x for x in to_add if x not in out_entries]
-                    if missing:
-                        if insert_at >= 0:
-                            out_entries[insert_at:insert_at] = missing
-                        else:
-                            out_entries.extend(missing)
+                    if key in ("favorites", "launchers"):
+                        to_add = [f"applications:{c}" if use_app_prefix else c for c in chameleon_bare]
+                        existing_basenames = {_entry_basename(x) for x in out_entries}
+                        missing = [x for x in to_add if _entry_basename(x) not in existing_basenames]
+                        if missing:
+                            if insert_at >= 0:
+                                out_entries[insert_at:insert_at] = missing
+                            else:
+                                out_entries.extend(missing)
                     new_line = f"{key}=" + ",".join(out_entries)
                     if new_line != line:
                         changed_lists += 1
@@ -374,7 +383,11 @@ def swap_myrlyn_bazaar_shortcuts_to_chameleon(
         qdbus = shutil.which("qdbus6") or shutil.which("qdbus")
         if qdbus:
             js = (
-                "var rem = {'myrlyn-sudo.desktop':1,'myrlyn.desktop':1,'io.github.kolunmi.Bazaar.desktop':1,'imagineos-bazaar.desktop':1,'imagineos-updater.desktop':1};"
+                "var rem = {'myrlyn-sudo.desktop':1,'myrlyn.desktop':1,'org.opensuse.myrlyn.desktop':1,"
+                "'io.github.kolunmi.bazaar.desktop':1,'imagineos-bazaar.desktop':1,'imagineos-updater.desktop':1};"
+                "function bn(s){ return String(s||'').replace(/^applications:/,'').replace(/^file:\\/\\//,'').split('/').pop().toLowerCase(); }"
+                "function toArr(v){ if(Array.isArray(v)) return v.filter(function(x){return String(x).length>0;});"
+                "  return String(v||'').split(',').map(function(x){return x.trim();}).filter(function(x){return x.length>0;}); }"
                 "var p = panels();"
                 "for (var i = 0; i < p.length; i++) {"
                 "  var ws = p[i].widgets();"
@@ -382,20 +395,29 @@ def swap_myrlyn_bazaar_shortcuts_to_chameleon(
                 "    var w = ws[j];"
                 "    if (w.type == 'org.kde.plasma.icontasks' || w.type == 'org.kde.plasma.taskmanager') {"
                 "      w.currentConfigGroup = ['General'];"
-                "      var ls = w.readConfig('launchers', '').split(',').filter(function(x){return x.length>0;});"
-                "      var nl = []; var ins = -1;"
-                "      for (var k=0;k<ls.length;k++){ var b=ls[k].replace(/^applications:/,''); if(rem[b]){if(ins<0)ins=nl.length; continue;} nl.push(ls[k]); }"
+                "      var ls = toArr(w.readConfig('launchers', ''));"
+                "      var nl = []; var ins = -1; var seen = {};"
+                "      for (var k=0;k<ls.length;k++){ var b=bn(ls[k]); if(rem[b]){if(ins<0)ins=nl.length; continue;} nl.push(ls[k]); seen[b]=1; }"
                 "      var add = ['applications:chameleon-installer.desktop','applications:chameleon-updater.desktop'];"
-                "      for (var m=add.length-1;m>=0;m--){ if(nl.indexOf(add[m])<0){ if(ins>=0) nl.splice(ins,0,add[m]); else nl.push(add[m]); } }"
+                "      for (var m=add.length-1;m>=0;m--){ var ab=bn(add[m]); if(!seen[ab]){ if(ins>=0) nl.splice(ins,0,add[m]); else nl.push(add[m]); seen[ab]=1; } }"
                 "      w.writeConfig('launchers', nl);"
-                "    } else if (w.type == 'org.kde.plasma.kickoff') {"
+                "    } else if (w.type == 'org.kde.plasma.kickoff' || w.type == 'org.kde.plasma.kicker' || w.type == 'org.kde.plasma.kickerdash') {"
                 "      w.currentConfigGroup = ['General'];"
-                "      var fv = w.readConfig('favorites', '').split(',').filter(function(x){return x.length>0;});"
-                "      var nf = []; var ins2 = -1;"
-                "      for (var k=0;k<fv.length;k++){ if(rem[fv[k]]){if(ins2<0)ins2=nf.length; continue;} nf.push(fv[k]); }"
+                "      var fv = toArr(w.readConfig('favorites', ''));"
+                "      var nf = []; var ins2 = -1; var seen2 = {};"
+                "      for (var k=0;k<fv.length;k++){ var b2=bn(fv[k]); if(rem[b2]){if(ins2<0)ins2=nf.length; continue;} nf.push(fv[k]); seen2[b2]=1; }"
                 "      var add2 = ['chameleon-installer.desktop','chameleon-updater.desktop'];"
-                "      for (var m=add2.length-1;m>=0;m--){ if(nf.indexOf(add2[m])<0){ if(ins2>=0) nf.splice(ins2,0,add2[m]); else nf.push(add2[m]); } }"
+                "      for (var m=add2.length-1;m>=0;m--){ var ab2=bn(add2[m]); if(!seen2[ab2]){ if(ins2>=0) nf.splice(ins2,0,add2[m]); else nf.push(add2[m]); seen2[ab2]=1; } }"
                 "      w.writeConfig('favorites', nf);"
+                "    } else if (w.type == 'org.kde.plasma.quicklaunch') {"
+                "      w.currentConfigGroup = ['General'];"
+                "      var ql = toArr(w.readConfig('launcherUrls', ''));"
+                "      var nql = ql.filter(function(x){ return !rem[bn(x)]; });"
+                "      if (nql.length != ql.length) w.writeConfig('launcherUrls', nql);"
+                "    } else if (w.type == 'org.kde.plasma.icon') {"
+                "      w.currentConfigGroup = ['General'];"
+                "      var u = bn(w.readConfig('url', ''));"
+                "      if (rem[u]) w.remove();"
                 "    }"
                 "  }"
                 "}"
@@ -414,12 +436,12 @@ def swap_myrlyn_bazaar_shortcuts_to_chameleon(
     if live_applied or changed_lists > 0:
         return (
             True,
-            "Swapped Myrlyn & Bazaar taskbar/favorites shortcuts for Chameleon Installer & Updater! "
+            "Removed Myrlyn & Bazaar shortcuts from the KDE Plasma Panel & favorites and pinned Chameleon Installer! "
             "(Myrlyn & Bazaar remain installed on your system.)",
         )
     return (
         True,
-        "Chameleon shortcuts are already configured (or KDE Plasma panel config was not present yet — Myrlyn & Bazaar remain installed).",
+        "Chameleon shortcuts are already pinned in the Panel (or KDE Plasma panel config was not present yet — Myrlyn & Bazaar remain installed).",
     )
 
 
