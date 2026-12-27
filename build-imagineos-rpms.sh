@@ -177,6 +177,7 @@ Recommends: opi" \
     "%post
 update-desktop-database /usr/share/applications >/dev/null 2>&1 || true
 gtk-update-icon-cache -f /usr/share/icons/hicolor >/dev/null 2>&1 || true
+systemctl enable imagineos-default-hostname.service >/dev/null 2>&1 || true
 if [ ! -f /var/lib/imagineos/aerion-provisioned ] && ! flatpak info --system io.github.hkdb.Aerion >/dev/null 2>&1; then
     systemctl enable imagineos-flathub.service >/dev/null 2>&1 || true
     if [ -d /run/systemd/system ] && [ -z \"\${TRANSACTIONAL_UPDATE:-}\" ]; then
@@ -228,6 +229,8 @@ fi
     "etc/xdg/mimeapps.list" \
     "usr/sbin/imagineos-setup-flatpaks.sh" \
     "etc/systemd/system/imagineos-flathub.service" \
+    "usr/sbin/imagineos-default-hostname.sh" \
+    "etc/systemd/system/imagineos-default-hostname.service" \
     "usr/sbin/imagineos-update-github-apps.sh" \
     "usr/lib/imagineos-migration" \
     "usr/bin/imagineos-convert" \

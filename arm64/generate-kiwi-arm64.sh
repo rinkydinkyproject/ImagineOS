@@ -491,7 +491,7 @@ fi
 
 # 3. Enable core services (match x86_64 security defaults: sshd, rustdesk & tailscaled stay off until user enables)
 systemctl set-default graphical.target
-systemctl enable NetworkManager.service firewalld.service systemd-resolved.service cockpit.socket ananicy-cpp.service imagineos-boot-optimizer.service imagineos-repo-refresh.timer 2>/dev/null || true
+systemctl enable NetworkManager.service firewalld.service systemd-resolved.service cockpit.socket ananicy-cpp.service imagineos-boot-optimizer.service imagineos-default-hostname.service imagineos-repo-refresh.timer 2>/dev/null || true
 systemctl disable sshd.service rustdesk.service tailscaled.service 2>/dev/null || true
 systemctl mask NetworkManager-wait-online.service 2>/dev/null || true
 

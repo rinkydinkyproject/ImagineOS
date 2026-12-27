@@ -8414,6 +8414,12 @@ doAutologin: false
 sudoersGroup: wheel
 setRootPassword: true
 doReusePassword: true
+hostname:
+    location: EtcFile
+    writeHostsFile: true
+    template: "imagineos"
+    forbidden_names:
+        - localhost
 passwordRequirements:
     nonempty: true
     minLength: 8
@@ -11358,6 +11364,15 @@ unpack:
       destination: ""
 YAML
 
+# Pre-populate Calamares default hostname as imagineos-<last4mac> (e.g. imagineos-23bc), editable by user
+USERS_CONF="/etc/calamares/modules/users.conf"
+if [[ -f "$USERS_CONF" && -x /usr/sbin/imagineos-default-hostname.sh ]]; then
+    DEFAULT_HOST="$(/usr/sbin/imagineos-default-hostname.sh --print 2>/dev/null || true)"
+    if [[ "$DEFAULT_HOST" =~ ^imagineos-[0-9a-f]{4}$ ]]; then
+        sed -i "s|^[[:space:]]*template:.*|    template: \"${DEFAULT_HOST}\"|" "$USERS_CONF" || true
+    fi
+fi
+
 # Ensure root Qt6 GUI inherits ImagineOS Dark Purple palette (no white fallback!)
 mkdir -p /root/.config
 if [[ -f /etc/xdg/kdeglobals && ! -f /root/.config/kdeglobals ]]; then
@@ -12167,6 +12182,157 @@ if test -f /etc/fish/conf.d/99-imagineos-fastfetch.fish
     source /etc/fish/conf.d/99-imagineos-fastfetch.fish
 end
 SKEL_FISH_EOF
+
+# ==============================================================================
+# Default Unique Hostname Helper: imagineos-<last4-of-first-MAC> (e.g. imagineos-23bc)
+# ==============================================================================
+mkdir -p "${OVERLAY_DIR}/usr/sbin" "${OVERLAY_DIR}/etc/systemd/system"
+cat <<'DEF_HOST_EOF' > "${OVERLAY_DIR}/usr/sbin/imagineos-default-hostname.sh"
+#!/usr/bin/env bash
+# Generate or apply the ImagineOS default hostname: imagineos-<last4mac> (e.g. imagineos-23bc).
+# Never overwrites a user-customized hostname; only replaces generic defaults on first boot / live boot.
+set -euo pipefail
+
+STAMP="/var/lib/imagineos/hostname-initialized"
+PREFIX="imagineos"
+
+detect_mac4() {
+    local iface mac clean
+    # Pass 1: physical hardware NICs (PCI/USB/SDIO/platform -> have /sys/class/net/<if>/device)
+    for p in /sys/class/net/*; do
+        [[ -d "$p" ]] || continue
+        iface="$(basename "$p")"
+        [[ "$iface" == "lo" ]] && continue
+        [[ -e "${p}/device" ]] || continue
+        [[ -r "${p}/address" ]] || continue
+        mac="$(tr '[:upper:]' '[:lower:]' < "${p}/address" 2>/dev/null | tr -d '[:space:]')"
+        if [[ "$mac" =~ ^([0-9a-f]{2}:){5}[0-9a-f]{2}$ ]] \
+           && [[ "$mac" != "00:00:00:00:00:00" ]] \
+           && [[ "$mac" != "ff:ff:ff:ff:ff:ff" ]]; then
+            clean="${mac//:/}"
+            printf '%s\n' "${clean: -4}"
+            return 0
+        fi
+    done
+
+    # Pass 2: fallback to any Ethernet/Wi-Fi ARPHRD_ETHER (type=1) interface with non-zero MAC
+    for p in /sys/class/net/*; do
+        [[ -d "$p" ]] || continue
+        iface="$(basename "$p")"
+        case "$iface" in
+            lo|docker*|virbr*|veth*|br-*|tailscale*|wg*|tun*|tap*|podman*|dummy*) continue ;;
+        esac
+        [[ -r "${p}/type" && "$(cat "${p}/type" 2>/dev/null || true)" == "1" ]] || continue
+        [[ -r "${p}/address" ]] || continue
+        mac="$(tr '[:upper:]' '[:lower:]' < "${p}/address" 2>/dev/null | tr -d '[:space:]')"
+        if [[ "$mac" =~ ^([0-9a-f]{2}:){5}[0-9a-f]{2}$ ]] \
+           && [[ "$mac" != "00:00:00:00:00:00" ]] \
+           && [[ "$mac" != "ff:ff:ff:ff:ff:ff" ]]; then
+            clean="${mac//:/}"
+            printf '%s\n' "${clean: -4}"
+            return 0
+        fi
+    done
+
+    # Pass 3: last-resort fallback to last 4 hex chars of /etc/machine-id
+    if [[ -r /etc/machine-id ]]; then
+        clean="$(tr '[:upper:]' '[:lower:]' < /etc/machine-id 2>/dev/null | tr -cd '0-9a-f')"
+        if [[ ${#clean} -ge 4 ]]; then
+            printf '%s\n' "${clean: -4}"
+            return 0
+        fi
+    fi
+
+    printf '0000\n'
+}
+
+MAC4="$(detect_mac4)"
+TARGET_HOST="${PREFIX}-${MAC4}"
+
+if [[ "${1:-}" == "--print" ]]; then
+    printf '%s\n' "$TARGET_HOST"
+    exit 0
+fi
+
+FORCE=0
+[[ "${1:-}" == "--force" ]] && FORCE=1
+
+if [[ "$FORCE" -eq 0 && -f "$STAMP" ]]; then
+    exit 0
+fi
+
+CUR_HOST=""
+if [[ -r /etc/hostname ]]; then
+    CUR_HOST="$(tr '[:upper:]' '[:lower:]' < /etc/hostname 2>/dev/null | tr -d '[:space:]')"
+fi
+if [[ -z "$CUR_HOST" ]]; then
+    CUR_HOST="$(hostname 2>/dev/null | tr '[:upper:]' '[:lower:]' | tr -d '[:space:]' || true)"
+fi
+
+IS_LIVE=0
+if [[ -d /etc/calamares || -d /run/overlay/rootfsbase ]]; then
+    IS_LIVE=1
+fi
+
+is_generic_hostname() {
+    case "${1:-}" in
+        ""|localhost|localhost.localdomain|install|linux|suse|suse-linux|opensuse|imagineos|imagineos-live)
+            return 0 ;;
+        *)
+            return 1 ;;
+    esac
+}
+
+if [[ "$FORCE" -eq 0 ]] && ! is_generic_hostname "$CUR_HOST"; then
+    # Respect user-chosen hostname
+    if [[ "$IS_LIVE" -eq 0 ]]; then
+        mkdir -p "$(dirname "$STAMP")"
+        printf '%s\n' "$CUR_HOST" > "$STAMP" 2>/dev/null || true
+    fi
+    exit 0
+fi
+
+printf '%s\n' "$TARGET_HOST" > /etc/hostname 2>/dev/null || true
+if command -v hostnamectl >/dev/null 2>&1 && [[ -d /run/systemd/system ]]; then
+    hostnamectl set-hostname "$TARGET_HOST" >/dev/null 2>&1 || hostname "$TARGET_HOST" 2>/dev/null || true
+else
+    hostname "$TARGET_HOST" 2>/dev/null || true
+fi
+
+# Ensure /etc/hosts resolves the hostname cleanly (prevents sudo / mDNS warnings)
+if [[ -w /etc/hosts ]]; then
+    if grep -qE '^127\.0\.1\.1[[:space:]]+' /etc/hosts 2>/dev/null; then
+        sed -i -E "s|^127\.0\.1\.1[[:space:]]+.*|127.0.1.1\t${TARGET_HOST}|" /etc/hosts 2>/dev/null || true
+    else
+        printf '127.0.1.1\t%s\n' "$TARGET_HOST" >> /etc/hosts 2>/dev/null || true
+    fi
+fi
+
+if [[ "$IS_LIVE" -eq 0 ]]; then
+    mkdir -p "$(dirname "$STAMP")"
+    printf '%s\n' "$TARGET_HOST" > "$STAMP" 2>/dev/null || true
+fi
+exit 0
+DEF_HOST_EOF
+chmod 0755 "${OVERLAY_DIR}/usr/sbin/imagineos-default-hostname.sh"
+
+cat <<'DEF_HOST_SVC_EOF' > "${OVERLAY_DIR}/etc/systemd/system/imagineos-default-hostname.service"
+[Unit]
+Description=ImagineOS Default Unique Hostname Setup (imagineos-<last4mac>)
+After=local-fs.target systemd-udev-settle.service
+Before=network-pre.target avahi-daemon.service
+Wants=systemd-udev-settle.service
+ConditionPathExists=!/var/lib/imagineos/hostname-initialized
+
+[Service]
+Type=oneshot
+ExecStart=/usr/sbin/imagineos-default-hostname.sh
+RemainAfterExit=yes
+
+[Install]
+WantedBy=multi-user.target
+DEF_HOST_SVC_EOF
+chmod 0644 "${OVERLAY_DIR}/etc/systemd/system/imagineos-default-hostname.service"
 
 # Enable Chameleon Taskbar Update & Security Notifier by default on ImagineOS desktops
 cat <<'CHAM_TRAY_AUTO_EOF' > "${OVERLAY_DIR}/etc/xdg/autostart/chameleon-tray.desktop"

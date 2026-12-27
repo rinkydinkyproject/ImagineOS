@@ -414,6 +414,7 @@ systemctl mask NetworkManager-wait-online.service 2>/dev/null || true
 systemctl disable cups.service 2>/dev/null || true
 systemctl enable cups.socket 2>/dev/null || true
 systemctl enable imagineos-boot-optimizer.service 2>/dev/null || true
+systemctl enable imagineos-default-hostname.service 2>/dev/null || true
 systemctl enable imagineos-repo-refresh.timer 2>/dev/null || true
 systemctl disable sshd.service 2>/dev/null || true
 if [[ "${IMAGINEOS_IMMUTABLE:-0}" == "1" ]]; then
