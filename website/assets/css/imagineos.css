@@ -332,6 +332,12 @@ input[type="button"] {
   border-bottom: none;
 }
 
+.liberapay-widget a.liberapay-btn,
+.liberapay-widget a.liberapay-btn:hover {
+  color: #1a171b !important;
+  border-bottom: none !important;
+}
+
 .edition-compare {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));

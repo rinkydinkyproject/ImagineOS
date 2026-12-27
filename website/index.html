@@ -8,7 +8,7 @@
 	<head>
 		<title>ImagineOS — Creation, Gaming &amp; Productivity Linux</title>
 		<meta charset="utf-8" />
-		<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https:; font-src 'self' data:; connect-src 'self' https://api.github.com; base-uri 'self'; object-src 'none'" />
+		<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline' https://liberapay.com; style-src 'self' 'unsafe-inline'; img-src 'self' data: https:; font-src 'self' data:; connect-src 'self' https://api.github.com https://abacus.jasoncameron.dev; base-uri 'self'; object-src 'none'" />
 		<meta name="referrer" content="strict-origin-when-cross-origin" />
 		<meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=no" />
 		<meta name="description" content="ImagineOS — Creation, Gaming & Productivity Linux built on openSUSE Tumbleweed-Slowroll and KDE Plasma 6." />
@@ -1124,7 +1124,7 @@ imos bench --compare     # Side-by-side % delta report</code></pre>
 							<a href="https://liberapay.com/rinkydinkyproject/donate" target="_blank" rel="noopener">
 								<img src="images/qr-liberapay.png" alt="Liberapay rinkydinkyproject QR Code" class="qr-code" />
 							</a>
-							<div class="liberapay-widget">
+							<div class="liberapay-widget" id="liberapay-widget">
 								<script src="https://liberapay.com/rinkydinkyproject/widgets/button.js"></script>
 								<noscript><a href="https://liberapay.com/rinkydinkyproject/donate"><img alt="Donate using Liberapay" src="https://liberapay.com/assets/widgets/donate.svg"></a></noscript>
 							</div>
@@ -1509,6 +1509,26 @@ imos bench --compare     # Side-by-side % delta report</code></pre>
 					else if (e.key === "ArrowLeft") show(cur - 1);
 					else if (e.key === "ArrowRight") show(cur + 1);
 				});
+			})();
+		</script>
+		<script>
+			/* Ensure Liberapay widget opens cleanly and falls back if a script blocker blocks liberapay.com */
+			(function () {
+				const wrap = document.getElementById("liberapay-widget");
+				if (!wrap) return;
+				const btn = wrap.querySelector("a.liberapay-btn");
+				if (btn) {
+					btn.setAttribute("target", "_blank");
+					btn.setAttribute("rel", "noopener");
+				} else {
+					const fallback = document.createElement("a");
+					fallback.href = "https://liberapay.com/rinkydinkyproject/donate";
+					fallback.target = "_blank";
+					fallback.rel = "noopener";
+					fallback.className = "button primary fit small";
+					fallback.textContent = "Donate via Liberapay";
+					wrap.appendChild(fallback);
+				}
 			})();
 		</script>
 	</body>
