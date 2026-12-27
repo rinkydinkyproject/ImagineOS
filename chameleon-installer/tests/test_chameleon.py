@@ -1689,6 +1689,72 @@ class TestChameleonUIHeadless(unittest.TestCase):
         self.assertEqual(len(pdlg._radios), 2)
         pdlg.close()
 
+    def test_single_instance_guard_and_tray_toasts(self):
+        import threading
+        import time
+        from chameleon.single_instance import SingleInstanceGuard
+        from chameleon.tray import ChameleonTrayController, build_desktop_toast_command
+
+        with tempfile.TemporaryDirectory() as tmp:
+            rt = Path(tmp) / "rt"
+            g1 = SingleInstanceGuard("chameleon-test", runtime_dir=rt)
+            self.assertTrue(g1.acquire())
+
+            received: list[list[str]] = []
+
+            def _poll_loop():
+                deadline = time.time() + 2.0
+                while time.time() < deadline and not received:
+                    g1.poll_once(lambda a: received.append(a))
+                    time.sleep(0.02)
+
+            t = threading.Thread(target=_poll_loop, daemon=True)
+            t.start()
+
+            # Second instance MUST be blocked and forward its args over Unix socket IPC
+            g2 = SingleInstanceGuard("chameleon-test", runtime_dir=rt)
+            self.assertFalse(g2.acquire(forward_args=["--updates", "--auto-update"]))
+            t.join(timeout=2.5)
+            self.assertEqual(received, [["--updates", "--auto-update"]])
+
+            # Releasing primary lock allows a restarted instance to acquire cleanly
+            g1.release()
+            g3 = SingleInstanceGuard("chameleon-test", runtime_dir=rt)
+            self.assertTrue(g3.acquire())
+            g3.release()
+
+        # Verify notify-send desktop toast command generation (with interactive actions & urgency)
+        cmd = build_desktop_toast_command(
+            title="Chameleon Installer — 3 Update(s) Available",
+            body="firefox, mesa, vlc",
+            urgency="critical",
+            timeout_ms=12000,
+            actions=[("updates", "Review & Update"), ("now", "Update All Now")],
+            notify_send_bin="/usr/bin/notify-send",
+            supports_actions=True,
+        )
+        self.assertIsNotNone(cmd)
+        self.assertIn("--wait", cmd)
+        self.assertIn("updates=Review & Update", cmd)
+        self.assertIn("now=Update All Now", cmd)
+        self.assertIn("critical", cmd)
+
+        # Verify headless tray toast scheduling (initial notify, suppress duplicate, remind after cooldown, manual always)
+        os.environ["QT_QPA_PLATFORM"] = "offscreen"
+        from PyQt6.QtWidgets import QApplication
+
+        app = QApplication.instance() or QApplication([])
+        ctrl = ChameleonTrayController(app)
+        now = 1_700_000_000.0
+        self.assertTrue(ctrl.should_send_update_toast(3, False, manual=False, now=now))
+        ctrl.last_notified_count = 3
+        ctrl.last_toast_ts = now
+        self.assertFalse(ctrl.should_send_update_toast(3, False, manual=False, now=now + 600))
+        self.assertTrue(ctrl.should_send_update_toast(4, False, manual=False, now=now + 600))
+        self.assertTrue(ctrl.should_send_update_toast(3, True, manual=False, now=now + 600))
+        self.assertTrue(ctrl.should_send_update_toast(3, False, manual=False, now=now + 5 * 3600))
+        self.assertTrue(ctrl.should_send_update_toast(0, False, manual=True, now=now + 60))
+
 
 if __name__ == "__main__":
     unittest.main()

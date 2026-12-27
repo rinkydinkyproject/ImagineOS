@@ -89,6 +89,7 @@ from .repo_catalog import (
     sync_nix_sources_to_registry,
 )
 from .self_update import SelfUpdateInfo, check_chameleon_self_update, perform_chameleon_self_update
+from .single_instance import SingleInstanceGuard
 from .shortcut_labels import (
     ShortcutCandidate,
     apply_shortcut_labels,
@@ -2523,6 +2524,7 @@ class ChameleonMainWindow(QMainWindow):
         self._pending_updates: list[UpdateItem] = []
         self._security_audit: SystemSecurityAudit | None = None
         self._installed_cache: tuple[list[AppItem], list[AppItem], list[AppItem]] = ([], [], [])
+        self._instance_guard: SingleInstanceGuard | None = None
 
         self.setWindowTitle(f"{__app_name__} — Unified App Store & Updater")
         self.setWindowIcon(find_app_icon())
@@ -5478,10 +5480,58 @@ class ChameleonMainWindow(QMainWindow):
     def _restart_chameleon(self):
         exe = shutil.which("chameleon-installer") or sys.argv[0]
         try:
+            # Release single-instance lock before spawning replacement so the new process acquires it cleanly
+            if self._instance_guard is not None:
+                self._instance_guard.release()
             subprocess.Popen([exe], start_new_session=True)
             QApplication.quit()
         except Exception as exc:
             QMessageBox.information(self, __app_name__, f"Please close and reopen Chameleon Installer ({exc}).")
+
+    def handle_external_activation(self, args: list[str]):
+        """Handle a second launch attempt by raising this window and dispatching its CLI args."""
+        if self.isMinimized():
+            self.showNormal()
+        self.show()
+        self.raise_()
+        self.activateWindow()
+
+        if "--updates" in args:
+            self._open_nav("updates")
+        elif "--installed" in args:
+            self._open_nav("installed")
+        elif "--sources" in args:
+            self._open_nav("sources")
+        elif "--security" in args:
+            self._open_nav("security")
+        elif "--settings" in args:
+            self._open_nav("settings")
+
+        if "--auto-update" in args:
+            QTimer.singleShot(300, self._prompt_update_all)
+        elif "--self-update" in args:
+            QTimer.singleShot(300, lambda: self._apply_updates("self_update"))
+
+        if "--search" in args:
+            idx = args.index("--search")
+            if idx + 1 < len(args):
+                self.search_input.setText(args[idx + 1])
+                self._run_search()
+        else:
+            for pos in args:
+                if pos.startswith("-"):
+                    continue
+                if pos.startswith(("appstream://", "snap://")):
+                    q = pos.split("://", 1)[1].strip("/").split("/")[-1]
+                    if q:
+                        self.search_input.setText(q)
+                        self._run_search()
+                    break
+                if pos.lower().endswith(".appimage") and Path(pos).is_file():
+                    self._append_log(f"[*] Opened AppImage via Default Package Manager: {pos}")
+                    break
+
+        self._set_status("Chameleon Installer is already running — focused existing window.")
 
     # ------------------------------------------------------------------
     # Installed ("My Apps") & AppImage Adopt / Scan
@@ -6147,6 +6197,14 @@ def main(argv: list[str] | None = None) -> int:
         print(f"[{'+' if ok else '!'}] {msg}")
         return 0 if ok else 1
 
+    # Enforce single GUI instance per user session (focuses existing window & forwards CLI args)
+    instance_guard: SingleInstanceGuard | None = None
+    if os.environ.get("CHAMELEON_ALLOW_MULTIPLE") != "1":
+        instance_guard = SingleInstanceGuard("chameleon-installer")
+        if not instance_guard.acquire(forward_args=args):
+            print("[*] Chameleon Installer is already running — focusing existing window.")
+            return 0
+
     app = QApplication(sys.argv)
     app.setApplicationName(__app_name__)
     app.setDesktopFileName("chameleon-installer")
@@ -6185,6 +6243,10 @@ def main(argv: list[str] | None = None) -> int:
         initial_tab = 4
 
     win = ChameleonMainWindow(initial_tab=initial_tab)
+    if instance_guard is not None:
+        win._instance_guard = instance_guard
+        instance_guard.start_qt_listener(win.handle_external_activation, parent=win)
+        app.aboutToQuit.connect(instance_guard.release)
     if "--auto-update" in args:
         QTimer.singleShot(800, win._prompt_update_all)
     if "--search" in args:
