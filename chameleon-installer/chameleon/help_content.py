@@ -55,7 +55,9 @@ HELP_SECTIONS: list[tuple[str, str]] = [
         "• Fedora / Nobara / Bazzite / RHEL: Native DNF / rpm-ostree (+ RPM Fusion) + COPR.\n"
         "• Gentoo: Native Portage (emerge --getbinpkg=y) + GURU community overlay.\n"
         "• Slackware: Native slackpkg / removepkg + SlackBuilds.org (sboinstall / sbopkg).\n"
-        "• Universal (All Distros): Flatpak (system & user remotes) + AppImages.",
+        "• NixOS: Native Nixpkgs (`nix profile` + Flakes + `nixos-rebuild`) alongside Flatpak & AppImages.\n"
+        "• Universal (All Distros): Flatpak (labeled FPAK), AppImages (labeled AIMG), plus optional "
+        "1-click Cross-Distro Nix Setup (labeled NIX on non-NixOS systems).",
     ),
     (
         "6. Themes, CLI & Chameleon-TUI Shortcuts",
@@ -98,6 +100,11 @@ def get_active_distro_help_tip() -> str:
         "slackware": (
             f"Detected: {d['pretty_name']} (slackpkg + SlackBuilds SBo). "
             "Checks SBo REQUIRES trees automatically and builds missing dependencies via sboinstall/sbopkg."
+        ),
+        "nixos": (
+            f"Detected: {d['pretty_name']} (NixOS · Nixpkgs + Flakes). "
+            "Installs reproducible user apps via `nix profile install nixpkgs#<pkg>`, upgrades profiles "
+            "or triggers `nixos-rebuild`, and keeps Flatpak (FPAK) & AppImage (AIMG) shortcuts clearly labeled."
         ),
     }
     return tips.get(fam, tips["opensuse"])

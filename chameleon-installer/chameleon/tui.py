@@ -41,6 +41,12 @@ from .help_content import HELP_SECTIONS, get_active_distro_help_tip
 from .models import AppItem, get_distro_info, get_edition_summary, load_config, save_config
 from .security_cve import fetch_security_report, scan_installed_security_advisories
 from .self_update import check_chameleon_self_update, perform_chameleon_self_update
+from .shortcut_labels import (
+    apply_shortcut_labels,
+    prune_orphaned_flatpak_overrides,
+    restore_shortcut_labels,
+    scan_shortcuts_for_labeling,
+)
 
 # Color pair IDs
 C_PURPLE_HDR = 1
@@ -505,7 +511,7 @@ class ChameleonTUI:
         # Status + Keybar
         _safe_addstr(self.stdscr, h - 2, 0, " " * (w - 1), curses.color_pair(C_PURPLE_HDR))
         _safe_addstr(self.stdscr, h - 2, 1, self.status, curses.color_pair(C_PURPLE_HDR))
-        keys = " [1-7] Tabs  [/] Search  [Enter] Details/CVEs  [i] Install  [u] Update  [U] Self-Update  [a] Discover  [x] Clean  [q] Quit "
+        keys = " [1-7] Tabs  [/] Search  [Enter] Details  [i] Install  [u] Update  [U] Self-Update  [L] Label FPAK/AIMG/NIX  [q] Quit "
         _safe_addstr(self.stdscr, h - 1, 0, keys, curses.color_pair(C_PURPLE_TXT))
         self.stdscr.refresh()
 
@@ -579,6 +585,31 @@ class ChameleonTUI:
                 self._run_in_console("Chameleon Installer & TUI Self-Update", _tui_self_update)
             elif ch == ord("i") and self.tab in (1, 2, 4) and 0 <= self.sel < len(self.items):
                 self._install_with_yast_resolver(self.items[self.sel])
+            elif ch in (ord("L"), ord("l")):
+                def _tui_label_shortcuts():
+                    prune_orphaned_flatpak_overrides()
+                    cands = scan_shortcuts_for_labeling(cfg=self.cfg)
+                    if not cands:
+                        print("[+] All detected Flatpak & AppImage shortcuts are already labeled (FPAK / AIMG).")
+                        ans = input("Restore all previously labeled shortcuts back to original names? [y/N]: ").strip().lower()
+                        if ans in ("y", "yes"):
+                            res = restore_shortcut_labels(log_cb=print)
+                            print(f"[+] Restored {res['restored']} shortcut(s).")
+                        return
+                    print(f"[*] Found {len(cands)} unlabeled Flatpak / AppImage shortcut(s):")
+                    for c in cands:
+                        print(f"  [{c.kind.upper():8s}] {c.current_name}  ->  {c.new_name}  ({c.location}: {c.target_path.name})")
+                    ans = input(f"\nRelabel all {len(cands)} shortcut(s) with FPAK / AIMG? [y/N/r=restore]: ").strip().lower()
+                    if ans in ("y", "yes"):
+                        res = apply_shortcut_labels(cands, cfg=self.cfg, log_cb=print)
+                        print(f"[+] Labeled {res['updated']} shortcut(s) ({res['errors']} error(s)).")
+                    elif ans == "r":
+                        res = restore_shortcut_labels(log_cb=print)
+                        print(f"[+] Restored {res['restored']} shortcut(s).")
+                    else:
+                        print("Cancelled — no shortcuts were modified.")
+
+                self._run_in_console("Label Flatpak (FPAK) & AppImage (AIMG) Shortcuts", _tui_label_shortcuts)
             elif ch == ord("a"):
                 self._run_in_console(
                     "Auto-Discovering System AppImages & Upstream Repos",
@@ -637,7 +668,31 @@ def main(argv: list[str] | None = None) -> int:
     args = argv if argv is not None else sys.argv[1:]
     if "--help" in args or "-h" in args:
         print(f"Chameleon-TUI v{__version__} — ImagineOS Unified Terminal App Store & Updater")
-        print("Usage: chameleon-tui [--check-self-update] [--self-update [--force]] [--security-audit] [--check-deps <pkg>] [--cve <pkg> [version]] [--cleanup-appimages [--apply]] [--help]")
+        print("Usage: chameleon-tui [--setup-nix [--official]] [--label-shortcuts [--apply|--restore]] [--check-self-update] [--self-update [--force]] [--security-audit] [--check-deps <pkg>] [--cve <pkg> [version]] [--cleanup-appimages [--apply]] [--help]")
+        return 0
+    if "--setup-nix" in args:
+        method = "official" if "--official" in args else "determinate"
+        ok, msg, _ = apply_selected_updates("nix_setup", target_ref=method, log_cb=print)
+        print(f"[{'+' if ok else '!'}] {msg}")
+        return 0 if ok else 1
+    if "--label-shortcuts" in args:
+        if "--restore" in args:
+            res = restore_shortcut_labels(log_cb=print)
+            print(f"[+] Restored {res['restored']} shortcut(s) back to original names.")
+            return 0
+        prune_orphaned_flatpak_overrides()
+        cands = scan_shortcuts_for_labeling()
+        if not cands:
+            print("[+] All detected Flatpak & AppImage shortcuts are already labeled (FPAK / AIMG).")
+            return 0
+        print(f"[*] Found {len(cands)} unlabeled Flatpak/AppImage shortcut(s):")
+        for c in cands:
+            print(f"  [{c.kind.upper():8s}] {c.current_name} -> {c.new_name}  ({c.location}: {c.target_path.name})")
+        if "--apply" in args:
+            res = apply_shortcut_labels(cands, log_cb=print)
+            print(f"[+] Labeled {res['updated']} shortcut(s) ({res['errors']} error(s)).")
+        else:
+            print("\nDry-run preview only. Re-run with '--label-shortcuts --apply' to relabel with your permission (or '--restore' to undo).")
         return 0
     if "--check-self-update" in args:
         info = check_chameleon_self_update(force=True)

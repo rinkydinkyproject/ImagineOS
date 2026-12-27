@@ -966,6 +966,200 @@ class TestChameleonUIHeadless(unittest.TestCase):
         self.assertIn("0.8.3-BETA-20261226", win.btn_self_upd_sb.text())
         win.close()
 
+    def test_shortcut_labels_fpak_aimg_apply_restore_and_dialog(self):
+        from chameleon import shortcut_labels as sl
+
+        # 1. Suffix formatting is idempotent and never double-tags
+        self.assertEqual(sl.format_labeled_name("OBS Studio", "flatpak"), "OBS Studio FPAK")
+        self.assertEqual(sl.format_labeled_name("OBS Studio FPAK", "flatpak"), "OBS Studio FPAK")
+        self.assertEqual(sl.format_labeled_name("OBS Studio (Flatpak)", "flatpak"), "OBS Studio FPAK")
+        self.assertEqual(sl.format_labeled_name("ArtCraft Launcher", "appimage"), "ArtCraft Launcher AIMG")
+        self.assertEqual(sl.format_labeled_name("ArtCraft Launcher AIMG", "appimage"), "ArtCraft Launcher AIMG")
+
+        # 2. Rewrite preserves [Desktop Action ...] sections & labels localized Name[xx]=
+        sample_fp = (
+            "[Desktop Entry]\n"
+            "Type=Application\n"
+            "Name=OBS Studio\n"
+            "Name[fr]=OBS Studio\n"
+            "Exec=/usr/bin/flatpak run com.obsproject.Studio\n"
+            "X-Flatpak=com.obsproject.Studio\n"
+            "\n"
+            "[Desktop Action NewScene]\n"
+            "Name=New Scene\n"
+            "Exec=/usr/bin/flatpak run com.obsproject.Studio --scene\n"
+        )
+        sample_ai = (
+            "[Desktop Entry]\n"
+            "Type=Application\n"
+            "Name=Obsidian\n"
+            'Exec="/home/user/Applications/Obsidian.AppImage" %U\n'
+            "Icon=obsidian\n"
+        )
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            fp_export = root / "flatpak_exports"
+            user_apps = root / "user_apps"
+            desk_dir = root / "Desktop"
+            sys_apps = root / "sys_apps"
+            for d in (fp_export, user_apps, desk_dir, sys_apps):
+                d.mkdir(parents=True)
+
+            (fp_export / "com.obsproject.Studio.desktop").write_text(sample_fp, encoding="utf-8")
+            (user_apps / "gearlever_obsidian.desktop").write_text(sample_ai, encoding="utf-8")
+            (desk_dir / "Obsidian.desktop").write_text(sample_ai, encoding="utf-8")
+
+            cands = sl.scan_shortcuts_for_labeling(
+                user_apps_dir=user_apps,
+                desktop_dir=desk_dir,
+                flatpak_export_dirs=[fp_export],
+                system_apps_dir=sys_apps,
+            )
+            self.assertEqual(len(cands), 3)
+            kinds = {(c.kind, c.location, c.new_name) for c in cands}
+            self.assertIn(("flatpak", "App Menu", "OBS Studio FPAK"), kinds)
+            self.assertIn(("appimage", "App Menu", "Obsidian AIMG"), kinds)
+            self.assertIn(("appimage", "Desktop", "Obsidian AIMG"), kinds)
+
+            # Apply labels -> creates user XDG override for system Flatpak & edits AppImages in place
+            res = sl.apply_shortcut_labels(cands, user_apps_dir=user_apps)
+            self.assertEqual(res["updated"], 3)
+            self.assertEqual(res["errors"], 0)
+
+            fp_override = (user_apps / "com.obsproject.Studio.desktop").read_text(encoding="utf-8")
+            self.assertIn("Name=OBS Studio FPAK\n", fp_override)
+            self.assertIn("Name[fr]=OBS Studio FPAK\n", fp_override)
+            self.assertIn("Name=New Scene\n", fp_override)  # Desktop Action untouched!
+            self.assertIn("X-Chameleon-Shortcut-Tagged=FPAK\n", fp_override)
+            # Upstream flatpak export file itself was NEVER modified (no root needed!)
+            self.assertIn("Name=OBS Studio\n", (fp_export / "com.obsproject.Studio.desktop").read_text(encoding="utf-8"))
+
+            ai_txt = (user_apps / "gearlever_obsidian.desktop").read_text(encoding="utf-8")
+            self.assertIn("Name=Obsidian AIMG\n", ai_txt)
+            self.assertIn("X-Chameleon-Orig-Name=Obsidian\n", ai_txt)
+
+            # Re-scanning finds 0 unlabeled shortcuts (100% idempotent!)
+            again = sl.scan_shortcuts_for_labeling(
+                user_apps_dir=user_apps,
+                desktop_dir=desk_dir,
+                flatpak_export_dirs=[fp_export],
+                system_apps_dir=sys_apps,
+            )
+            self.assertEqual(again, [])
+
+            # Headless Qt6 ShortcutLabelDialog renders candidate table cleanly
+            os.environ["QT_QPA_PLATFORM"] = "offscreen"
+            from PyQt6.QtWidgets import QApplication
+            from chameleon.ui import ShortcutLabelDialog
+
+            _app = QApplication.instance() or QApplication([])
+            dlg = ShortcutLabelDialog(cands)
+            self.assertEqual(dlg.tbl.rowCount(), 3)
+            self.assertEqual(dlg.tbl.item(0, 3).text(), "OBS Studio FPAK")
+            dlg.close()
+
+            # Restore reverts AppImages in-place and deletes Flatpak override cleanly!
+            rest = sl.restore_shortcut_labels(
+                user_apps_dir=user_apps,
+                desktop_dir=desk_dir,
+                flatpak_export_dirs=[fp_export],
+                system_apps_dir=sys_apps,
+            )
+            self.assertEqual(rest["restored"], 3)
+            self.assertEqual(rest["removed_overrides"], 1)
+            self.assertFalse((user_apps / "com.obsproject.Studio.desktop").exists())
+            self.assertIn("Name=Obsidian\n", (user_apps / "gearlever_obsidian.desktop").read_text(encoding="utf-8"))
+            self.assertNotIn("X-Chameleon-Shortcut-Tagged", (user_apps / "gearlever_obsidian.desktop").read_text(encoding="utf-8"))
+
+    def test_nixos_backend_and_non_nixos_nix_shortcut_labeling(self):
+        from chameleon import nix_backend as nb
+        from chameleon import self_update as su
+        from chameleon import shortcut_labels as sl
+
+        # 1. Online Nixpkgs search parsing
+        fake_hits = [
+            {
+                "package_attr_name": "blender",
+                "package_pname": "blender",
+                "package_pversion": "4.3.2",
+                "package_description": "3D Creation/Animation/Publishing System",
+                "package_homepage": ["https://www.blender.org"],
+                "package_license_set": ["GPL-3.0-or-later"],
+                "package_maintainers_set": ["NixOS Maintainer"],
+            }
+        ]
+        items = nb.search_nix("blender", online_override=fake_hits)
+        self.assertEqual(len(items), 1)
+        self.assertEqual(items[0].source_type, "nix")
+        self.assertEqual(items[0].install_ref, "blender")
+        self.assertEqual(items[0].version, "4.3.2")
+
+        # 2. Cross-distro Nix setup command builders
+        det_cmd = " ".join(nb.build_nix_setup_command("determinate"))
+        off_cmd = " ".join(nb.build_nix_setup_command("official"))
+        self.assertIn("install.determinate.systems/nix", det_cmd)
+        self.assertIn("nixos.org/nix/install", off_cmd)
+
+        # 3. NixOS self-update selects NixOS flake bundle
+        fake_assets = [
+            {"name": "chameleon-installer-nixos-flake-0.9.0-BETA-20261226.tar.gz", "url": "https://example.invalid/flake.tar.gz"},
+            {"name": "chameleon-installer-0.9.0_beta20261226.tar.gz", "url": "https://example.invalid/src.tar.gz"},
+            {"name": "SHA256SUMS.txt", "url": "https://example.invalid/SHA256SUMS.txt"},
+        ]
+        a, kind, _ = su.select_release_asset_for_distro(fake_assets, "nixos")
+        self.assertEqual(kind, "nixos_flake")
+        self.assertIn("nixos-flake", a["name"])
+
+        # 4. Non-NixOS appends 'NIX' to Nix shortcuts; native NixOS does NOT!
+        sample_nix = (
+            "[Desktop Entry]\n"
+            "Type=Application\n"
+            "Name=Blender\n"
+            "Exec=/nix/store/abc123-blender-4.3.2/bin/blender %f\n"
+            "Icon=blender\n"
+        )
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            nix_exp = root / "nix_apps"
+            user_apps = root / "user_apps"
+            nix_exp.mkdir()
+            user_apps.mkdir()
+            (nix_exp / "blender.desktop").write_text(sample_nix, encoding="utf-8")
+
+            # On native NixOS -> Nix apps are native, MUST NOT be labeled 'NIX'
+            cands_nixos = sl.scan_shortcuts_for_labeling(
+                user_apps_dir=user_apps,
+                desktop_dir=root / "no_desk",
+                flatpak_export_dirs=[],
+                nix_export_dirs=[nix_exp],
+                system_apps_dir=root / "no_sys",
+                is_nixos_override=True,
+            )
+            self.assertEqual(cands_nixos, [])
+
+            # On non-NixOS (ImagineOS, Arch, Debian, Fedora, etc.) -> MUST label 'Blender NIX'!
+            labeled = sl.label_installed_nix_apps(
+                user_apps_dir=user_apps,
+                nix_export_dirs=[nix_exp],
+                is_nixos_override=False,
+            )
+            self.assertEqual(labeled, 1)
+            ov = (user_apps / "blender.desktop").read_text(encoding="utf-8")
+            self.assertIn("Name=Blender NIX\n", ov)
+            self.assertIn("X-Chameleon-Shortcut-Tagged=NIX\n", ov)
+            self.assertIn("X-Chameleon-Orig-Name=Blender\n", ov)
+
+            # Pruning after Nix uninstall removes the orphaned NIX override
+            (nix_exp / "blender.desktop").unlink()
+            pruned = sl.prune_orphaned_shortcut_overrides(
+                user_apps_dir=user_apps,
+                flatpak_export_dirs=[],
+                nix_export_dirs=[nix_exp],
+                system_apps_dir=root / "no_sys",
+            )
+            self.assertEqual(pruned, 1)
+            self.assertFalse((user_apps / "blender.desktop").exists())
+
 
 if __name__ == "__main__":
     unittest.main()

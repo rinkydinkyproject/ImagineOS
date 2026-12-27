@@ -7,8 +7,9 @@ from pathlib import Path
 os.environ.setdefault("QT_LOGGING_RULES", "qt.qpa.services=false")
 
 for candidate in (
-    Path("/usr/lib/chameleon-installer"),
+    Path(__file__).resolve().parent.parent / "lib" / "chameleon-installer",
     Path(__file__).resolve().parent.parent,
+    Path("/usr/lib/chameleon-installer"),
 ):
     if (candidate / "chameleon" / "ui.py").is_file():
         sys.path.insert(0, str(candidate))

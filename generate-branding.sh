@@ -601,7 +601,7 @@ chmod +x "${OVERLAY_DIR}/usr/bin/imagineos-bazaar"
 cat <<'BAZAAR_DESK_EOF' > "${OVERLAY_DIR}/usr/share/applications/io.github.kolunmi.Bazaar.desktop"
 [Desktop Entry]
 Type=Application
-Name=Bazaar
+Name=Bazaar FPAK
 GenericName=App Store
 Comment=Discover and install Flatpak apps
 Exec=/usr/bin/imagineos-bazaar
@@ -609,6 +609,8 @@ Icon=io.github.kolunmi.Bazaar
 Terminal=false
 Categories=System;PackageManager;
 StartupNotify=true
+X-Chameleon-Shortcut-Tagged=FPAK
+X-Chameleon-Orig-Name=Bazaar
 BAZAAR_DESK_EOF
 
 # ProtonUp-Qt smart launcher & official icon (launches system/user Flatpak immediately, or installs cleanly if clicked early)
@@ -640,7 +642,7 @@ chmod +x "${OVERLAY_DIR}/usr/bin/imagineos-protonup-qt"
 cat <<'PUPGUI_DESK_EOF' > "${OVERLAY_DIR}/usr/share/applications/net.davidotek.pupgui2.desktop"
 [Desktop Entry]
 Type=Application
-Name=ProtonUp-Qt
+Name=ProtonUp-Qt FPAK
 GenericName=Compatibility Tool Manager
 Comment=Install and manage Proton-GE and Wine-GE for Steam and Lutris
 Exec=/usr/bin/imagineos-protonup-qt
@@ -648,6 +650,8 @@ Icon=net.davidotek.pupgui2
 Terminal=false
 Categories=Game;Utility;
 StartupNotify=true
+X-Chameleon-Shortcut-Tagged=FPAK
+X-Chameleon-Orig-Name=ProtonUp-Qt
 PUPGUI_DESK_EOF
 
 # Aerion lightweight email client smart launcher & official icon (default mailto handler; background service pre-installs Flatpak)
@@ -678,7 +682,7 @@ chmod +x "${OVERLAY_DIR}/usr/bin/imagineos-aerion"
 cat <<'AERION_DESK_EOF' > "${OVERLAY_DIR}/usr/share/applications/io.github.hkdb.Aerion.desktop"
 [Desktop Entry]
 Type=Application
-Name=Aerion
+Name=Aerion FPAK
 GenericName=Email
 Comment=A modern, lightweight open-source email client
 Keywords=Mail;E-mail;email;IMAP;SMTP;CardDAV;
@@ -689,6 +693,8 @@ Categories=Network;Email;
 MimeType=x-scheme-handler/mailto;
 StartupNotify=true
 StartupWMClass=Aerion
+X-Chameleon-Shortcut-Tagged=FPAK
+X-Chameleon-Orig-Name=Aerion
 AERION_DESK_EOF
 
 
@@ -3197,7 +3203,7 @@ chmod +x "${OVERLAY_DIR}/usr/bin/imagineos-artcraft"
 cat <<'ARTCRAFT_DESK_EOF' > "${OVERLAY_DIR}/usr/share/applications/artcraft-launcher.desktop"
 [Desktop Entry]
 Type=Application
-Name=ArtCraft Launcher
+Name=ArtCraft Launcher AIMG
 GenericName=Craft App Suite Manager
 Comment=Launch and manage the ArtCraft creative application suite (AppImage)
 Exec=/usr/bin/imagineos-artcraft %U
@@ -3206,6 +3212,8 @@ Terminal=false
 StartupWMClass=ai.storyteller.artcraft-launcher
 Categories=Graphics;Utility;
 StartupNotify=true
+X-Chameleon-Shortcut-Tagged=AIMG
+X-Chameleon-Orig-Name=ArtCraft Launcher
 ARTCRAFT_DESK_EOF
 
 # AppImagePool AppImage Store smart launcher & icon (pinned to taskbar/panel!)
@@ -3238,7 +3246,7 @@ chmod +x "${OVERLAY_DIR}/usr/bin/imagineos-appimagepool"
 cat <<'AIP_DESK_EOF' > "${OVERLAY_DIR}/usr/share/applications/io.github.prateekmedia.appimagepool.desktop"
 [Desktop Entry]
 Type=Application
-Name=AppImagePool
+Name=AppImagePool FPAK
 GenericName=AppImage Store
 Comment=Browse, download, and manage AppImage applications
 Exec=/usr/bin/imagineos-appimagepool
@@ -3246,6 +3254,8 @@ Icon=io.github.prateekmedia.appimagepool
 Terminal=false
 Categories=System;PackageManager;
 StartupNotify=true
+X-Chameleon-Shortcut-Tagged=FPAK
+X-Chameleon-Orig-Name=AppImagePool
 AIP_DESK_EOF
 
 # AM-GUI (Application Menu ONLY — not pinned to taskbar/panel)
@@ -3569,19 +3579,7 @@ chmod +x "${OVERLAY_DIR}/usr/bin/imagineos-am-gui"
 cat <<'AMGUI_DESK_EOF' > "${OVERLAY_DIR}/usr/share/applications/am-gui.desktop"
 [Desktop Entry]
 Type=Application
-Name=AM-GUI
-GenericName=AppMan Package Manager
-Comment=Graphical frontend for AppMan portable AppImage database
-Exec=/usr/bin/imagineos-am-gui %U
-Icon=am-gui
-Terminal=false
-StartupWMClass=am-gui
-Categories=System;PackageManager;
-StartupNotify=true
-AMGUI_DESK_EOF' > "${OVERLAY_DIR}/usr/share/applications/am-gui.desktop"
-[Desktop Entry]
-Type=Application
-Name=AM-GUI
+Name=AM-GUI AIMG
 GenericName=AM / AppMan Package Manager
 Comment=Graphical frontend for AM & AppMan portable AppImage database
 Exec=/usr/bin/imagineos-am-gui %U
@@ -3590,6 +3588,8 @@ Terminal=false
 StartupWMClass=am-gui
 Categories=System;PackageManager;
 StartupNotify=true
+X-Chameleon-Shortcut-Tagged=AIMG
+X-Chameleon-Orig-Name=AM-GUI
 AMGUI_DESK_EOF
 
 # Cockpit Web Console Branding (ImagineOS Purple + Dark Mode) & Helium Progressive Web App Launcher
@@ -9657,16 +9657,20 @@ def download_file(url: str, dest: Path) -> str:
 def write_desktop_entry(slug: str, display_name: str, app_path: Path) -> Path:
     DESK_DIR.mkdir(parents=True, exist_ok=True)
     desk = DESK_DIR / f"imos-appimage-{slug}.desktop"
+    clean_orig = re.sub(r"\s*(?:\(AppImage\)|\[AppImage\]|\(AIMG\)|\[AIMG\]|AIMG)\s*$", "", display_name.strip(), flags=re.IGNORECASE).strip() or display_name.strip()
+    shown_name = f"{clean_orig} AIMG"
     desk.write_text(
         "[Desktop Entry]\n"
         "Type=Application\n"
-        f"Name={display_name}\n"
+        f"Name={shown_name}\n"
         f"Comment=AppImage managed by ImagineOS (imos)\n"
         f'Exec="{app_path}" %U\n'
         "Icon=application-x-executable\n"
         "Terminal=false\n"
         "Categories=Utility;Application;\n"
-        "StartupNotify=true\n",
+        "StartupNotify=true\n"
+        "X-Chameleon-Shortcut-Tagged=AIMG\n"
+        f"X-Chameleon-Orig-Name={clean_orig}\n",
         encoding="utf-8",
     )
     if shutil.which("update-desktop-database"):
@@ -10404,6 +10408,17 @@ case "$CMD" in
         fi
         ;;
 
+    label-shortcuts)
+        if command -v chameleon-tui >/dev/null 2>&1; then
+            exec chameleon-tui --label-shortcuts "$@"
+        elif command -v chameleon-installer >/dev/null 2>&1; then
+            exec chameleon-installer --label-shortcuts "$@"
+        else
+            echo -e "${RED}[!] Chameleon Installer is not installed. Install imagineos-chameleon first.${RESET}" >&2
+            exit 1
+        fi
+        ;;
+
     search|se)
         if [[ $# -eq 0 ]]; then
             echo -e "${RED}[!] Usage: imos search <query>${RESET}" >&2
@@ -10461,6 +10476,7 @@ case "$CMD" in
         echo -e "  ${CYAN}imos install <pkg|url>${RESET}  Install RPM (atomic overlay on Immutable), Flatpak, or AppImage"
         echo -e "  ${CYAN}imos remove <pkg>${RESET}       Remove RPM or Flatpak cleanly"
         echo -e "  ${CYAN}imos changelog${RESET}          View ImagineOS release notes & changelog (text-only)"
+        echo -e "  ${CYAN}imos label-shortcuts${RESET}    Preview / apply FPAK & AIMG labels to Flatpak & AppImage shortcuts"
         echo -e "  ${CYAN}imos sched [mode]${RESET}       Inspect or switch live sched_ext CPU scheduler"
         echo -e "  ${CYAN}imos bench [--quick]${RESET}    Run kernel/system benchmark suite"
         if is_immutable; then

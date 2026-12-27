@@ -70,7 +70,15 @@ from .appimage_engine import (
     set_appimage_source,
 )
 from .auth_session import AUTH_SESSION
+from .nix_backend import detect_nix_status
 from .self_update import SelfUpdateInfo, check_chameleon_self_update, perform_chameleon_self_update
+from .shortcut_labels import (
+    ShortcutCandidate,
+    apply_shortcut_labels,
+    prune_orphaned_flatpak_overrides,
+    restore_shortcut_labels,
+    scan_shortcuts_for_labeling,
+)
 from .backends import (
     CORE_PROTECTED_REPOS,
     add_repository,
@@ -822,6 +830,93 @@ class ApplyUpdatesWorker(QThread):
         except Exception as exc:
             self.log_line.emit(traceback.format_exc())
             self.finished_apply.emit(False, f"Update error: {exc}", False)
+
+
+class ShortcutLabelDialog(QDialog):
+    """Permission-gated retroactive Flatpak (FPAK), AppImage (AIMG) & Nix (NIX) shortcut relabeling dialog."""
+
+    def __init__(self, candidates: list[ShortcutCandidate], parent: QWidget | None = None):
+        super().__init__(parent)
+        self.candidates = list(candidates)
+        self.selected_candidates: list[ShortcutCandidate] = []
+        self.restore_requested = False
+        self.setWindowTitle("Label Flatpak (FPAK), AppImage (AIMG) & Nix (NIX) Shortcuts")
+        self.setMinimumSize(760, 500)
+
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(18, 16, 18, 16)
+        lay.setSpacing(10)
+
+        hdr = QLabel("Label Flatpak (FPAK), AppImage (AIMG) & Nix (NIX) Shortcuts")
+        hdr.setStyleSheet("font-size: 13.5pt; font-weight: 800; color: #f5f3ff;")
+        lay.addWidget(hdr)
+
+        desc = QLabel(
+            "Clearly distinguish Flatpak (ProgramName FPAK), AppImage (ProgramName AIMG), and cross-distro "
+            "Nix (ProgramName NIX on non-NixOS systems) launchers from native packages in your Application Menu "
+            "and Desktop. Uses XDG user overrides (~/.local/share/applications/) — needs NO root password, "
+            "survives updates, and can be restored anytime."
+        )
+        desc.setWordWrap(True)
+        desc.setStyleSheet("color: #cbd5e1; font-size: 9pt;")
+        lay.addWidget(desc)
+
+        self.tbl = QTableWidget(len(self.candidates), 5)
+        self.tbl.setHorizontalHeaderLabels(["Apply", "Type", "Current Name", "New Labeled Name", "Location"])
+        self.tbl.verticalHeader().setVisible(False)
+        self.tbl.setAlternatingRowColors(True)
+        self.tbl.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
+        hh = self.tbl.horizontalHeader()
+        hh.setSectionResizeMode(0, QHeaderView.ResizeMode.ResizeToContents)
+        hh.setSectionResizeMode(1, QHeaderView.ResizeMode.ResizeToContents)
+        hh.setSectionResizeMode(2, QHeaderView.ResizeMode.Stretch)
+        hh.setSectionResizeMode(3, QHeaderView.ResizeMode.Stretch)
+        hh.setSectionResizeMode(4, QHeaderView.ResizeMode.ResizeToContents)
+
+        self._checks: list[QCheckBox] = []
+        for idx, c in enumerate(self.candidates):
+            chk = QCheckBox()
+            chk.setChecked(True)
+            self._checks.append(chk)
+            self.tbl.setCellWidget(idx, 0, chk)
+            self.tbl.setCellWidget(idx, 1, make_source_pill("flatpak" if c.kind == "flatpak" else ("nix" if c.kind == "nix" else "appimage")))
+            self.tbl.setItem(idx, 2, QTableWidgetItem(c.current_name))
+            self.tbl.setItem(idx, 3, QTableWidgetItem(c.new_name))
+            self.tbl.setItem(idx, 4, QTableWidgetItem(c.location))
+        lay.addWidget(self.tbl, 1)
+
+        sel_row = QHBoxLayout()
+        btn_all = QPushButton("Select All")
+        btn_all.clicked.connect(lambda: [ch.setChecked(True) for ch in self._checks])
+        btn_none = QPushButton("Select None")
+        btn_none.clicked.connect(lambda: [ch.setChecked(False) for ch in self._checks])
+        btn_restore = QPushButton("Restore All Original Names")
+        btn_restore.setToolTip("Reverts all previously tagged FPAK / AIMG shortcuts back to their original names")
+        btn_restore.clicked.connect(self._on_restore)
+        sel_row.addWidget(btn_all)
+        sel_row.addWidget(btn_none)
+        sel_row.addStretch()
+        sel_row.addWidget(btn_restore)
+        lay.addLayout(sel_row)
+
+        btn_row = QHBoxLayout()
+        btn_row.addStretch()
+        btn_cancel = QPushButton("Cancel")
+        btn_cancel.clicked.connect(self.reject)
+        self.btn_apply = QPushButton(f"Apply Labels to {len(self.candidates)} Shortcut(s)")
+        self.btn_apply.setProperty("primary", "true")
+        self.btn_apply.clicked.connect(self._on_apply)
+        btn_row.addWidget(btn_cancel)
+        btn_row.addWidget(self.btn_apply)
+        lay.addLayout(btn_row)
+
+    def _on_apply(self):
+        self.selected_candidates = [c for c, ch in zip(self.candidates, self._checks) if ch.isChecked()]
+        self.accept()
+
+    def _on_restore(self):
+        self.restore_requested = True
+        self.accept()
 
 
 class UpdateAllDialog(QDialog):
@@ -2103,6 +2198,15 @@ class ChameleonMainWindow(QMainWindow):
         btn_clean_sb.clicked.connect(self._open_appimage_cleanup)
         scl.addWidget(btn_clean_sb)
 
+        self.btn_label_sb = QPushButton("🏷 Label FPAK / AIMG / NIX")
+        self.btn_label_sb.setToolTip(
+            "Scan existing Flatpak, AppImage & cross-distro Nix shortcuts and label them "
+            "'ProgramName FPAK' / 'ProgramName AIMG' / 'ProgramName NIX' (with your permission — reversible anytime)."
+        )
+        self.btn_label_sb.setStyleSheet("font-size: 8.4pt; padding: 5px 8px;")
+        self.btn_label_sb.clicked.connect(self._open_shortcut_labeler)
+        scl.addWidget(self.btn_label_sb)
+
         self.btn_self_upd_sb = QPushButton("↻ Check Chameleon Update")
         self.btn_self_upd_sb.setToolTip(
             f"Current version: v{__version__}\n"
@@ -3262,10 +3366,57 @@ class ChameleonMainWindow(QMainWindow):
         self.chk_web_shots.toggled.connect(self._save_prefs)
         pl.addWidget(self.chk_web_shots)
 
+        self.chk_label_shortcuts = QCheckBox(
+            "Automatically label newly installed Flatpaks (FPAK), AppImages (AIMG) & cross-distro Nix apps (NIX on non-NixOS)"
+        )
+        self.chk_label_shortcuts.setChecked(bool(self.cfg.get("label_shortcuts_enabled", True)))
+        self.chk_label_shortcuts.toggled.connect(self._save_prefs)
+        pl.addWidget(self.chk_label_shortcuts)
+
+        self.chk_nix_search = QCheckBox(
+            "Search Nixpkgs (Nix) packages alongside native repos (auto-enabled when Nix is installed)"
+        )
+        self.chk_nix_search.setChecked(bool(self.cfg.get("include_nix_search", True)))
+        self.chk_nix_search.toggled.connect(self._save_prefs)
+        pl.addWidget(self.chk_nix_search)
+
+        # Cross-Distro Nix Package Manager Status & 1-Click Setup Row
+        nix_st = detect_nix_status()
+        row_nix = QHBoxLayout()
+        nix_txt = (
+            f"❄ NixOS Native ({nix_st['version'] or 'Nixpkgs + Flakes active'})"
+            if nix_st["is_nixos"]
+            else (
+                f"❄ Nix Active ({nix_st['version'] or 'installed'}) — apps installed via Nix are auto-labeled 'NIX'"
+                if nix_st["installed"]
+                else "❄ Nix Package Manager not installed (optional: enables 100,000+ Nixpkgs apps on any Linux distro)"
+            )
+        )
+        self.lbl_nix_status = QLabel(nix_txt)
+        self.lbl_nix_status.setWordWrap(True)
+        self.lbl_nix_status.setStyleSheet("color: #93c5fd; font-size: 8.8pt; font-weight: 600; border: none; background: transparent;")
+        row_nix.addWidget(self.lbl_nix_status, 1)
+        if not nix_st["is_nixos"] and not nix_st["installed"]:
+            self.btn_setup_nix = QPushButton("❄ Set Up Nix (Cross-Distro)…")
+            self.btn_setup_nix.setToolTip(
+                "Installs Nix with Flakes & SELinux support (Determinate Nix Installer, includes clean /nix/nix-installer uninstall)."
+            )
+            self.btn_setup_nix.clicked.connect(self._prompt_setup_nix)
+            row_nix.addWidget(self.btn_setup_nix)
+        pl.addLayout(row_nix)
+
         row_btns = QHBoxLayout()
         btn_ref_cat = QPushButton("Refresh AppImage Catalog Cache")
         btn_ref_cat.clicked.connect(self._refresh_appimage_catalogs)
         row_btns.addWidget(btn_ref_cat)
+
+        btn_relabel = QPushButton("🏷 Relabel Existing FPAK / AIMG / NIX…")
+        btn_relabel.clicked.connect(self._open_shortcut_labeler)
+        row_btns.addWidget(btn_relabel)
+
+        btn_restore_lbl = QPushButton("Restore Original Labels")
+        btn_restore_lbl.clicked.connect(self._restore_shortcut_labels_action)
+        row_btns.addWidget(btn_restore_lbl)
 
         comm_short = self.distro["community_label"].split(" · ")[0]
         self.btn_reset_opi = QPushButton(f"Reset {comm_short} Disclaimer Warning")
@@ -3759,7 +3910,63 @@ class ChameleonMainWindow(QMainWindow):
         self.cfg["include_am_catalog"] = self.chk_am.isChecked()
         self.cfg["include_github_search"] = self.chk_gh.isChecked()
         self.cfg["fetch_web_screenshots"] = self.chk_web_shots.isChecked()
+        self.cfg["label_shortcuts_enabled"] = self.chk_label_shortcuts.isChecked()
+        self.cfg["include_nix_search"] = self.chk_nix_search.isChecked()
         save_config(self.cfg)
+
+    def _prompt_setup_nix(self):
+        ans = QMessageBox.question(
+            self,
+            "Set Up Cross-Distro Nix Package Manager",
+            "Install the Nix package manager on this Linux system?\n\n"
+            "• Uses the official Determinate Nix Installer (native SELinux, systemd & Flakes support)\n"
+            "• Gives access to 100,000+ reproducible Nixpkgs packages right inside Chameleon\n"
+            "• Automatically labels Nix desktop shortcuts as 'ProgramName NIX' on non-NixOS distros\n"
+            "• Cleanly reversible anytime via: /nix/nix-installer uninstall\n\n"
+            "Proceed with Nix setup?",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.Yes,
+        )
+        if ans == QMessageBox.StandardButton.Yes:
+            self._apply_updates("nix_setup", target_ref="determinate")
+
+    def _open_shortcut_labeler(self):
+        prune_orphaned_flatpak_overrides()
+        cands = scan_shortcuts_for_labeling(cfg=self.cfg)
+        if not cands:
+            ans = QMessageBox.question(
+                self,
+                "Flatpak & AppImage Shortcut Labels",
+                "All detected Flatpak & AppImage shortcuts are already labeled (FPAK / AIMG) — or none were found.\n\n"
+                "Would you like to restore all Chameleon-labeled shortcuts back to their original names?",
+                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                QMessageBox.StandardButton.No,
+            )
+            if ans == QMessageBox.StandardButton.Yes:
+                self._restore_shortcut_labels_action()
+            return
+        dlg = ShortcutLabelDialog(cands, parent=self)
+        if dlg.exec() != QDialog.DialogCode.Accepted:
+            self._set_status("Shortcut labeling cancelled — no shortcuts were modified.")
+            return
+        if dlg.restore_requested:
+            self._restore_shortcut_labels_action()
+            return
+        if not dlg.selected_candidates:
+            self._set_status("No shortcuts selected for labeling.")
+            return
+        res = apply_shortcut_labels(dlg.selected_candidates, cfg=self.cfg, log_cb=self._append_log)
+        msg = f"Labeled {res['updated']} Flatpak/AppImage shortcut(s) with FPAK / AIMG!"
+        if res["errors"]:
+            msg += f" ({res['errors']} skipped due to permissions/errors)"
+        self._set_status(msg)
+        QMessageBox.information(self, "Shortcuts Labeled", f"{msg}\n\nYour Application Menu cache has been refreshed.")
+
+    def _restore_shortcut_labels_action(self):
+        res = restore_shortcut_labels(log_cb=self._append_log)
+        msg = f"Restored {res['restored']} shortcut(s) back to their original names."
+        self._set_status(msg)
+        QMessageBox.information(self, "Shortcut Labels Restored", msg)
 
     def _ensure_community_acknowledged(self) -> bool:
         dis_key, _ = self._community_cfg_keys()
@@ -4835,7 +5042,31 @@ def main(argv: list[str] | None = None) -> int:
     args = argv if argv is not None else sys.argv[1:]
     if "--help" in args or "-h" in args:
         print(f"Chameleon Installer v{__version__} — Cross-Distro Unified App Store & System Updater")
-        print("Usage: chameleon-installer [--updates] [--installed] [--sources] [--search <query>] [--check-self-update] [--self-update [--force]]")
+        print("Usage: chameleon-installer [--updates] [--installed] [--sources] [--search <query>] [--setup-nix [--official]] [--label-shortcuts [--apply|--restore]] [--check-self-update] [--self-update [--force]]")
+        return 0
+    if "--setup-nix" in args:
+        method = "official" if "--official" in args else "determinate"
+        ok, msg, _ = apply_selected_updates("nix_setup", target_ref=method, log_cb=print)
+        print(f"[{'+' if ok else '!'}] {msg}")
+        return 0 if ok else 1
+    if "--label-shortcuts" in args:
+        if "--restore" in args:
+            res = restore_shortcut_labels(log_cb=print)
+            print(f"[+] Restored {res['restored']} shortcut(s) back to original names.")
+            return 0
+        prune_orphaned_flatpak_overrides()
+        cands = scan_shortcuts_for_labeling()
+        if not cands:
+            print("[+] All detected Flatpak & AppImage shortcuts are already labeled (FPAK / AIMG).")
+            return 0
+        print(f"[*] Found {len(cands)} unlabeled Flatpak/AppImage shortcut(s):")
+        for c in cands:
+            print(f"  [{c.kind.upper():8s}] {c.current_name} -> {c.new_name}  ({c.location}: {c.target_path.name})")
+        if "--apply" in args:
+            res = apply_shortcut_labels(cands, log_cb=print)
+            print(f"[+] Labeled {res['updated']} shortcut(s) ({res['errors']} error(s)).")
+        else:
+            print("\nDry-run preview only. Re-run with '--label-shortcuts --apply' to relabel with your permission (or '--restore' to undo).")
         return 0
     if "--check-self-update" in args:
         info = check_chameleon_self_update(force=True)

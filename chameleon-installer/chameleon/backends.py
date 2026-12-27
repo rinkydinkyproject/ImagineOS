@@ -37,9 +37,24 @@ from .appimage_engine import (
     update_appimage,
 )
 from .auth_session import AUTH_SESSION
+from .nix_backend import (
+    check_nix_updates,
+    detect_nix_status,
+    ensure_nix_xdg_profile_script,
+    install_nix_package,
+    list_installed_nix,
+    remove_nix_package,
+    search_nix,
+    upgrade_nix_packages,
+)
 from .self_update import (
     check_chameleon_self_update,
     perform_chameleon_self_update,
+)
+from .shortcut_labels import (
+    cleanup_removed_flatpak_label,
+    label_installed_flatpak,
+    prune_orphaned_flatpak_overrides,
 )
 from .dep_resolver import (
     DependencyResolutionOption,
@@ -672,20 +687,31 @@ def list_native_repos() -> list[dict]:
         return [{"alias": "gentoo", "name": "Gentoo Portage Tree", "enabled": True, "priority": "Portage", "url": "/var/db/repos/gentoo"}]
     if fam == "slackware":
         return [{"alias": "slackpkg", "name": "Slackware Official Mirror", "enabled": True, "priority": "slackpkg", "url": "/etc/slackpkg/mirrors"}]
-    return list_zypper_repos()
+    if fam == "nixos":
+        return [{"alias": "nixpkgs", "name": "NixOS / Nixpkgs Flake Registry", "enabled": True, "priority": "Nix", "url": "https://channels.nixos.org/nixos-unstable"}]
+    repos = list_zypper_repos()
+    if detect_nix_status()["installed"]:
+        repos.append({"alias": "nixpkgs", "name": "Nixpkgs (Cross-Distro Nix)", "enabled": True, "priority": "Nix", "url": "https://search.nixos.org/"})
+    return repos
 
 
 def list_installed_native(filter_text: str = "", limit: int = 250) -> list[AppItem]:
     fam = detect_distro_family()
+    if fam == "nixos":
+        return list_installed_nix(filter_text, limit=limit)
     if fam == "arch":
-        return list_installed_pacman(filter_text, limit=limit)
-    if fam == "debian":
-        return list_installed_apt(filter_text, limit=limit)
-    if fam == "gentoo":
-        return list_installed_portage(filter_text, limit=limit)
-    if fam == "slackware":
-        return list_installed_slackpkg(filter_text, limit=limit)
-    return list_installed_rpms(filter_text, limit=limit)
+        base = list_installed_pacman(filter_text, limit=limit)
+    elif fam == "debian":
+        base = list_installed_apt(filter_text, limit=limit)
+    elif fam == "gentoo":
+        base = list_installed_portage(filter_text, limit=limit)
+    elif fam == "slackware":
+        base = list_installed_slackpkg(filter_text, limit=limit)
+    else:
+        base = list_installed_rpms(filter_text, limit=limit)
+    if detect_nix_status()["installed"]:
+        base.extend(list_installed_nix(filter_text, limit=80))
+    return base[:limit]
 
 
 # ==============================================================================
@@ -1767,6 +1793,24 @@ def get_item_dependencies(item: AppItem) -> tuple[list[str], list[str], str]:
 def _populate_native_provenance(item: AppItem) -> None:
     """Extract last-updated build/release dates, repo packager & upstream URL from native/AppImage metadata."""
     stype = item.source_type
+    if stype == "nix":
+        if action == "install":
+            ok, msg = install_nix_package(
+                item.install_ref or item.name,
+                log_cb=log_cb,
+                pct_cb=pct_cb,
+                proc_cb=proc_cb,
+                cfg=cfg,
+            )
+            return ok, msg, False
+        ok, msg = remove_nix_package(
+            item.install_ref or item.name,
+            profile_key=str(item.extra.get("profile_key") or ""),
+            log_cb=log_cb,
+            proc_cb=proc_cb,
+        )
+        return ok, msg, False
+
     if stype == "appimage":
         repo = str(item.extra.get("repo") or "").strip()
         if repo and "/" in repo and not item.repo_maintainer:
@@ -2122,6 +2166,10 @@ def unified_search(query: str, sources: set[str], cfg: dict) -> list[AppItem]:
             futures[pool.submit(search_guru, q)] = "guru"
         if "sbo" in sources:
             futures[pool.submit(search_sbo, q)] = "sbo"
+        if "nix" in sources or (
+            bool(cfg.get("include_nix_search", True)) and detect_nix_status()["installed"]
+        ):
+            futures[pool.submit(search_nix, q)] = "nix"
 
         for fut in as_completed(futures):
             try:
@@ -2137,7 +2185,7 @@ def unified_search(query: str, sources: set[str], cfg: dict) -> list[AppItem]:
     _attach_cross_source_alternates(results)
 
     qlow = q.lower()
-    type_order = {"rpm": 0, "pacman": 0, "flatpak": 1, "appimage": 2, "opi": 3, "aur": 3}
+    type_order = {"rpm": 0, "pacman": 0, "apt": 0, "dnf": 0, "portage": 0, "slackpkg": 0, "nix": 1, "flatpak": 1, "appimage": 2, "opi": 3, "aur": 3}
 
     def sort_key(it: AppItem):
         nlow = it.name.lower()
@@ -2532,6 +2580,24 @@ def execute_app_action(
 ) -> tuple[bool, str, bool]:
     stype = item.source_type
 
+    if stype == "nix":
+        if action == "install":
+            ok, msg = install_nix_package(
+                item.install_ref or item.name,
+                log_cb=log_cb,
+                pct_cb=pct_cb,
+                proc_cb=proc_cb,
+                cfg=cfg,
+            )
+            return ok, msg, False
+        ok, msg = remove_nix_package(
+            item.install_ref or item.name,
+            profile_key=str(item.extra.get("profile_key") or ""),
+            log_cb=log_cb,
+            proc_cb=proc_cb,
+        )
+        return ok, msg, False
+
     if stype == "appimage":
         if action == "install":
             ok, msg = install_appimage(item.install_ref, display_name=item.name, log_cb=log_cb, pct_cb=pct_cb)
@@ -2563,6 +2629,11 @@ def execute_app_action(
                     pct_cb=pct_cb,
                     proc_cb=proc_cb,
                 )
+            if rc == 0:
+                try:
+                    label_installed_flatpak(item.install_ref, cfg=cfg, log_cb=log_cb)
+                except Exception:
+                    pass
             return rc == 0, (f"Installed Flatpak {item.name}" if rc == 0 else f"Flatpak install failed (exit {rc})"), False
         cmd = ["flatpak", "uninstall", scope_flag, "-y", "--noninteractive", item.install_ref]
         if scope_flag == "--system" and AUTH_SESSION.sudo_available():
@@ -2576,6 +2647,11 @@ def execute_app_action(
                 pct_cb=pct_cb,
                 proc_cb=proc_cb,
             )
+        if rc == 0:
+            try:
+                cleanup_removed_flatpak_label(item.install_ref, log_cb=log_cb)
+            except Exception:
+                pass
         return rc == 0, (f"Removed Flatpak {item.name}" if rc == 0 else f"Flatpak removal failed (exit {rc})"), False
 
     if stype == "aur":
@@ -2714,16 +2790,20 @@ def check_all_updates(log_cb: Callable[[str], None] | None = None) -> list[Updat
             futs.append(pool.submit(check_dnf_updates))
         elif family == "gentoo":
             futs.append(pool.submit(check_portage_updates))
+        elif family == "nixos":
+            futs.append(pool.submit(check_nix_updates))
         elif family == "opensuse":
             futs.append(pool.submit(check_rpm_updates))
             futs.append(pool.submit(check_bundled_github_updates))
+        if family != "nixos" and detect_nix_status()["installed"]:
+            futs.append(pool.submit(check_nix_updates))
 
         for fut in as_completed(futs):
             try:
                 updates.extend(fut.result())
             except Exception:
                 pass
-    order = {"chameleon_self": -1, "appimage": 0, "github_bundled": 1, "flatpak": 2, "pacman": 3, "rpm": 3, "apt": 3, "dnf": 3, "portage": 3, "slackpkg": 3, "aur": 4, "pacstall": 4}
+    order = {"chameleon_self": -1, "appimage": 0, "github_bundled": 1, "flatpak": 2, "nix": 2, "pacman": 3, "rpm": 3, "apt": 3, "dnf": 3, "portage": 3, "slackpkg": 3, "aur": 4, "pacstall": 4}
     updates.sort(key=lambda u: (order.get(u.source_type, 9), u.name.lower()))
 
     # Enrich top pending updates with live CVE scores / urgency badges (fast cached OSV queries)
@@ -2758,6 +2838,29 @@ def apply_selected_updates(
 ) -> tuple[bool, str, bool]:
     family = detect_distro_family()
     reboot_flag = [False]
+
+    if mode == "nix_setup":
+        method = target_ref if target_ref in ("determinate", "official") else "determinate"
+        if log_cb:
+            log_cb(f"[*] Setting up Nix package manager ({method} installer, with Flakes & SELinux support)…")
+        rc = _run_privileged(
+            [find_pkg_helper(), "nix-setup", method],
+            log_cb=log_cb,
+            pct_cb=pct_cb,
+            proc_cb=proc_cb,
+        )
+        if rc == 0:
+            ensure_nix_xdg_profile_script()
+            return (
+                True,
+                "Nix package manager installed! Nixpkgs search is now active, and installed Nix apps will be labeled 'NIX'.",
+                False,
+            )
+        return False, f"Nix setup failed (exit {rc}).", False
+
+    if mode == "nix_only":
+        ok_n, msg_n = upgrade_nix_packages(log_cb=log_cb, pct_cb=pct_cb, proc_cb=proc_cb)
+        return ok_n, msg_n, False
 
     if mode == "self_update":
         return perform_chameleon_self_update(
@@ -2937,6 +3040,10 @@ def apply_selected_updates(
             if log_cb:
                 log_cb("[*] Step 4: Updating Pacstall community packages...")
             _run_privileged([find_pkg_helper(), "pacstall-upgrade"], log_cb=log_cb, proc_cb=proc_cb)
+        if detect_nix_status()["installed"]:
+            if log_cb:
+                log_cb("[*] Step 4b: Upgrading cross-distro Nix profile packages & syncing NIX labels...")
+            upgrade_nix_packages(log_cb=log_cb, proc_cb=proc_cb)
         self_note = ""
         try:
             su_info = check_chameleon_self_update(force=False)
@@ -2956,7 +3063,26 @@ def apply_selected_updates(
             pass
         return True, f"All {family.title()} updates complete! ({ai_summary} + System & Flatpaks synced{self_note}).", reboot_flag[0]
 
+    if family == "nixos":
+        if log_cb:
+            log_cb("[*] Step 3: Upgrading Nix profile packages & NixOS system configuration...")
+        upgrade_nix_packages(log_cb=log_cb, proc_cb=proc_cb)
+        rc = _run_privileged(
+            [find_pkg_helper(), "nixos-upgrade"],
+            log_cb=log_cb,
+            pct_cb=pct_cb,
+            proc_cb=proc_cb,
+            reboot_flag=reboot_flag,
+        )
+        if rc != 0:
+            return False, f"NixOS rebuild finished with exit code {rc} ({ai_summary}).", reboot_flag[0]
+        return True, f"All NixOS updates complete! ({ai_summary} + Nixpkgs & Flatpaks synced).", reboot_flag[0]
+
     # openSUSE / ImagineOS path
+    if detect_nix_status()["installed"]:
+        if log_cb:
+            log_cb("[*] Step 2b: Upgrading cross-distro Nix profile packages & syncing NIX labels...")
+        upgrade_nix_packages(log_cb=log_cb, proc_cb=proc_cb)
     apply_script = Path("/usr/sbin/imagineos-apply-updates.sh")
     if apply_script.is_file():
         if log_cb:

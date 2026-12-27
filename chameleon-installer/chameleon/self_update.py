@@ -51,6 +51,7 @@ ASSET_KIND_LABELS = {
     "fedora_rpm": "Fedora / RHEL (.rpm)",
     "opensuse_rpm": "openSUSE / ImagineOS (.rpm)",
     "slackware_txz": "Slackware (.txz)",
+    "nixos_flake": "NixOS Flake (.tar.gz)",
     "tarball": "Universal Linux (.tar.gz)",
 }
 
@@ -251,6 +252,10 @@ def select_release_asset_for_distro(
         a = _find(lambda n: n.endswith(".txz"))
         if a:
             return a, "slackware_txz", sha_url
+    elif fam == "nixos":
+        a = _find(lambda n: "nixos-flake" in n and n.endswith(".tar.gz"))
+        if a:
+            return a, "nixos_flake", sha_url
 
     if tarball:
         return tarball, "tarball", sha_url
@@ -520,6 +525,47 @@ def perform_chameleon_self_update(
         if pct_cb:
             pct_cb(68)
         _log(f"[*] Installing Chameleon Installer v{info.latest_version} for {info.distro_family.title()}…")
+
+        # NixOS installs imperatively via `nix profile` without mutating /usr
+        if info.distro_family == "nixos" and info.asset_kind == "nixos_flake":
+            from .nix_backend import find_nix_binary
+            nix_bin = find_nix_binary("nix")
+            if not nix_bin:
+                return False, "Nix binary not found on NixOS host.", False
+            flake_ref = f"github:{GITHUB_REPO}/{info.latest_tag}?dir=chameleon-installer"
+            cmd_nix = [
+                nix_bin,
+                "--extra-experimental-features",
+                "nix-command flakes",
+                "profile",
+                "install",
+                "--refresh",
+                flake_ref,
+            ]
+            _log(f"$ {' '.join(cmd_nix)}")
+            proc = subprocess.Popen(cmd_nix, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, bufsize=1)
+            if proc_cb:
+                proc_cb(proc)
+            assert proc.stdout is not None
+            for raw in proc.stdout:
+                if raw.strip():
+                    _log(raw.rstrip())
+            rc = proc.wait()
+            if rc != 0:
+                return (
+                    False,
+                    f"Nix profile self-update failed (exit {rc}). If installed declaratively in configuration.nix, update your flake input to tag {info.latest_tag}.",
+                    False,
+                )
+            try:
+                SELF_UPDATE_CACHE_FILE.unlink(missing_ok=True)
+            except OSError:
+                pass
+            if pct_cb:
+                pct_cb(100)
+            msg = f"Chameleon Installer & TUI updated to v{info.latest_version} via Nix profile!"
+            _log(f"[+] {msg}")
+            return True, msg, True
 
         # Resolve pkg helper and privileged runner lazily to avoid circular imports
         if pkg_helper_path is None or privileged_runner is None:

@@ -1302,19 +1302,31 @@ def extract_appimage_icon(app_path: Path, slug: str) -> str:
 
 
 def write_desktop_entry(slug: str, display_name: str, app_path: Path, icon_name: str = "") -> Path:
+    from .shortcut_labels import format_labeled_name, get_label_settings, strip_format_suffix
+
     USER_DESKTOP_DIR.mkdir(parents=True, exist_ok=True)
     icon = icon_name or extract_appimage_icon(app_path, slug)
     desk = USER_DESKTOP_DIR / f"imos-appimage-{slug}.desktop"
+    enabled, fpak_s, aimg_s = get_label_settings()
+    orig_clean = strip_format_suffix(display_name, kind="appimage")
+    shown_name = format_labeled_name(orig_clean, "appimage", fpak_suffix=fpak_s, aimg_suffix=aimg_s) if enabled else orig_clean
+    extra_tag = (
+        f"X-Chameleon-Shortcut-Tagged={aimg_s}\n"
+        f"X-Chameleon-Orig-Name={orig_clean}\n"
+        if enabled
+        else ""
+    )
     desk.write_text(
         "[Desktop Entry]\n"
         "Type=Application\n"
-        f"Name={display_name}\n"
+        f"Name={shown_name}\n"
         "Comment=AppImage managed by ImagineOS Chameleon Installer & imos\n"
         f'Exec="{app_path}" %U\n'
         f"Icon={icon}\n"
         "Terminal=false\n"
         "Categories=Utility;Application;\n"
-        "StartupNotify=true\n",
+        "StartupNotify=true\n"
+        f"{extra_tag}",
         encoding="utf-8",
     )
     if shutil.which("update-desktop-database"):

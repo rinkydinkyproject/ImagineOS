@@ -21,7 +21,7 @@ if [[ -z "$ACTION" ]]; then
 fi
 
 case "$ACTION" in
-    pacman-upgrade|apt-upgrade|dnf-upgrade|portage-upgrade|slackpkg-upgrade|rpm-upgrade|pacstall-upgrade|add-repo|remove-repo|pacman-replace-local|self-update-install)
+    pacman-upgrade|apt-upgrade|dnf-upgrade|portage-upgrade|slackpkg-upgrade|nixos-upgrade|rpm-upgrade|pacstall-upgrade|add-repo|remove-repo|pacman-replace-local|self-update-install|nix-setup)
         ;;
     *)
         if [[ -z "$PKG" || ! "$PKG" =~ ^[A-Za-z0-9@._+:/-]+$ ]]; then
@@ -950,6 +950,47 @@ PYEOF
                 ;;
         esac
         echo "PROGRESS:100:Finished removing repository '${RNAME}' (exit ${RC})."
+        exit "$RC"
+        ;;
+
+    nixos-upgrade)
+        echo "PROGRESS:15:Updating NixOS channels & rebuilding system configuration..."
+        if command -v nixos-rebuild >/dev/null 2>&1; then
+            nixos-rebuild switch --upgrade 2>&1
+            RC=$?
+            [[ "$RC" -eq 0 ]] && echo "REBOOT_RECOMMENDED=1"
+        else
+            echo "[!] nixos-rebuild not found on this host." >&2
+            RC=1
+        fi
+        echo "PROGRESS:100:Finished NixOS system rebuild (exit ${RC})."
+        exit "$RC"
+        ;;
+
+    nix-setup)
+        # Usage: nix-setup [determinate|official]
+        METHOD="${2:-determinate}"
+        echo "PROGRESS:15:Installing Nix package manager (${METHOD}) for cross-distro Nixpkgs support..."
+        TMP_NIX="$(mktemp -d /tmp/chameleon-nix-setup.XXXXXX)"
+        RC=1
+        if [[ "$METHOD" == "official" ]]; then
+            if curl -fsSL --proto '=https' --tlsv1.2 https://nixos.org/nix/install -o "${TMP_NIX}/install-nix.sh" 2>&1; then
+                sh "${TMP_NIX}/install-nix.sh" --daemon --yes 2>&1
+                RC=$?
+                if [[ "$RC" -eq 0 ]]; then
+                    mkdir -p /etc/nix
+                    grep -q 'experimental-features' /etc/nix/nix.conf 2>/dev/null || \
+                        echo 'experimental-features = nix-command flakes' >> /etc/nix/nix.conf
+                fi
+            fi
+        else
+            if curl -fsSL --proto '=https' --tlsv1.2 https://install.determinate.systems/nix -o "${TMP_NIX}/nix-installer.sh" 2>&1; then
+                sh "${TMP_NIX}/nix-installer.sh" install --no-confirm 2>&1
+                RC=$?
+            fi
+        fi
+        rm -rf "$TMP_NIX"
+        echo "PROGRESS:100:Finished Nix package manager setup (exit ${RC})."
         exit "$RC"
         ;;
 

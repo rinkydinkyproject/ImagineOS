@@ -134,6 +134,20 @@ SOURCE_BADGE_META = {
         "border": "#f59e0b",
         "fg": "#fde68a",
     },
+    "nix": {
+        "short": "Nix",
+        "label": "Nix · Nixpkgs",
+        "bg": "#172554",
+        "border": "#60a5fa",
+        "fg": "#dbeafe",
+    },
+    "nix_flake": {
+        "short": "Flake",
+        "label": "Nix · Flakes / NUR",
+        "bg": "#312e81",
+        "border": "#818cf8",
+        "fg": "#e0e7ff",
+    },
     "github_bundled": {
         "short": "GitHub",
         "label": "Bundled App",
@@ -177,9 +191,11 @@ def get_system_arch() -> str:
 
 
 def detect_distro_family() -> str:
-    """Detect Linux distro family: opensuse | arch | debian | fedora | gentoo | slackware."""
+    """Detect Linux distro family: opensuse | arch | debian | fedora | gentoo | slackware | nixos."""
     osr = read_os_release()
     combined = f"{osr.get('ID', '')} {osr.get('ID_LIKE', '')} {osr.get('NAME', '')}".lower()
+    if Path("/etc/NIXOS").is_file() or "nixos" in combined:
+        return "nixos"
     if any(tok in combined for tok in ("suse", "opensuse", "imagineos")):
         return "opensuse"
     if any(tok in combined for tok in ("arch", "cachyos", "manjaro", "endeavouros", "garuda", "artix")):
@@ -194,6 +210,8 @@ def detect_distro_family() -> str:
         return "slackware"
 
     # Binary fallbacks if /etc/os-release is minimal
+    if shutil.which("nixos-rebuild"):
+        return "nixos"
     if shutil.which("zypper"):
         return "opensuse"
     if shutil.which("pacman"):
@@ -230,7 +248,7 @@ def detect_sbo_helper() -> str:
 
 
 def is_immutable_system() -> bool:
-    if Path("/etc/imagineos-immutable").is_file():
+    if Path("/etc/imagineos-immutable").is_file() or Path("/etc/NIXOS").is_file():
         return True
     if shutil.which("rpm-ostree") and Path("/run/ostree-booted").exists():
         return True
@@ -265,6 +283,7 @@ def get_distro_info() -> dict[str, Any]:
         "fedora": ("dnf", "Nobara" if "nobara" in distro_id else ("Bazzite" if "bazzite" in distro_id else "Fedora"), "copr", "COPR · Community"),
         "gentoo": ("portage", "Gentoo Portage", "guru", "GURU · Overlay"),
         "slackware": ("slackpkg", "Slackware", "sbo", f"SlackBuilds · SBo"),
+        "nixos": ("nix", "NixOS · Nixpkgs", "nix_flake", "Nix Flakes / NUR"),
     }
     native_type, native_label, community_type, community_label = family_map.get(
         family, family_map["opensuse"]
@@ -277,6 +296,7 @@ def get_distro_info() -> dict[str, Any]:
         "fedora": "Fedora / Red Hat",
         "gentoo": "Gentoo Linux",
         "slackware": "Slackware Linux",
+        "nixos": "NixOS",
     }
     base_distro = base_map.get(family, family.title())
 
@@ -311,6 +331,8 @@ def get_edition_summary() -> str:
         return f"{d['pretty_name']} · Portage + GURU ({d['arch']})"
     if fam == "slackware":
         return f"{d['pretty_name']} · slackpkg + SlackBuilds ({d['arch']})"
+    if fam == "nixos":
+        return f"{d['pretty_name']} · Nixpkgs + Flakes ({d['arch']})"
     if d["immutable"]:
         return f"ImagineOS Immutable · Atomic Btrfs ({d['arch']})"
     return f"{d['pretty_name']} · Zypper + OPI ({d['arch']})"
