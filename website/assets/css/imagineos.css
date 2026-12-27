@@ -86,6 +86,15 @@ input[type="button"] {
   font-size: clamp(0.64rem, 0.22vw + 0.58rem, 0.72rem) !important;
 }
 
+.button.icon.brands:before {
+  font-family: 'Font Awesome 5 Brands';
+  font-weight: 400;
+  font-size: 1.3em;
+  line-height: 1;
+  margin-right: 0.55em;
+  flex-shrink: 0;
+}
+
 .button.fit {
   display: flex;
   width: 100%;
