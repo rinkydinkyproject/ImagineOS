@@ -13,7 +13,7 @@ let
 in
 stdenvNoCC.mkDerivation rec {
   pname = if withGui then "chameleon-installer" else "chameleon-tui";
-  version = "0.9.3-BETA-20261226";
+  version = "0.9.4-BETA-20261226";
 
   src = ./.;
 
@@ -48,8 +48,12 @@ stdenvNoCC.mkDerivation rec {
       install -m 0755 bin/chameleon-installer $out/bin/chameleon-installer
       substituteInPlace $out/bin/chameleon-installer \
         --replace-fail "#!/usr/bin/env python3" "#!${pyEnv}/bin/python3"
+      install -m 0755 bin/chameleon-tray $out/bin/chameleon-tray
+      substituteInPlace $out/bin/chameleon-tray \
+        --replace-fail "#!/usr/bin/env python3" "#!${pyEnv}/bin/python3"
       install -m 0644 assets/chameleon-installer.desktop $out/share/applications/
       install -m 0644 assets/chameleon-updater.desktop $out/share/applications/
+      install -m 0644 assets/chameleon-tray.desktop $out/share/applications/
       install -m 0644 assets/chameleon-installer.svg $out/share/icons/hicolor/scalable/apps/
       install -m 0644 assets/chameleon-installer.svg $out/share/pixmaps/
       install -m 0644 assets/org.imagineos.chameleon.policy $out/share/polkit-1/actions/
@@ -64,6 +68,8 @@ stdenvNoCC.mkDerivation rec {
       --prefix PYTHONPATH : "$out/lib/chameleon-installer"
     ${lib.optionalString withGui ''
       wrapQtApp $out/bin/chameleon-installer \
+        --prefix PYTHONPATH : "$out/lib/chameleon-installer"
+      wrapQtApp $out/bin/chameleon-tray \
         --prefix PYTHONPATH : "$out/lib/chameleon-installer"
     ''}
   '';

@@ -8,7 +8,7 @@ set -euo pipefail
 
 APP_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 DIST_DIR="${APP_DIR}/dist"
-PKG_VER="0.9.3.20261226"
+PKG_VER="0.9.4.20261226"
 
 if ! command -v makepkg >/dev/null 2>&1; then
     echo "[!] makepkg not found — run this script on an Arch/CachyOS machine." >&2
@@ -47,11 +47,13 @@ package() {
 
     install -Dm 0755 "${WORK}/bin/chameleon-installer" "\${pkgdir}/usr/bin/chameleon-installer"
     install -Dm 0755 "${WORK}/bin/chameleon-tui" "\${pkgdir}/usr/bin/chameleon-tui"
+    install -Dm 0755 "${WORK}/bin/chameleon-tray" "\${pkgdir}/usr/bin/chameleon-tray"
     install -Dm 0755 "${WORK}/bin/chameleon-askpass" "\${pkgdir}/usr/bin/chameleon-askpass"
     install -Dm 0755 "${WORK}/bin/chameleon-pkg-helper" "\${pkgdir}/usr/lib/chameleon-installer/chameleon-pkg-helper"
 
     install -Dm 0644 "${WORK}/assets/chameleon-installer.desktop" "\${pkgdir}/usr/share/applications/chameleon-installer.desktop"
     install -Dm 0644 "${WORK}/assets/chameleon-updater.desktop" "\${pkgdir}/usr/share/applications/chameleon-updater.desktop"
+    install -Dm 0644 "${WORK}/assets/chameleon-tray.desktop" "\${pkgdir}/usr/share/applications/chameleon-tray.desktop"
     install -Dm 0644 "${WORK}/assets/chameleon-installer.svg" "\${pkgdir}/usr/share/icons/hicolor/scalable/apps/chameleon-installer.svg"
     install -Dm 0644 "${WORK}/assets/chameleon-installer.svg" "\${pkgdir}/usr/share/pixmaps/chameleon-installer.svg"
     install -Dm 0644 "${WORK}/assets/org.imagineos.chameleon.policy" "\${pkgdir}/usr/share/polkit-1/actions/org.imagineos.chameleon.policy"

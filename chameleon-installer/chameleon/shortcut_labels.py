@@ -32,6 +32,7 @@ from .models import USER_DESKTOP_DIR, detect_distro_family, load_config
 DEFAULT_FPAK_SUFFIX = "FPAK"
 DEFAULT_AIMG_SUFFIX = "AIMG"
 DEFAULT_NIX_SUFFIX = "NIX"
+DEFAULT_SNAP_SUFFIX = "SNAP"
 
 SYSTEM_FLATPAK_APPS_DIR = Path("/var/lib/flatpak/exports/share/applications")
 USER_FLATPAK_APPS_DIR = Path(os.path.expanduser("~/.local/share/flatpak/exports/share/applications"))
@@ -39,6 +40,9 @@ USER_NIX_APPS_DIRS = [
     Path(os.path.expanduser("~/.nix-profile/share/applications")),
     Path(os.path.expanduser("~/.local/state/nix/profiles/profile/share/applications")),
     Path("/nix/var/nix/profiles/default/share/applications"),
+]
+SNAP_DESKTOP_EXPORT_DIRS = [
+    Path("/var/lib/snapd/desktop/applications"),
 ]
 SYSTEM_APPS_DIR = Path("/usr/share/applications")
 USER_DESKTOP_SHORTCUTS_DIR = Path(os.path.expanduser("~/Desktop"))
@@ -50,6 +54,7 @@ _ORIG_NAME_KEY = "X-Chameleon-Orig-Name"
 _EXISTING_FPAK_RE = re.compile(r"\s*(?:\(Flatpak\)|\[Flatpak\]|\(FPAK\)|\[FPAK\]|FPAK)\s*$", re.IGNORECASE)
 _EXISTING_AIMG_RE = re.compile(r"\s*(?:\(AppImage\)|\[AppImage\]|\(AIMG\)|\[AIMG\]|AIMG)\s*$", re.IGNORECASE)
 _EXISTING_NIX_RE = re.compile(r"\s*(?:\(Nix\)|\[Nix\]|NIX)\s*$", re.IGNORECASE)
+_EXISTING_SNAP_RE = re.compile(r"\s*(?:\(Snap\)|\[Snap\]|SNAP)\s*$", re.IGNORECASE)
 
 
 @dataclass
@@ -78,14 +83,20 @@ def get_nix_suffix(cfg: dict | None = None) -> str:
     return str(c.get("shortcut_label_nix", DEFAULT_NIX_SUFFIX) or DEFAULT_NIX_SUFFIX).strip()
 
 
+def get_snap_suffix(cfg: dict | None = None) -> str:
+    c = cfg if cfg is not None else load_config()
+    return str(c.get("shortcut_label_snap", DEFAULT_SNAP_SUFFIX) or DEFAULT_SNAP_SUFFIX).strip()
+
+
 def format_labeled_name(
     name: str,
     kind: str,
     fpak_suffix: str = DEFAULT_FPAK_SUFFIX,
     aimg_suffix: str = DEFAULT_AIMG_SUFFIX,
     nix_suffix: str = DEFAULT_NIX_SUFFIX,
+    snap_suffix: str = DEFAULT_SNAP_SUFFIX,
 ) -> str:
-    """Append ' FPAK', ' AIMG', or ' NIX' cleanly without ever double-tagging."""
+    """Append ' FPAK', ' AIMG', ' NIX', or ' SNAP' cleanly without ever double-tagging."""
     raw = (name or "").strip()
     if not raw:
         return raw
@@ -95,6 +106,9 @@ def format_labeled_name(
     elif kind == "nix":
         suffix = nix_suffix
         base = _EXISTING_NIX_RE.sub("", raw).strip()
+    elif kind == "snap":
+        suffix = snap_suffix
+        base = _EXISTING_SNAP_RE.sub("", raw).strip()
     else:
         suffix = aimg_suffix
         base = _EXISTING_AIMG_RE.sub("", raw).strip()
@@ -106,7 +120,7 @@ def format_labeled_name(
 
 
 def strip_format_suffix(name: str, kind: str = "", orig_name: str = "") -> str:
-    """Return original clean app name without FPAK / AIMG / NIX suffix."""
+    """Return original clean app name without FPAK / AIMG / NIX / SNAP suffix."""
     if orig_name.strip():
         return orig_name.strip()
     raw = (name or "").strip()
@@ -116,9 +130,12 @@ def strip_format_suffix(name: str, kind: str = "", orig_name: str = "") -> str:
         return _EXISTING_AIMG_RE.sub("", raw).strip() or raw
     if kind == "nix":
         return _EXISTING_NIX_RE.sub("", raw).strip() or raw
+    if kind == "snap":
+        return _EXISTING_SNAP_RE.sub("", raw).strip() or raw
     out = _EXISTING_FPAK_RE.sub("", raw).strip()
     out = _EXISTING_AIMG_RE.sub("", out).strip()
     out = _EXISTING_NIX_RE.sub("", out).strip()
+    out = _EXISTING_SNAP_RE.sub("", out).strip()
     return out or raw
 
 
@@ -148,6 +165,7 @@ def rewrite_desktop_content(
     fpak_suffix: str = DEFAULT_FPAK_SUFFIX,
     aimg_suffix: str = DEFAULT_AIMG_SUFFIX,
     nix_suffix: str = DEFAULT_NIX_SUFFIX,
+    snap_suffix: str = DEFAULT_SNAP_SUFFIX,
 ) -> tuple[str, str, str, bool]:
     """Rewrite Name= and Name[locale]= strictly inside [Desktop Entry].
 
@@ -161,7 +179,10 @@ def rewrite_desktop_content(
     old_name = ""
     new_name = ""
     orig_recorded = ""
-    marker_val = fpak_suffix if kind == "flatpak" else (nix_suffix if kind == "nix" else aimg_suffix)
+    marker_val = (
+        fpak_suffix if kind == "flatpak"
+        else (nix_suffix if kind == "nix" else (snap_suffix if kind == "snap" else aimg_suffix))
+    )
     has_marker = False
     has_orig = False
 
@@ -186,13 +207,13 @@ def rewrite_desktop_content(
             if ks == "Name":
                 old_name = vs
                 new_name = format_labeled_name(
-                    vs, kind, fpak_suffix=fpak_suffix, aimg_suffix=aimg_suffix, nix_suffix=nix_suffix
+                    vs, kind, fpak_suffix=fpak_suffix, aimg_suffix=aimg_suffix, nix_suffix=nix_suffix, snap_suffix=snap_suffix
                 )
                 out.append(f"Name={new_name}")
                 continue
             if ks.startswith("Name[") and ks.endswith("]"):
                 loc_new = format_labeled_name(
-                    vs, kind, fpak_suffix=fpak_suffix, aimg_suffix=aimg_suffix, nix_suffix=nix_suffix
+                    vs, kind, fpak_suffix=fpak_suffix, aimg_suffix=aimg_suffix, nix_suffix=nix_suffix, snap_suffix=snap_suffix
                 )
                 out.append(f"{ks}={loc_new}")
                 continue
@@ -231,7 +252,7 @@ def restore_desktop_content(text: str, kind: str = "") -> tuple[str, bool]:
     tag_val = meta.get(_TAG_MARKER_KEY, "")
     eff_kind = kind or (
         "flatpak" if tag_val.upper() == "FPAK"
-        else ("nix" if tag_val.upper() == "NIX" else ("appimage" if tag_val.upper() == "AIMG" else ""))
+        else ("nix" if tag_val.upper() == "NIX" else ("snap" if tag_val.upper() == "SNAP" else ("appimage" if tag_val.upper() == "AIMG" else "")))
     )
 
     lines = text.splitlines()
@@ -297,6 +318,12 @@ def _is_nix_desktop(meta: dict[str, str]) -> bool:
     return "/nix/store/" in ex or ".nix-profile/" in ex or "/nix/var/nix/" in ex or "/nix/store/" in tex
 
 
+def _is_snap_desktop(meta: dict[str, str]) -> bool:
+    ex = (meta.get("Exec") or "").lower()
+    tex = (meta.get("TryExec") or "").lower()
+    return "/snap/bin/" in ex or "bamf_desktop_file_hint=/var/lib/snapd/" in ex or "/snap/bin/" in tex
+
+
 def _refresh_desktop_caches(user_apps_dir: Path) -> None:
     if shutil.which("update-desktop-database"):
         try:
@@ -328,22 +355,25 @@ def scan_shortcuts_for_labeling(
     desktop_dir: Path | None = None,
     flatpak_export_dirs: list[Path] | None = None,
     nix_export_dirs: list[Path] | None = None,
+    snap_export_dirs: list[Path] | None = None,
     system_apps_dir: Path | None = None,
     include_already_tagged: bool = False,
     is_nixos_override: bool | None = None,
 ) -> list[ShortcutCandidate]:
-    """Scan all Flatpak, AppImage, and (on non-NixOS systems) Nix shortcuts across App Menu & Desktop.
+    """Scan all Flatpak, AppImage, Snap, and (on non-NixOS systems) Nix shortcuts across App Menu & Desktop.
 
     Read-only: never modifies any file until `apply_shortcut_labels()` is called
     with the user's permission!
     """
     _, fpak_s, aimg_s = get_label_settings(cfg)
     nix_s = get_nix_suffix(cfg)
+    snap_s = get_snap_suffix(cfg)
     is_nixos = is_nixos_override if is_nixos_override is not None else (detect_distro_family() == "nixos")
     u_apps = user_apps_dir if user_apps_dir is not None else USER_DESKTOP_DIR
     u_desk = desktop_dir if desktop_dir is not None else USER_DESKTOP_SHORTCUTS_DIR
     fp_dirs = flatpak_export_dirs if flatpak_export_dirs is not None else [USER_FLATPAK_APPS_DIR, SYSTEM_FLATPAK_APPS_DIR]
     nx_dirs = nix_export_dirs if nix_export_dirs is not None else list(USER_NIX_APPS_DIRS)
+    sn_dirs = snap_export_dirs if snap_export_dirs is not None else list(SNAP_DESKTOP_EXPORT_DIRS)
     sys_apps = system_apps_dir if system_apps_dir is not None else SYSTEM_APPS_DIR
 
     candidates: list[ShortcutCandidate] = []
@@ -438,7 +468,50 @@ def scan_shortcuts_for_labeling(
                     )
                 )
 
-    # 2. User App Menu .desktop files (~/.local/share/applications) — catches AppImages & custom Flatpak launchers
+    # 1c. Snap exported .desktop entries (/var/lib/snapd/desktop/applications -> override in ~/.local/share/applications/)
+    for sn_dir in sn_dirs:
+        if not sn_dir.is_dir():
+            continue
+        for df in sorted(sn_dir.glob("*.desktop")):
+            target = u_apps / df.name
+            if target in seen_targets:
+                continue
+            try:
+                src_txt = df.read_text(encoding="utf-8", errors="ignore")
+            except OSError:
+                continue
+            src_meta = _parse_desktop_entry_meta(src_txt)
+            if src_meta.get("Type") != "Application" or src_meta.get("NoDisplay", "").lower() == "true" or src_meta.get("Hidden", "").lower() == "true":
+                continue
+            if not src_meta.get("Name"):
+                continue
+            active_src = target if target.is_file() else df
+            try:
+                active_txt = active_src.read_text(encoding="utf-8", errors="ignore")
+            except OSError:
+                continue
+            active_meta = _parse_desktop_entry_meta(active_txt)
+            cur_name = active_meta.get("Name") or src_meta.get("Name", "")
+            new_name = format_labeled_name(cur_name, "snap", fpak_suffix=fpak_s, aimg_suffix=aimg_s, nix_suffix=nix_s, snap_suffix=snap_s)
+            already = (cur_name == new_name)
+            seen_targets.add(target)
+            if already and not include_already_tagged:
+                continue
+            candidates.append(
+                ShortcutCandidate(
+                    kind="snap",
+                    app_id=df.stem,
+                    current_name=cur_name,
+                    new_name=new_name,
+                    source_path=active_src,
+                    target_path=target,
+                    location="App Menu",
+                    already_tagged=already,
+                    is_override=(active_src != target),
+                )
+            )
+
+    # 2. User App Menu .desktop files (~/.local/share/applications) — catches AppImages & custom Flatpak/Snap launchers
     if u_apps.is_dir():
         for df in sorted(u_apps.glob("*.desktop")):
             if df in seen_targets:
@@ -460,9 +533,11 @@ def scan_shortcuts_for_labeling(
                 kind = "flatpak"
             elif not is_nixos and _is_nix_desktop(meta):
                 kind = "nix"
+            elif _is_snap_desktop(meta):
+                kind = "snap"
             if not kind:
                 continue
-            new_name = format_labeled_name(cur_name, kind, fpak_suffix=fpak_s, aimg_suffix=aimg_s, nix_suffix=nix_s)
+            new_name = format_labeled_name(cur_name, kind, fpak_suffix=fpak_s, aimg_suffix=aimg_s, nix_suffix=nix_s, snap_suffix=snap_s)
             already = (cur_name == new_name)
             seen_targets.add(df)
             if already and not include_already_tagged:
@@ -504,9 +579,11 @@ def scan_shortcuts_for_labeling(
                 kind = "flatpak"
             elif not is_nixos and _is_nix_desktop(meta):
                 kind = "nix"
+            elif _is_snap_desktop(meta):
+                kind = "snap"
             if not kind:
                 continue
-            new_name = format_labeled_name(cur_name, kind, fpak_suffix=fpak_s, aimg_suffix=aimg_s, nix_suffix=nix_s)
+            new_name = format_labeled_name(cur_name, kind, fpak_suffix=fpak_s, aimg_suffix=aimg_s, nix_suffix=nix_s, snap_suffix=snap_s)
             already = (cur_name == new_name)
             seen_targets.add(target)
             if already and not include_already_tagged:
@@ -547,9 +624,11 @@ def scan_shortcuts_for_labeling(
                 kind = "flatpak"
             elif not is_nixos and _is_nix_desktop(meta):
                 kind = "nix"
+            elif _is_snap_desktop(meta):
+                kind = "snap"
             if not kind:
                 continue
-            new_name = format_labeled_name(cur_name, kind, fpak_suffix=fpak_s, aimg_suffix=aimg_s, nix_suffix=nix_s)
+            new_name = format_labeled_name(cur_name, kind, fpak_suffix=fpak_s, aimg_suffix=aimg_s, nix_suffix=nix_s, snap_suffix=snap_s)
             already = (cur_name == new_name)
             seen_targets.add(df)
             if already and not include_already_tagged:
@@ -568,7 +647,7 @@ def scan_shortcuts_for_labeling(
                 )
             )
 
-    order = {"flatpak": 0, "appimage": 1, "nix": 2}
+    order = {"flatpak": 0, "appimage": 1, "nix": 2, "snap": 3}
     candidates.sort(key=lambda c: (order.get(c.kind, 9), c.current_name.lower()))
     return candidates
 
@@ -579,9 +658,10 @@ def apply_shortcut_labels(
     user_apps_dir: Path | None = None,
     log_cb: Callable[[str], None] | None = None,
 ) -> dict[str, int]:
-    """Apply FPAK / AIMG / NIX labels to the selected ShortcutCandidate entries."""
+    """Apply FPAK / AIMG / NIX / SNAP labels to the selected ShortcutCandidate entries."""
     _, fpak_s, aimg_s = get_label_settings(cfg)
     nix_s = get_nix_suffix(cfg)
+    snap_s = get_snap_suffix(cfg)
     u_apps = user_apps_dir if user_apps_dir is not None else USER_DESKTOP_DIR
     updated = 0
     errors = 0
@@ -590,7 +670,7 @@ def apply_shortcut_labels(
         try:
             src_txt = c.source_path.read_text(encoding="utf-8", errors="ignore")
             new_txt, old_n, new_n, changed = rewrite_desktop_content(
-                src_txt, c.kind, fpak_suffix=fpak_s, aimg_suffix=aimg_s, nix_suffix=nix_s
+                src_txt, c.kind, fpak_suffix=fpak_s, aimg_suffix=aimg_s, nix_suffix=nix_s, snap_suffix=snap_s
             )
             if not changed and c.target_path.exists():
                 continue
@@ -620,14 +700,16 @@ def restore_shortcut_labels(
     desktop_dir: Path | None = None,
     flatpak_export_dirs: list[Path] | None = None,
     nix_export_dirs: list[Path] | None = None,
+    snap_export_dirs: list[Path] | None = None,
     system_apps_dir: Path | None = None,
     log_cb: Callable[[str], None] | None = None,
 ) -> dict[str, int]:
-    """Undo Chameleon FPAK / AIMG / NIX shortcut labels cleanly across App Menu & Desktop."""
+    """Undo Chameleon FPAK / AIMG / NIX / SNAP shortcut labels cleanly across App Menu & Desktop."""
     u_apps = user_apps_dir if user_apps_dir is not None else USER_DESKTOP_DIR
     u_desk = desktop_dir if desktop_dir is not None else USER_DESKTOP_SHORTCUTS_DIR
     fp_dirs = flatpak_export_dirs if flatpak_export_dirs is not None else [USER_FLATPAK_APPS_DIR, SYSTEM_FLATPAK_APPS_DIR]
     nx_dirs = nix_export_dirs if nix_export_dirs is not None else list(USER_NIX_APPS_DIRS)
+    sn_dirs = snap_export_dirs if snap_export_dirs is not None else list(SNAP_DESKTOP_EXPORT_DIRS)
     sys_apps = system_apps_dir if system_apps_dir is not None else SYSTEM_APPS_DIR
 
     restored = 0
@@ -645,12 +727,13 @@ def restore_shortcut_labels(
             if not meta.get(_TAG_MARKER_KEY):
                 continue
 
-            # If this file in ~/.local/share/applications is purely our override of a Flatpak/Nix/system .desktop, delete it
+            # If this file in ~/.local/share/applications is purely our override of a Flatpak/Nix/Snap/system .desktop, delete it
             has_upstream = (
                 folder == u_apps
                 and (
                     any((d / df.name).is_file() for d in fp_dirs)
                     or any((d / df.name).is_file() for d in nx_dirs)
+                    or any((d / df.name).is_file() for d in sn_dirs)
                     or (sys_apps / df.name).is_file()
                 )
             )
@@ -789,16 +872,49 @@ def label_installed_nix_apps(
     return res["updated"]
 
 
+def label_installed_snap_apps(
+    snap_name: str = "",
+    cfg: dict | None = None,
+    user_apps_dir: Path | None = None,
+    snap_export_dirs: list[Path] | None = None,
+    log_cb: Callable[[str], None] | None = None,
+) -> int:
+    """Label newly installed Snap desktop shortcuts with 'SNAP' (ProgramName SNAP)."""
+    enabled, _, _ = get_label_settings(cfg)
+    if not enabled:
+        return 0
+    cands = [
+        c
+        for c in scan_shortcuts_for_labeling(
+            cfg=cfg,
+            user_apps_dir=user_apps_dir,
+            desktop_dir=Path("/nonexistent"),
+            flatpak_export_dirs=[],
+            nix_export_dirs=[],
+            snap_export_dirs=snap_export_dirs,
+            system_apps_dir=Path("/nonexistent"),
+            is_nixos_override=True,
+        )
+        if c.kind == "snap" and (not snap_name or c.app_id.lower().startswith(snap_name.lower() + "_") or c.app_id.lower() == snap_name.lower())
+    ]
+    if not cands:
+        return 0
+    res = apply_shortcut_labels(cands, cfg=cfg, user_apps_dir=user_apps_dir, log_cb=log_cb)
+    return res["updated"]
+
+
 def prune_orphaned_shortcut_overrides(
     user_apps_dir: Path | None = None,
     flatpak_export_dirs: list[Path] | None = None,
     nix_export_dirs: list[Path] | None = None,
+    snap_export_dirs: list[Path] | None = None,
     system_apps_dir: Path | None = None,
 ) -> int:
-    """Remove Chameleon FPAK or NIX overrides in ~/.local/share/applications whose app was uninstalled."""
+    """Remove Chameleon FPAK, NIX, or SNAP overrides in ~/.local/share/applications whose app was uninstalled."""
     u_apps = user_apps_dir if user_apps_dir is not None else USER_DESKTOP_DIR
     fp_dirs = flatpak_export_dirs if flatpak_export_dirs is not None else [USER_FLATPAK_APPS_DIR, SYSTEM_FLATPAK_APPS_DIR]
     nx_dirs = nix_export_dirs if nix_export_dirs is not None else list(USER_NIX_APPS_DIRS)
+    sn_dirs = snap_export_dirs if snap_export_dirs is not None else list(SNAP_DESKTOP_EXPORT_DIRS)
     sys_apps = system_apps_dir if system_apps_dir is not None else SYSTEM_APPS_DIR
     if not u_apps.is_dir():
         return 0
@@ -814,6 +930,10 @@ def prune_orphaned_shortcut_overrides(
                     pruned += 1
             elif tag == "NIX":
                 if not any((d / df.name).is_file() for d in nx_dirs):
+                    df.unlink()
+                    pruned += 1
+            elif tag == "SNAP":
+                if not any((d / df.name).is_file() for d in sn_dirs):
                     df.unlink()
                     pruned += 1
         except OSError:

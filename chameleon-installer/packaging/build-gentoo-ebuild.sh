@@ -6,7 +6,7 @@ set -euo pipefail
 
 APP_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 DIST_DIR="${APP_DIR}/dist"
-GENTOO_VER="0.9.3_beta20261226"
+GENTOO_VER="0.9.4_beta20261226"
 TAR_NAME="chameleon-installer-${GENTOO_VER}"
 OUT_TAR="${DIST_DIR}/${TAR_NAME}.tar.gz"
 OUT_EBUILD="${DIST_DIR}/chameleon-installer-${GENTOO_VER}.ebuild"
@@ -23,7 +23,7 @@ rm -rf "${SRC}/chameleon/__pycache__"
 
 cat <<'INSTALL_EOF' > "${SRC}/install.sh"
 #!/usr/bin/env bash
-# Universal Linux Installer for Chameleon Installer (0.9.3-BETA-20261226)
+# Universal Linux Installer for Chameleon Installer (0.9.4-BETA-20261226)
 set -euo pipefail
 PREFIX="${DESTDIR:-}"
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -33,10 +33,12 @@ install -m 0644 "${SCRIPT_DIR}/chameleon/"*.py "${PREFIX}/usr/lib/chameleon-inst
 install -m 0644 "${SCRIPT_DIR}/assets/chameleon-installer.svg" "${PREFIX}/usr/lib/chameleon-installer/assets/"
 install -Dm 0755 "${SCRIPT_DIR}/bin/chameleon-installer" "${PREFIX}/usr/bin/chameleon-installer"
 install -Dm 0755 "${SCRIPT_DIR}/bin/chameleon-tui" "${PREFIX}/usr/bin/chameleon-tui"
+install -Dm 0755 "${SCRIPT_DIR}/bin/chameleon-tray" "${PREFIX}/usr/bin/chameleon-tray"
 install -Dm 0755 "${SCRIPT_DIR}/bin/chameleon-askpass" "${PREFIX}/usr/bin/chameleon-askpass"
 install -Dm 0755 "${SCRIPT_DIR}/bin/chameleon-pkg-helper" "${PREFIX}/usr/lib/chameleon-installer/chameleon-pkg-helper"
 install -Dm 0644 "${SCRIPT_DIR}/assets/chameleon-installer.desktop" "${PREFIX}/usr/share/applications/chameleon-installer.desktop"
 install -Dm 0644 "${SCRIPT_DIR}/assets/chameleon-updater.desktop" "${PREFIX}/usr/share/applications/chameleon-updater.desktop"
+install -Dm 0644 "${SCRIPT_DIR}/assets/chameleon-tray.desktop" "${PREFIX}/usr/share/applications/chameleon-tray.desktop"
 install -Dm 0644 "${SCRIPT_DIR}/assets/chameleon-installer.svg" "${PREFIX}/usr/share/icons/hicolor/scalable/apps/chameleon-installer.svg"
 install -Dm 0644 "${SCRIPT_DIR}/assets/chameleon-installer.svg" "${PREFIX}/usr/share/pixmaps/chameleon-installer.svg"
 install -Dm 0644 "${SCRIPT_DIR}/assets/org.imagineos.chameleon.policy" "${PREFIX}/usr/share/polkit-1/actions/org.imagineos.chameleon.policy"
@@ -64,7 +66,7 @@ inherit desktop python-single-r1 xdg
 
 DESCRIPTION="Chameleon Installer — Unified App Store & Updater (Portage, GURU, Flatpak & AppImages)"
 HOMEPAGE="https://imagineos.net/ https://github.com/rinkydinkyproject/ImagineOS"
-SRC_URI="https://github.com/rinkydinkyproject/ImagineOS/releases/download/chameleon-v0.9.3-BETA-20261226/${TAR_NAME}.tar.gz"
+SRC_URI="https://github.com/rinkydinkyproject/ImagineOS/releases/download/chameleon-v0.9.4-BETA-20261226/${TAR_NAME}.tar.gz"
 
 LICENSE="GPL-3+"
 SLOT="0"

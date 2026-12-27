@@ -70,7 +70,15 @@ from .appimage_engine import (
     set_appimage_source,
 )
 from .auth_session import AUTH_SESSION
+from .default_manager import (
+    get_default_manager_status,
+    launch_tray_daemon,
+    set_chameleon_as_default_package_manager,
+    set_replace_native_updater,
+    set_tray_autostart,
+)
 from .nix_backend import detect_nix_status, get_nix_install_options
+from .snap_backend import detect_snap_status, get_snap_install_options, should_show_snaps
 from .repo_catalog import (
     CatalogRepoEntry,
     get_curated_repo_catalog,
@@ -923,6 +931,98 @@ class NixSetupDialog(QDialog):
         self.accept()
 
 
+class SnapSetupDialog(QDialog):
+    """Multi-method Snap / snapd & 3rd-Party Snap Backend installer chooser."""
+
+    def __init__(self, distro: dict, pending_pkg_name: str = "", parent: QWidget | None = None):
+        super().__init__(parent)
+        self.selected_method = "snapd_native"
+        self.custom_store_url = ""
+        self.setWindowTitle("Set Up Snap / snapd & 3rd-Party Snap Backends")
+        _clamp_dialog_size(self, 660, 500, min_w=460, min_h=340)
+
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(16, 14, 16, 14)
+        lay.setSpacing(8)
+
+        hdr = QLabel("📦 Set Up Snap / snapd & 3rd-Party Snap Backends")
+        hdr.setStyleSheet("font-size: 13.5pt; font-weight: 800; color: #f5f3ff;")
+        lay.addWidget(hdr)
+
+        intro_txt = (
+            f"Snap (snapd) is not installed on {distro['pretty_name']} yet"
+            + (f" (needed to install '{pending_pkg_name}' as a Snap)." if pending_pkg_name else ".")
+            + " Choose between official snapd, desktop-integrated snapd-glib plugins, a custom/3rd-party "
+            "Snap Store URL (self-hosted snapstore-server / OpenStore / Brand Store), or storeless .snap sideloading. "
+            "Installed Snap shortcuts are automatically labeled 'ProgramName SNAP' — and you can hide Snap completely anytime in Sources & Settings:"
+        )
+        intro = QLabel(intro_txt)
+        intro.setWordWrap(True)
+        intro.setStyleSheet("color: #cbd5e1; font-size: 8.8pt;")
+        lay.addWidget(intro)
+
+        opts_scroll = QScrollArea()
+        opts_scroll.setWidgetResizable(True)
+        opts_scroll.setFrameShape(QFrame.Shape.NoFrame)
+        opts_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        opts_inner = QWidget()
+        opts_lay = QVBoxLayout(opts_inner)
+        opts_lay.setContentsMargins(0, 2, 4, 2)
+        opts_lay.setSpacing(8)
+
+        self._btn_group = QButtonGroup(self)
+        self._radios: list[tuple[QRadioButton, str]] = []
+        self.custom_url_input = QLineEdit()
+        self.custom_url_input.setPlaceholderText("https://your-custom-snap-store.example/ (for 3rd-Party / Custom Store)")
+        self.custom_url_input.setText(str(load_config().get("snap_custom_store_url") or ""))
+
+        opts = get_snap_install_options(distro.get("family"))
+        for idx, opt in enumerate(opts):
+            card = QFrame()
+            card.setObjectName("AppCard")
+            cl = QVBoxLayout(card)
+            cl.setContentsMargins(12, 8, 12, 8)
+            cl.setSpacing(3)
+            rb = QRadioButton(opt["title"])
+            rb.setStyleSheet("font-weight: 700; color: #f5f3ff; font-size: 9.2pt;")
+            if idx == 0:
+                rb.setChecked(True)
+            self._btn_group.addButton(rb)
+            self._radios.append((rb, opt["id"]))
+            cl.addWidget(rb)
+
+            sub = QLabel(opt["subtitle"])
+            sub.setWordWrap(True)
+            sub.setStyleSheet("color: #9399b2; font-size: 8.3pt; margin-left: 22px; border: none; background: transparent;")
+            cl.addWidget(sub)
+            if opt.get("needs_url"):
+                cl.addWidget(self.custom_url_input)
+            opts_lay.addWidget(card)
+
+        opts_lay.addStretch()
+        opts_scroll.setWidget(opts_inner)
+        lay.addWidget(opts_scroll, 1)
+
+        brow = QHBoxLayout()
+        brow.addStretch()
+        btn_cancel = QPushButton("Cancel")
+        btn_cancel.clicked.connect(self.reject)
+        btn_go = QPushButton("Install Selected Snap Backend")
+        btn_go.setProperty("primary", "true")
+        btn_go.clicked.connect(self._on_accept)
+        brow.addWidget(btn_cancel)
+        brow.addWidget(btn_go)
+        lay.addLayout(brow)
+
+    def _on_accept(self):
+        for rb, mid in self._radios:
+            if rb.isChecked():
+                self.selected_method = mid
+                break
+        self.custom_store_url = self.custom_url_input.text().strip()
+        self.accept()
+
+
 class CuratedRepoCatalogDialog(QDialog):
     """Checkbox catalog to discover & add 3rd-party Nix sources, popular distro repos & Flatpak remotes."""
 
@@ -1102,14 +1202,14 @@ class ShortcutLabelDialog(QDialog):
         self.candidates = list(candidates)
         self.selected_candidates: list[ShortcutCandidate] = []
         self.restore_requested = False
-        self.setWindowTitle("Label Flatpak (FPAK), AppImage (AIMG) & Nix (NIX) Shortcuts")
+        self.setWindowTitle("Label Flatpak (FPAK), AppImage (AIMG), Nix (NIX) & Snap (SNAP) Shortcuts")
         _clamp_dialog_size(self, 760, 500, min_w=500, min_h=360)
 
         lay = QVBoxLayout(self)
         lay.setContentsMargins(18, 16, 18, 16)
         lay.setSpacing(10)
 
-        hdr = QLabel("Label Flatpak (FPAK), AppImage (AIMG) & Nix (NIX) Shortcuts")
+        hdr = QLabel("Label Flatpak (FPAK), AppImage (AIMG), Nix (NIX) & Snap (SNAP) Shortcuts")
         hdr.setStyleSheet("font-size: 13.5pt; font-weight: 800; color: #f5f3ff;")
         lay.addWidget(hdr)
 
@@ -2532,6 +2632,8 @@ class ChameleonMainWindow(QMainWindow):
         self.self_update_banner.hide()
         self._self_update_info: SelfUpdateInfo | None = None
         self._last_update_mode: str = ""
+        self._auto_self_upd_attempted_ver: str = ""
+        self._auto_restart_scheduled: bool = False
         cclay.addWidget(self.self_update_banner)
 
         # ---- Main Stacked Views ----
@@ -2617,7 +2719,7 @@ class ChameleonMainWindow(QMainWindow):
         self.setCentralWidget(root)
 
         # Open requested initial view
-        tab_map = {0: "discover", 1: "updates", 2: "installed", 3: "sources"}
+        tab_map = {0: "discover", 1: "updates", 2: "installed", 3: "sources", 4: "security"}
         self._open_nav(tab_map.get(initial_tab, "discover"))
 
         # Quietly auto-discover any existing AppImages on the system & attach repos in the background
@@ -2868,6 +2970,8 @@ class ChameleonMainWindow(QMainWindow):
         ]
         if self.native_type != "nix":
             chip_defs.append(("nix", "Nix · Nixpkgs", bool(self.cfg.get("include_nix_search", True)), "true"))
+        snap_visible = should_show_snaps(self.cfg)
+        chip_defs.append(("snap", "Snap", snap_visible, "true"))
         chip_defs.append((self.community_type, self.distro["community_label"], comm_enabled, "community"))
         for key, text, initial_checked, chip_style in chip_defs:
             btn = QPushButton(text)
@@ -2876,6 +2980,8 @@ class ChameleonMainWindow(QMainWindow):
             btn.setProperty("chip", chip_style)
             btn.setProperty("checked", "true" if initial_checked else "false")
             btn.clicked.connect(lambda checked, k=key: self._on_source_chip_toggled(k, checked))
+            if key == "snap":
+                btn.setVisible(snap_visible)
             chip_row.addWidget(btn)
             self.source_chips[key] = btn
         chip_row.addStretch()
@@ -3693,7 +3799,7 @@ class ChameleonMainWindow(QMainWindow):
         pl.addWidget(self.chk_web_shots)
 
         self.chk_label_shortcuts = QCheckBox(
-            "Automatically label newly installed Flatpaks (FPAK), AppImages (AIMG) & cross-distro Nix apps (NIX on non-NixOS)"
+            "Automatically label newly installed Flatpaks (FPAK), AppImages (AIMG), Nix apps (NIX on non-NixOS) & Snaps (SNAP)"
         )
         self.chk_label_shortcuts.setChecked(bool(self.cfg.get("label_shortcuts_enabled", True)))
         self.chk_label_shortcuts.toggled.connect(self._save_prefs)
@@ -3705,6 +3811,57 @@ class ChameleonMainWindow(QMainWindow):
         self.chk_nix_search.setChecked(bool(self.cfg.get("include_nix_search", True)))
         self.chk_nix_search.toggled.connect(self._save_prefs)
         pl.addWidget(self.chk_nix_search)
+
+        self.chk_force_self_upd = QCheckBox(
+            "Force automatic Chameleon Installer self-updates & auto-restart (always keep Chameleon up to date without prompting)"
+        )
+        self.chk_force_self_upd.setChecked(bool(self.cfg.get("auto_self_update_force", True)))
+        self.chk_force_self_upd.toggled.connect(self._save_prefs)
+        pl.addWidget(self.chk_force_self_upd)
+
+        # ---- System Integration: Default Package Manager & Taskbar Update Notifier ----
+        dm_st = get_default_manager_status()
+        sys_sep = QFrame()
+        sys_sep.setFrameShape(QFrame.Shape.HLine)
+        sys_sep.setStyleSheet("background-color: #2c2745; max-height: 1px; margin: 4px 0px;")
+        pl.addWidget(sys_sep)
+
+        sys_int_hdr = QLabel("Default Package Manager & Taskbar Update Notifier")
+        sys_int_hdr.setStyleSheet(f"color: #e9d5ff; font-size: {_sp(9.6, sc)}; font-weight: 700; border: none; background: transparent;")
+        pl.addWidget(sys_int_hdr)
+
+        row_dm = QHBoxLayout()
+        self.chk_default_pkgmgr = QCheckBox(
+            "Set Chameleon Installer as Default Package Manager (Flatpak, RPM, DEB, AppImage, appstream://, snap://)"
+        )
+        self.chk_default_pkgmgr.setChecked(bool(dm_st["is_default_pkgmgr"]))
+        self.chk_default_pkgmgr.toggled.connect(self._on_toggle_default_pkgmgr)
+        row_dm.addWidget(self.chk_default_pkgmgr, 1)
+        pl.addLayout(row_dm)
+
+        row_tray = QHBoxLayout()
+        self.chk_tray_autostart = QCheckBox("Enable Chameleon Taskbar Update & Security Notifier at login (chameleon-tray)")
+        self.chk_tray_autostart.setChecked(bool(dm_st["tray_autostart"]))
+        self.chk_tray_autostart.toggled.connect(self._on_toggle_tray_autostart)
+        row_tray.addWidget(self.chk_tray_autostart, 1)
+        self.btn_launch_tray = QPushButton("🔔 Launch Tray Now")
+        self.btn_launch_tray.clicked.connect(self._launch_tray_now)
+        row_tray.addWidget(self.btn_launch_tray)
+        pl.addLayout(row_tray)
+
+        det_native = dm_st["detected_native_updaters"]
+        det_hint = f" (detected: {', '.join(det_native[:3])})" if det_native else ""
+        self.chk_replace_native_upd = QCheckBox(
+            f"Replace native system updater tray icon with Chameleon Tray{det_hint} — 100% reversible"
+        )
+        self.chk_replace_native_upd.setChecked(bool(dm_st["native_updater_replaced"]))
+        self.chk_replace_native_upd.toggled.connect(self._on_toggle_replace_native_updater)
+        pl.addWidget(self.chk_replace_native_upd)
+
+        nix_sep = QFrame()
+        nix_sep.setFrameShape(QFrame.Shape.HLine)
+        nix_sep.setStyleSheet("background-color: #2c2745; max-height: 1px; margin: 4px 0px;")
+        pl.addWidget(nix_sep)
 
         # Cross-Distro Nix Package Manager Status & 1-Click Setup Row
         nix_st = detect_nix_status()
@@ -3734,6 +3891,36 @@ class ChameleonMainWindow(QMainWindow):
         btn_nix_sources.clicked.connect(lambda: self._open_repo_catalog_dialog(initial_tab=0))
         row_nix.addWidget(btn_nix_sources)
         pl.addLayout(row_nix)
+
+        # Snap / snapd & 3rd-Party Snap Backends Status + Complete Hide Toggle
+        snap_st = detect_snap_status()
+        row_snap = QHBoxLayout()
+        if bool(self.cfg.get("hide_snaps", False)):
+            snap_txt = "📦 Snap / snapd is completely hidden across Storefront, Search, Updates & My Apps"
+        elif snap_st["installed"]:
+            snap_txt = f"📦 Snap Active ({snap_st['version'] or 'snapd installed'}) — installed Snap apps are auto-labeled 'SNAP'"
+        elif snap_st["is_ubuntu_based"]:
+            snap_txt = "📦 Snap enabled by default for Ubuntu-based systems (click Set Up Snap to install snapd or a 3rd-party backend)"
+        else:
+            snap_txt = "📦 Snap / snapd not installed (optional: enable official snapd, snapd-glib, custom store, or .snap sideloading)"
+        self.lbl_snap_status = QLabel(snap_txt)
+        self.lbl_snap_status.setWordWrap(True)
+        self.lbl_snap_status.setStyleSheet("color: #fed7aa; font-size: 8.8pt; font-weight: 600; border: none; background: transparent;")
+        row_snap.addWidget(self.lbl_snap_status, 1)
+        self.btn_setup_snap = QPushButton("📦 Set Up Snap / 3rd-Party Backends…")
+        self.btn_setup_snap.setToolTip(
+            "Install official snapd, desktop snapd-glib plugins, configure a 3rd-party/custom Snap Store URL, or storeless .snap sideloading."
+        )
+        self.btn_setup_snap.clicked.connect(self._prompt_setup_snap)
+        row_snap.addWidget(self.btn_setup_snap)
+        pl.addLayout(row_snap)
+
+        self.chk_hide_snaps = QCheckBox(
+            "Hide Snap / snapd completely (removes Snaps from Discover, Search filter chips, Updates & My Apps)"
+        )
+        self.chk_hide_snaps.setChecked(bool(self.cfg.get("hide_snaps", False)))
+        self.chk_hide_snaps.toggled.connect(self._on_toggle_hide_snaps)
+        pl.addWidget(self.chk_hide_snaps)
 
         row_btns = QGridLayout()
         row_btns.setSpacing(_px(7, sc, lo=4))
@@ -4255,7 +4442,65 @@ class ChameleonMainWindow(QMainWindow):
         self.cfg["fetch_web_screenshots"] = self.chk_web_shots.isChecked()
         self.cfg["label_shortcuts_enabled"] = self.chk_label_shortcuts.isChecked()
         self.cfg["include_nix_search"] = self.chk_nix_search.isChecked()
+        if hasattr(self, "chk_force_self_upd"):
+            self.cfg["auto_self_update_force"] = self.chk_force_self_upd.isChecked()
         save_config(self.cfg)
+
+    def _on_toggle_default_pkgmgr(self, checked: bool):
+        _, msg = set_chameleon_as_default_package_manager(enable=checked)
+        self.cfg = load_config()
+        self._set_status(msg)
+        self._append_log(f"[+] {msg}")
+
+    def _on_toggle_tray_autostart(self, checked: bool):
+        _, msg = set_tray_autostart(enable=checked)
+        self.cfg = load_config()
+        self._set_status(msg)
+        self._append_log(f"[+] {msg}")
+
+    def _on_toggle_replace_native_updater(self, checked: bool):
+        _, msg = set_replace_native_updater(enable=checked)
+        self.cfg = load_config()
+        if checked and hasattr(self, "chk_tray_autostart"):
+            self.chk_tray_autostart.blockSignals(True)
+            self.chk_tray_autostart.setChecked(True)
+            self.chk_tray_autostart.blockSignals(False)
+        self._set_status(msg)
+        self._append_log(f"[+] {msg}")
+
+    def _launch_tray_now(self):
+        ok = launch_tray_daemon()
+        self._set_status("Chameleon Taskbar Update Notifier launched in system tray." if ok else "Could not find chameleon-tray binary.")
+
+    def _on_toggle_hide_snaps(self, checked: bool):
+        self.cfg["hide_snaps"] = bool(checked)
+        save_config(self.cfg)
+        self._section_cache.clear()
+        show_snap = should_show_snaps(self.cfg)
+        if "snap" in self.source_chips:
+            btn = self.source_chips["snap"]
+            btn.setVisible(show_snap)
+            btn.setChecked(show_snap)
+            btn.setProperty("checked", "true" if show_snap else "false")
+            btn.style().unpolish(btn)
+            btn.style().polish(btn)
+        if hasattr(self, "lbl_snap_status"):
+            if checked:
+                self.lbl_snap_status.setText("📦 Snap / snapd is completely hidden across Storefront, Search, Updates & My Apps")
+            else:
+                st = detect_snap_status()
+                self.lbl_snap_status.setText(
+                    f"📦 Snap Active ({st['version'] or 'snapd installed'}) — installed Snap apps are auto-labeled 'SNAP'"
+                    if st["installed"]
+                    else "📦 Snap visibility restored — click 'Set Up Snap / 3rd-Party Backends…' to install snapd or a custom backend"
+                )
+        self._set_status("Snap / snapd hidden completely across Chameleon." if checked else "Snap / snapd visibility enabled.")
+
+    def _prompt_setup_snap(self, pending_pkg_name: str = ""):
+        dlg = SnapSetupDialog(self.distro, pending_pkg_name=pending_pkg_name, parent=self)
+        if dlg.exec() == QDialog.DialogCode.Accepted:
+            ref = f"{dlg.selected_method}|{dlg.custom_store_url}" if dlg.custom_store_url else dlg.selected_method
+            self._apply_updates("snap_setup", target_ref=ref)
 
     def _prompt_setup_nix(self, pending_pkg_name: str = ""):
         dlg = NixSetupDialog(self.distro, pending_pkg_name=pending_pkg_name, parent=self)
@@ -4507,6 +4752,11 @@ class ChameleonMainWindow(QMainWindow):
                 self._prompt_setup_nix(pending_pkg_name=item.name)
                 return
 
+        if item.source_type == "snap" and action == "install":
+            if not detect_snap_status()["installed"]:
+                self._prompt_setup_snap(pending_pkg_name=item.name)
+                return
+
         if item.source_type in ("opi", "aur", "pacstall", "copr", "guru", "sbo") and action == "install":
             if not self._ensure_community_acknowledged():
                 return
@@ -4516,7 +4766,7 @@ class ChameleonMainWindow(QMainWindow):
             return
 
         # Run YaST-style non-destructive dependency preflight BEFORE installing native/community packages!
-        if action == "install" and item.source_type not in ("flatpak", "appimage", "nix", "nix_flake"):
+        if action == "install" and item.source_type not in ("flatpak", "appimage", "nix", "nix_flake", "snap"):
             self._run_preflight_check(item, interactive_only=False)
             return
 
@@ -4857,6 +5107,12 @@ class ChameleonMainWindow(QMainWindow):
         if self._last_update_mode == "self_update" and ok:
             self.self_update_banner.hide()
             self.btn_self_upd_sb.setText("✓ Chameleon Updated")
+            if bool(self.cfg.get("auto_self_update_force", True)):
+                self._set_status(f"✓ {msg} — restarting Chameleon automatically…")
+                self._auto_restart_scheduled = True
+                if os.environ.get("QT_QPA_PLATFORM") != "offscreen":
+                    QTimer.singleShot(450, self._restart_chameleon)
+                return
             ans = QMessageBox.question(
                 self,
                 "Chameleon Installer Updated",
@@ -4905,7 +5161,20 @@ class ChameleonMainWindow(QMainWindow):
             )
             self.self_update_banner.show()
             self.btn_self_upd_sb.setText(f"⬆ Update to v{info.latest_version}")
-            if manual:
+            # Force-update Chameleon automatically & restart without asking whenever a newer release is found
+            if (
+                bool(self.cfg.get("auto_self_update_force", True))
+                and self._auto_self_upd_attempted_ver != info.latest_version
+                and (self._active_worker is None or not self._active_worker.isRunning())
+            ):
+                self._auto_self_upd_attempted_ver = info.latest_version
+                self.self_update_lbl.setText(
+                    f"⬆ Automatically updating Chameleon Installer to v{info.latest_version} ({info.asset_kind_label}) — will restart when complete…"
+                )
+                self._set_status(f"Auto-updating Chameleon to v{info.latest_version}…")
+                if os.environ.get("QT_QPA_PLATFORM") != "offscreen":
+                    self._apply_updates("self_update")
+            elif manual:
                 self._set_status(f"Chameleon v{info.latest_version} is available — click 'Update Chameleon Now' to install.")
         else:
             self.self_update_banner.hide()
@@ -5438,8 +5707,49 @@ def main(argv: list[str] | None = None) -> int:
     args = argv if argv is not None else sys.argv[1:]
     if "--help" in args or "-h" in args:
         print(f"Chameleon Installer v{__version__} — Cross-Distro Unified App Store & System Updater")
-        print("Usage: chameleon-installer [--updates] [--installed] [--sources] [--search <query>] [--setup-nix [--official]] [--label-shortcuts [--apply|--restore]] [--check-self-update] [--self-update [--force]]")
+        print(
+            "Usage: chameleon-installer [--updates] [--security] [--installed] [--sources] [--search <query>] "
+            "[--set-default-pkgmgr [--restore]] [--tray] [--setup-nix [--native|--official|--single]] "
+            "[--setup-snap [--desktop|--custom-url <url>|--sideload]] [--hide-snaps|--show-snaps] "
+            "[--label-shortcuts [--apply|--restore]] [--check-self-update] [--self-update [--force]]"
+        )
         return 0
+    if "--set-default-pkgmgr" in args:
+        enable = "--restore" not in args
+        ok, msg = set_chameleon_as_default_package_manager(enable=enable)
+        print(f"[{'+' if ok else '!'}] {msg}")
+        if "--replace-updater" in args:
+            _, umsg = set_replace_native_updater(enable=enable)
+            print(f"[+] {umsg}")
+        return 0 if ok else 1
+    if "--restore-default-pkgmgr" in args:
+        _, msg = set_chameleon_as_default_package_manager(enable=False)
+        _, umsg = set_replace_native_updater(enable=False)
+        print(f"[+] {msg}\n[+] {umsg}")
+        return 0
+    if "--hide-snaps" in args or "--show-snaps" in args:
+        cfg_s = load_config()
+        cfg_s["hide_snaps"] = "--hide-snaps" in args
+        save_config(cfg_s)
+        print("[+] Snap / snapd completely hidden." if cfg_s["hide_snaps"] else "[+] Snap / snapd visibility enabled.")
+        return 0
+    if "--setup-snap" in args:
+        custom_u = ""
+        if "--custom-url" in args:
+            ci = args.index("--custom-url")
+            if ci + 1 < len(args):
+                custom_u = args[ci + 1]
+        method = (
+            "custom_store" if custom_u
+            else ("sideload_squashfs" if "--sideload" in args else ("snapd_desktop_glib" if "--desktop" in args else "snapd_native"))
+        )
+        ref = f"{method}|{custom_u}" if custom_u else method
+        ok, msg, _ = apply_selected_updates("snap_setup", target_ref=ref, log_cb=print)
+        print(f"[{'+' if ok else '!'}] {msg}")
+        return 0 if ok else 1
+    if "--tray" in args:
+        from .tray import main as tray_main
+        return tray_main()
     if "--setup-nix" in args:
         method = (
             "native_pkg" if "--native" in args
@@ -5523,6 +5833,8 @@ def main(argv: list[str] | None = None) -> int:
         initial_tab = 2
     elif "--sources" in args:
         initial_tab = 3
+    elif "--security" in args:
+        initial_tab = 4
 
     win = ChameleonMainWindow(initial_tab=initial_tab)
     if "--search" in args:
@@ -5530,6 +5842,20 @@ def main(argv: list[str] | None = None) -> int:
         if idx + 1 < len(args):
             win.search_input.setText(args[idx + 1])
             win._run_search()
+    else:
+        # Handle store URI schemes (appstream://..., snap://...) or package filenames when launched as Default Package Manager
+        for pos in args:
+            if pos.startswith("-"):
+                continue
+            if pos.startswith(("appstream://", "snap://")):
+                q = pos.split("://", 1)[1].strip("/").split("/")[-1]
+                if q:
+                    win.search_input.setText(q)
+                    win._run_search()
+                break
+            if pos.lower().endswith(".appimage") and Path(pos).is_file():
+                QTimer.singleShot(600, lambda p=pos: win._append_log(f"[*] Opened AppImage via Default Package Manager: {p}"))
+                break
     win.show()
     return app.exec()
 

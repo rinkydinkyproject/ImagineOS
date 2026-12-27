@@ -148,6 +148,13 @@ SOURCE_BADGE_META = {
         "border": "#818cf8",
         "fg": "#e0e7ff",
     },
+    "snap": {
+        "short": "Snap",
+        "label": "Snap · Snapcraft",
+        "bg": "#3b1d0c",
+        "border": "#fb923c",
+        "fg": "#fed7aa",
+    },
     "github_bundled": {
         "short": "GitHub",
         "label": "Bundled App",
@@ -233,6 +240,24 @@ def is_imagineos() -> bool:
     return "imagineos" in combined or Path("/etc/imagineos-release").is_file()
 
 
+def is_ubuntu_based(os_release: dict[str, str] | None = None) -> bool:
+    """Return True for Ubuntu and Ubuntu-derived distros (Kubuntu, Mint, Pop!_OS, Zorin, KDE neon, Elementary, etc.)."""
+    osr = os_release if os_release is not None else read_os_release()
+    did = osr.get("ID", "").lower().strip()
+    like = osr.get("ID_LIKE", "").lower()
+    name = osr.get("NAME", "").lower()
+    ubuntu_ids = {
+        "ubuntu", "kubuntu", "xubuntu", "lubuntu", "ubuntu-mate", "ubuntu-budgie",
+        "ubuntu-unity", "edubuntu", "ubuntustudio", "pop", "linuxmint", "elementary",
+        "zorin", "neon", "tuxedo", "bodhi", "kdeneon",
+    }
+    if did in ubuntu_ids:
+        return True
+    if did != "debian" and ("ubuntu" in like.split() or "ubuntu" in name):
+        return True
+    return False
+
+
 def detect_aur_helper() -> str:
     for helper in ("yay", "paru"):
         if shutil.which(helper):
@@ -306,6 +331,7 @@ def get_distro_info() -> dict[str, Any]:
         "base_distro": base_distro,
         "family": family,
         "is_imagineos": is_imagineos(),
+        "is_ubuntu_based": is_ubuntu_based(osr),
         "arch": arch,
         "immutable": is_immutable_system(),
         "aur_helper": aur_helper,
@@ -434,6 +460,16 @@ DEFAULT_CONFIG: dict[str, Any] = {
     "update_all_include_appimages": True,
     "update_all_cleanup_old_appimages": False,
     "update_all_include_aur": True,
+    "auto_self_update_force": True,
+    "hide_snaps": False,
+    "snap_enabled": None,  # None = auto (enabled on Ubuntu-based distros or when snapd is installed)
+    "snap_custom_store_url": "",
+    "snap_backend_mode": "snapd",  # snapd | snapd_desktop | custom_store | sideload
+    "shortcut_label_snap": "SNAP",
+    "tray_enabled": False,
+    "tray_check_interval_min": 60,
+    "replace_native_updater": False,
+    "default_package_manager": False,
     "cache_ttl_hours": 24,
     "github_token": "",
 }

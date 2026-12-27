@@ -668,8 +668,43 @@ def main(argv: list[str] | None = None) -> int:
     args = argv if argv is not None else sys.argv[1:]
     if "--help" in args or "-h" in args:
         print(f"Chameleon-TUI v{__version__} — ImagineOS Unified Terminal App Store & Updater")
-        print("Usage: chameleon-tui [--setup-nix [--native|--determinate|--daemon|--single]] [--repo-catalog] [--label-shortcuts [--apply|--restore]] [--check-self-update] [--self-update [--force]] [--security-audit] [--check-deps <pkg>] [--cve <pkg> [version]] [--cleanup-appimages [--apply]] [--help]")
+        print(
+            "Usage: chameleon-tui [--set-default-pkgmgr [--restore]] [--setup-nix [--native|--determinate|--daemon|--single]] "
+            "[--setup-snap [--desktop|--custom-url <url>|--sideload]] [--hide-snaps|--show-snaps] [--repo-catalog] "
+            "[--label-shortcuts [--apply|--restore]] [--check-self-update] [--self-update [--force]] "
+            "[--security-audit] [--check-deps <pkg>] [--cve <pkg> [version]] [--cleanup-appimages [--apply]] [--help]"
+        )
         return 0
+    if "--set-default-pkgmgr" in args:
+        from .default_manager import set_chameleon_as_default_package_manager, set_replace_native_updater
+        en = "--restore" not in args
+        ok, msg = set_chameleon_as_default_package_manager(enable=en)
+        print(f"[{'+' if ok else '!'}] {msg}")
+        if "--replace-updater" in args:
+            _, umsg = set_replace_native_updater(enable=en)
+            print(f"[+] {umsg}")
+        return 0 if ok else 1
+    if "--hide-snaps" in args or "--show-snaps" in args:
+        from .models import load_config, save_config
+        cfg_s = load_config()
+        cfg_s["hide_snaps"] = "--hide-snaps" in args
+        save_config(cfg_s)
+        print("[+] Snap / snapd completely hidden." if cfg_s["hide_snaps"] else "[+] Snap / snapd visibility enabled.")
+        return 0
+    if "--setup-snap" in args:
+        custom_u = ""
+        if "--custom-url" in args:
+            ci = args.index("--custom-url")
+            if ci + 1 < len(args):
+                custom_u = args[ci + 1]
+        method = (
+            "custom_store" if custom_u
+            else ("sideload_squashfs" if "--sideload" in args else ("snapd_desktop_glib" if "--desktop" in args else "snapd_native"))
+        )
+        ref = f"{method}|{custom_u}" if custom_u else method
+        ok, msg, _ = apply_selected_updates("snap_setup", target_ref=ref, log_cb=print)
+        print(f"[{'+' if ok else '!'}] {msg}")
+        return 0 if ok else 1
     if "--repo-catalog" in args:
         from .repo_catalog import get_curated_repo_catalog
         cat = get_curated_repo_catalog(allow_remote=True)

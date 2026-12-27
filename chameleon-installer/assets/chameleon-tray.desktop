@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Version=1.0
+Name=Chameleon Update Notifier
+GenericName=Software Update Notifier
+Comment=Taskbar update & CVE security notifier for Chameleon Installer (can replace native system updaters)
+Exec=/usr/bin/chameleon-tray
+Icon=chameleon-installer
+Terminal=false
+Categories=System;Settings;PackageManager;
+X-GNOME-Autostart-enabled=true
+X-KDE-autostart-phase=2

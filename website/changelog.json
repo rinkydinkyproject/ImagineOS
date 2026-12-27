@@ -33,14 +33,18 @@
       ]
     },
     {
-      "version": "Chameleon Installer & TUI 0.9.3-BETA",
+      "version": "Chameleon Installer & TUI 0.9.4-BETA",
       "date": "2026-12-26",
       "status": "Latest Beta · 7 Distro Families + ImagineOS OTA",
       "badge": "beta",
-      "release_url": "https://github.com/rinkydinkyproject/ImagineOS/releases/tag/chameleon-v0.9.3-BETA-20261226",
+      "release_url": "https://github.com/rinkydinkyproject/ImagineOS/releases/tag/chameleon-v0.9.4-BETA-20261226",
       "archive_url": "",
-      "summary": "Unified cross-distro Linux App Store (Qt6 Desktop GUI + pure-curses purple Chameleon-TUI) with full Nix origin site/repo & AppStream icon resolution, MacBook Air small-screen responsive scaling, collapsible sidebar, native NixOS support, multi-method cross-distro Nix setup, graphical Nixpkgs browsing, checkbox repo & 3rd-party Nix source catalog, built-in self-updating, and universal FPAK / AIMG / NIX shortcut labeling.",
+      "summary": "Unified cross-distro Linux App Store (Qt6 Desktop GUI + pure-curses purple Chameleon-TUI + chameleon-tray taskbar updater) with Default Package Manager integration, forced zero-prompt Chameleon self-updates with auto-restart, full Snap/snapd & 3rd-party Snap backends (Ubuntu auto-default + complete hide toggle + SNAP labeling), Nix origin icons, and MacBook Air small-screen scaling.",
       "highlights": [
+        {
+          "tag": "new",
+          "text": "0.9.4-BETA — Default Package Manager + Taskbar Update Notifier (chameleon-tray) + Forced Self-Updates + Full Snap/snapd & 3rd-Party Snap Backends: register Chameleon as default handler for Flatpak/RPM/DEB/AppImage/appstream:// with 1-click Restore; launch the dynamically badged taskbar updater/CVE notifier & reversibly replace native tray updaters; force-update & auto-restart Chameleon automatically whenever a new release drops; browse/install Snaps with official Snapcraft icons, SNAP shortcut labels, Ubuntu auto-default, 3rd-party/custom Snap Store & sideload setup options, or hide Snap completely with one checkbox."
+        },
         {
           "tag": "improved",
           "text": "0.9.3-BETA — Full Nix Application Icons Everywhere (Discover, Search, 3rd-Party Flakes, Detail & My Apps): fixed static Flathub icon paths on Nix storefront cards and added a multi-tier origin icon resolver pulling high-res icons from live verified Flathub AppStream (with v2 self-healing), origin GitHub repos, official project websites (apple-touch-icon / <link rel=\"icon\"> PNG/SVG/ICO), cross-format search sharing, and local Nix .desktop files."

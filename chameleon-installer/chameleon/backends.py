@@ -49,6 +49,18 @@ from .nix_backend import (
     search_third_party_nix_sources,
     upgrade_nix_packages,
 )
+from .snap_backend import (
+    build_snap_setup_command,
+    build_snap_storefront_shelf,
+    check_snap_updates,
+    detect_snap_status,
+    install_snap_package,
+    list_installed_snaps,
+    remove_snap_package,
+    search_snaps,
+    should_show_snaps,
+    upgrade_snap_packages,
+)
 from .self_update import (
     check_chameleon_self_update,
     perform_chameleon_self_update,
@@ -105,6 +117,7 @@ from .models import (
     get_system_arch,
     is_immutable_system,
     load_config,
+    save_config,
 )
 from .security_cve import (
     assess_package_ownership,
@@ -715,6 +728,8 @@ def list_installed_native(filter_text: str = "", limit: int = 250) -> list[AppIt
         base = list_installed_rpms(filter_text, limit=limit)
     if detect_nix_status()["installed"]:
         base.extend(list_installed_nix(filter_text, limit=80))
+    if should_show_snaps() and detect_snap_status()["installed"]:
+        base.extend(list_installed_snaps(filter_text, limit=80))
     return base[:limit]
 
 
@@ -1667,6 +1682,7 @@ def load_storefront_section(section: str) -> dict[str, list[AppItem]]:
     if section == "discover":
         ai_shelf = _build_curated_appimage_shelf(ai_idx, native_idx, aur_map)
         nix_shelf = build_nix_storefront_shelf("discover", flathub_icon_map=fh_icon_map) if (load_config().get("include_nix_search", True) or detect_distro_family() == "nixos") else []
+        snap_shelf = build_snap_storefront_shelf("discover", flathub_icon_map=fh_icon_map) if should_show_snaps() else []
         ordered: dict[str, list[AppItem]] = {}
         for k, v in shelves.items():
             ordered[k] = v
@@ -1675,12 +1691,18 @@ def load_storefront_section(section: str) -> dict[str, list[AppItem]]:
                     ordered["Featured Portable AppImages"] = ai_shelf
                 if nix_shelf:
                     ordered["Featured Nixpkgs Apps (Reproducible)"] = nix_shelf
+                if snap_shelf:
+                    ordered["Featured Snap Apps"] = snap_shelf
         shelves = ordered
     else:
         if load_config().get("include_nix_search", True) or detect_distro_family() == "nixos":
             nix_shelf = build_nix_storefront_shelf(section, flathub_icon_map=fh_icon_map)
             if nix_shelf:
                 shelves["Featured Nixpkgs Picks"] = nix_shelf
+        if should_show_snaps():
+            snap_shelf = build_snap_storefront_shelf(section, flathub_icon_map=fh_icon_map)
+            if snap_shelf:
+                shelves["Featured Snap Picks"] = snap_shelf
     return shelves
 
 
@@ -1814,6 +1836,27 @@ def get_item_dependencies(item: AppItem) -> tuple[list[str], list[str], str]:
 def _populate_native_provenance(item: AppItem) -> None:
     """Extract last-updated build/release dates, repo packager & upstream URL from native/AppImage metadata."""
     stype = item.source_type
+    if stype == "snap":
+        if action == "install":
+            classic = str(item.extra.get("confinement") or "").lower() == "classic"
+            ok, msg = install_snap_package(
+                item.install_ref or item.name,
+                classic=classic,
+                log_cb=log_cb,
+                pct_cb=pct_cb,
+                proc_cb=proc_cb,
+                run_priv_cb=_run_privileged,
+                cfg=cfg,
+            )
+            return ok, msg, False
+        ok, msg = remove_snap_package(
+            item.install_ref or item.name,
+            log_cb=log_cb,
+            proc_cb=proc_cb,
+            run_priv_cb=_run_privileged,
+        )
+        return ok, msg, False
+
     if stype in ("nix", "nix_flake"):
         if action == "install":
             ok, msg = install_nix_package(
@@ -2196,6 +2239,8 @@ def unified_search(query: str, sources: set[str], cfg: dict) -> list[AppItem]:
         ):
             futures[pool.submit(search_nix, q)] = "nix"
             futures[pool.submit(search_third_party_nix_sources, q)] = "nix_flake"
+        if "snap" in sources and should_show_snaps(cfg=cfg):
+            futures[pool.submit(search_snaps, q, 25, None, cfg)] = "snap"
 
         for fut in as_completed(futures):
             try:
@@ -2225,7 +2270,7 @@ def unified_search(query: str, sources: set[str], cfg: dict) -> list[AppItem]:
     _attach_cross_source_alternates(results)
 
     qlow = q.lower()
-    type_order = {"rpm": 0, "pacman": 0, "apt": 0, "dnf": 0, "portage": 0, "slackpkg": 0, "nix": 1, "flatpak": 1, "appimage": 2, "opi": 3, "aur": 3}
+    type_order = {"rpm": 0, "pacman": 0, "apt": 0, "dnf": 0, "portage": 0, "slackpkg": 0, "nix": 1, "flatpak": 1, "snap": 2, "appimage": 2, "opi": 3, "aur": 3}
 
     def sort_key(it: AppItem):
         nlow = it.name.lower()
@@ -2620,6 +2665,27 @@ def execute_app_action(
 ) -> tuple[bool, str, bool]:
     stype = item.source_type
 
+    if stype == "snap":
+        if action == "install":
+            classic = str(item.extra.get("confinement") or "").lower() == "classic"
+            ok, msg = install_snap_package(
+                item.install_ref or item.name,
+                classic=classic,
+                log_cb=log_cb,
+                pct_cb=pct_cb,
+                proc_cb=proc_cb,
+                run_priv_cb=_run_privileged,
+                cfg=cfg,
+            )
+            return ok, msg, False
+        ok, msg = remove_snap_package(
+            item.install_ref or item.name,
+            log_cb=log_cb,
+            proc_cb=proc_cb,
+            run_priv_cb=_run_privileged,
+        )
+        return ok, msg, False
+
     if stype in ("nix", "nix_flake"):
         if action == "install":
             ok, msg = install_nix_package(
@@ -2837,13 +2903,15 @@ def check_all_updates(log_cb: Callable[[str], None] | None = None) -> list[Updat
             futs.append(pool.submit(check_bundled_github_updates))
         if family != "nixos" and detect_nix_status()["installed"]:
             futs.append(pool.submit(check_nix_updates))
+        if should_show_snaps() and detect_snap_status()["installed"]:
+            futs.append(pool.submit(check_snap_updates))
 
         for fut in as_completed(futs):
             try:
                 updates.extend(fut.result())
             except Exception:
                 pass
-    order = {"chameleon_self": -1, "appimage": 0, "github_bundled": 1, "flatpak": 2, "nix": 2, "pacman": 3, "rpm": 3, "apt": 3, "dnf": 3, "portage": 3, "slackpkg": 3, "aur": 4, "pacstall": 4}
+    order = {"chameleon_self": -1, "appimage": 0, "github_bundled": 1, "flatpak": 2, "nix": 2, "snap": 2, "pacman": 3, "rpm": 3, "apt": 3, "dnf": 3, "portage": 3, "slackpkg": 3, "aur": 4, "pacstall": 4}
     updates.sort(key=lambda u: (order.get(u.source_type, 9), u.name.lower()))
 
     # Enrich top pending updates with live CVE scores / urgency badges (fast cached OSV queries)
@@ -2878,6 +2946,29 @@ def apply_selected_updates(
 ) -> tuple[bool, str, bool]:
     family = detect_distro_family()
     reboot_flag = [False]
+
+    if mode == "snap_setup":
+        parts = (target_ref or "snapd_native").split("|", 1)
+        method = parts[0] or "snapd_native"
+        custom_url = parts[1].strip() if len(parts) > 1 else ""
+        if log_cb:
+            log_cb(f"[*] Setting up Snap backend ({method} on {family})…")
+        cmd = build_snap_setup_command(method=method, distro_family=family, custom_store_url=custom_url)
+        rc = _run_privileged(cmd, log_cb=log_cb, pct_cb=pct_cb, proc_cb=proc_cb, reboot_flag=reboot_flag)
+        if rc == 0:
+            cfg = load_config()
+            cfg["hide_snaps"] = False
+            cfg["snap_enabled"] = True
+            cfg["snap_backend_mode"] = method
+            if custom_url:
+                cfg["snap_custom_store_url"] = custom_url
+            save_config(cfg)
+            return True, f"Snap backend ({method}) installed & activated! Snap apps are now enabled and labeled 'SNAP'.", reboot_flag[0]
+        return False, f"Snap setup ({method}) failed (exit {rc}).", reboot_flag[0]
+
+    if mode == "snap_only":
+        ok_s, msg_s = upgrade_snap_packages(log_cb=log_cb, pct_cb=pct_cb, proc_cb=proc_cb, run_priv_cb=_run_privileged)
+        return ok_s, msg_s, False
 
     if mode == "nix_setup":
         method = target_ref if target_ref in ("determinate", "native_pkg", "official_daemon", "official_single", "official") else "determinate"
@@ -3106,6 +3197,10 @@ def apply_selected_updates(
             if log_cb:
                 log_cb("[*] Step 4b: Upgrading cross-distro Nix profile packages & syncing NIX labels...")
             upgrade_nix_packages(log_cb=log_cb, proc_cb=proc_cb)
+        if should_show_snaps() and detect_snap_status()["installed"]:
+            if log_cb:
+                log_cb("[*] Step 4c: Refreshing Snap packages & syncing SNAP labels...")
+            upgrade_snap_packages(log_cb=log_cb, proc_cb=proc_cb, run_priv_cb=_run_privileged)
         self_note = ""
         try:
             su_info = check_chameleon_self_update(force=False)
@@ -3145,6 +3240,10 @@ def apply_selected_updates(
         if log_cb:
             log_cb("[*] Step 2b: Upgrading cross-distro Nix profile packages & syncing NIX labels...")
         upgrade_nix_packages(log_cb=log_cb, proc_cb=proc_cb)
+    if should_show_snaps() and detect_snap_status()["installed"]:
+        if log_cb:
+            log_cb("[*] Step 2c: Refreshing Snap packages & syncing SNAP labels...")
+        upgrade_snap_packages(log_cb=log_cb, proc_cb=proc_cb, run_priv_cb=_run_privileged)
     apply_script = Path("/usr/sbin/imagineos-apply-updates.sh")
     if apply_script.is_file():
         if log_cb:

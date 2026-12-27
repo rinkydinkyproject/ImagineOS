@@ -2,10 +2,11 @@
 Type=Application
 Name=Chameleon Installer
 GenericName=All-in-One Software & AppImage Installer
-Comment=Search, install, and update openSUSE RPMs, Flatpaks, AppImages, and OPI community packages
-Exec=/usr/bin/chameleon-installer
+Comment=Unified cross-distro App Store & Updater for native packages, Flatpaks, AppImages, Nix & Snaps
+Exec=/usr/bin/chameleon-installer %U
 Icon=chameleon-installer
 Terminal=false
 Categories=System;PackageManager;Qt;KDE;
-Keywords=install;store;flatpak;appimage;rpm;zypper;opi;software;chameleon;imos;
+Keywords=install;store;flatpak;appimage;rpm;deb;pacman;nix;snap;zypper;opi;software;chameleon;imos;
+MimeType=application/vnd.flatpak.ref;application/vnd.flatpak;application/vnd.flatpak.repo;application/x-rpm;application/vnd.debian.binary-package;application/vnd.appimage;application/x-iso9660-appimage;x-scheme-handler/appstream;x-scheme-handler/snap;
 StartupNotify=true

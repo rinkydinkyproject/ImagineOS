@@ -1385,6 +1385,153 @@ class TestChameleonUIHeadless(unittest.TestCase):
             self.assertTrue(fh.icon_url.startswith("https://"), f"Missing flake icon_url for {fh.name}")
             self.assertTrue(fh.homepage_url.startswith("https://"), f"Missing flake homepage_url for {fh.name}")
 
+    def test_default_pkgmgr_tray_forced_self_update_and_snap_backend(self):
+        import tempfile
+        from chameleon import default_manager as dm
+        from chameleon import snap_backend as sb
+        from chameleon import shortcut_labels as sl
+        from chameleon.models import is_ubuntu_based, get_distro_info
+
+        with tempfile.TemporaryDirectory() as tmp:
+            troot = Path(tmp)
+            cfg_home = troot / "xdg_config"
+            sys_auto = troot / "etc_autostart"
+            sys_auto.mkdir(parents=True)
+            (sys_auto / "org.kde.discover.notifier.desktop").write_text("[Desktop Entry]\nName=Discover\n", encoding="utf-8")
+            (sys_auto / "update-notifier.desktop").write_text("[Desktop Entry]\nName=Update Notifier\n", encoding="utf-8")
+
+            # 1. Default Package Manager MIME registration + Backup + Restore
+            ok, _ = dm.set_chameleon_as_default_package_manager(
+                enable=True, config_home=cfg_home, backup_file=troot / "prev.json", run_xdg_mime=False
+            )
+            self.assertTrue(ok)
+            st = dm.get_default_manager_status(config_home=cfg_home, system_autostart_dirs=[sys_auto])
+            self.assertTrue(st["is_default_pkgmgr"])
+            self.assertGreaterEqual(st["registered_mime_count"], 8)
+
+            # 2. Taskbar Tray Autostart + Reversible Native Updater Replacement
+            dm.set_replace_native_updater(enable=True, config_home=cfg_home, system_autostart_dirs=[sys_auto])
+            st2 = dm.get_default_manager_status(config_home=cfg_home, system_autostart_dirs=[sys_auto])
+            self.assertTrue(st2["tray_autostart"])
+            self.assertTrue(st2["native_updater_replaced"])
+            self.assertIn("org.kde.discover.notifier.desktop", st2["masked_native_updaters"])
+            self.assertIn("update-notifier.desktop", st2["masked_native_updaters"])
+
+            dm.set_replace_native_updater(enable=False, config_home=cfg_home, system_autostart_dirs=[sys_auto])
+            dm.set_chameleon_as_default_package_manager(
+                enable=False, config_home=cfg_home, backup_file=troot / "prev.json", run_xdg_mime=False
+            )
+            st3 = dm.get_default_manager_status(config_home=cfg_home, system_autostart_dirs=[sys_auto])
+            self.assertFalse(st3["is_default_pkgmgr"])
+            self.assertEqual(st3["masked_native_updaters"], [])
+
+            # 3. Ubuntu-based auto-default + Complete Hide Toggle for Snap / snapd
+            self.assertTrue(is_ubuntu_based({"ID": "ubuntu", "NAME": "Ubuntu"}))
+            self.assertTrue(is_ubuntu_based({"ID": "linuxmint", "ID_LIKE": "ubuntu debian"}))
+            self.assertFalse(is_ubuntu_based({"ID": "cachyos", "ID_LIKE": "arch"}))
+            self.assertTrue(sb.should_show_snaps(cfg={"hide_snaps": False, "snap_enabled": None}, ubuntu_override=True, snap_installed_override=False))
+            self.assertTrue(sb.should_show_snaps(cfg={"hide_snaps": False, "snap_enabled": None}, ubuntu_override=False, snap_installed_override=True))
+            self.assertFalse(sb.should_show_snaps(cfg={"hide_snaps": False, "snap_enabled": None}, ubuntu_override=False, snap_installed_override=False))
+            self.assertFalse(sb.should_show_snaps(cfg={"hide_snaps": True, "snap_enabled": True}, ubuntu_override=True, snap_installed_override=True))
+            self.assertEqual(sb.build_snap_storefront_shelf("discover", cfg={"hide_snaps": True}), [])
+
+            # 4. Snap 3rd-party backends & custom store URL setup options + command generation
+            snap_opts = sb.get_snap_install_options("debian")
+            opt_ids = [o["id"] for o in snap_opts]
+            self.assertIn("snapd_native", opt_ids)
+            self.assertIn("snapd_desktop_glib", opt_ids)
+            self.assertIn("custom_store", opt_ids)
+            self.assertIn("sideload_squashfs", opt_ids)
+            custom_cmd = sb.build_snap_setup_command("custom_store", distro_family="debian", custom_store_url="https://store.example.org")
+            self.assertIn("UBUNTU_STORE_URL=https://store.example.org", " ".join(custom_cmd))
+
+            # 5. Snap search extracts real media icons & screenshots (and falls back to origin website icon)
+            snap_hits = sb.search_snaps(
+                "spotify",
+                online_override=[
+                    {
+                        "name": "spotify",
+                        "snap": {
+                            "title": "Spotify",
+                            "summary": "Music for everyone",
+                            "website": "https://www.spotify.com",
+                            "publisher": {"display-name": "Spotify", "validation": "verified"},
+                            "media": [
+                                {"type": "icon", "url": "https://dashboard.snapcraft.io/site_media/appmedia/spotify.png"},
+                                {"type": "screenshot", "url": "https://dashboard.snapcraft.io/site_media/appmedia/shot1.png"},
+                            ],
+                        },
+                        "revision": {"version": "1.2.50", "confinement": "strict"},
+                    },
+                    {
+                        "name": "dosbox-x",
+                        "snap": {
+                            "title": "DOSBox-X",
+                            "summary": "DOS emulator",
+                            "website": "https://dosbox-x.com",
+                            "media": [],
+                        },
+                    },
+                ],
+            )
+            self.assertEqual(snap_hits[0].icon_url, "https://dashboard.snapcraft.io/site_media/appmedia/spotify.png")
+            self.assertEqual(snap_hits[0].screenshots, ["https://dashboard.snapcraft.io/site_media/appmedia/shot1.png"])
+            self.assertIn("dosbox-x.com", snap_hits[1].icon_url)
+
+            # 6. SNAP Shortcut Labeling ('ProgramName SNAP') + Restore
+            snap_dir = troot / "snap_apps"
+            user_apps = troot / "user_apps"
+            snap_dir.mkdir()
+            user_apps.mkdir()
+            (snap_dir / "spotify_spotify.desktop").write_text(
+                "[Desktop Entry]\nType=Application\nName=Spotify\nExec=/snap/bin/spotify %U\n",
+                encoding="utf-8",
+            )
+            cands = sl.scan_shortcuts_for_labeling(
+                user_apps_dir=user_apps,
+                desktop_dir=troot / "no_desk",
+                flatpak_export_dirs=[],
+                nix_export_dirs=[],
+                snap_export_dirs=[snap_dir],
+                system_apps_dir=troot / "no_sys",
+                is_nixos_override=True,
+            )
+            self.assertEqual(len(cands), 1)
+            self.assertEqual(cands[0].kind, "snap")
+            self.assertEqual(cands[0].new_name, "Spotify SNAP")
+            sl.apply_shortcut_labels(cands, user_apps_dir=user_apps)
+            self.assertIn("Name=Spotify SNAP", (user_apps / "spotify_spotify.desktop").read_text(encoding="utf-8"))
+            sl.restore_shortcut_labels(
+                user_apps_dir=user_apps,
+                desktop_dir=troot / "no_desk",
+                flatpak_export_dirs=[],
+                nix_export_dirs=[],
+                snap_export_dirs=[snap_dir],
+                system_apps_dir=troot / "no_sys",
+            )
+            self.assertFalse((user_apps / "spotify_spotify.desktop").exists())
+
+        # 7. Headless Qt6: SnapSetupDialog, Tray badged icon, and Forced Self-Update auto-restart
+        os.environ["QT_QPA_PLATFORM"] = "offscreen"
+        from PyQt6.QtWidgets import QApplication
+        from chameleon.tray import build_badged_tray_icon, _find_base_icon
+        from chameleon.ui import ChameleonMainWindow, SnapSetupDialog
+
+        _app = QApplication.instance() or QApplication([])
+        ic = build_badged_tray_icon(_find_base_icon(), count=5, security_urgent=True)
+        self.assertFalse(ic.isNull())
+
+        sdlg = SnapSetupDialog(get_distro_info(), pending_pkg_name="Spotify")
+        self.assertGreaterEqual(len(sdlg._radios), 4)
+        sdlg.close()
+
+        win = ChameleonMainWindow()
+        win.cfg["auto_self_update_force"] = True
+        win._last_update_mode = "self_update"
+        win._on_apply_updates_done(True, "Updated to v0.9.4-BETA-20261226", False)
+        self.assertTrue(win._auto_restart_scheduled)
+        win.close()
+
 
 if __name__ == "__main__":
     unittest.main()

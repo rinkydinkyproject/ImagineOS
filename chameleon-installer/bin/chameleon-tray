@@ -1,0 +1,19 @@
+#!/usr/bin/env python3
+"""Chameleon Taskbar Update & Security Notifier launcher."""
+import os
+import sys
+from pathlib import Path
+
+_CANDIDATES = [
+    str(Path(__file__).resolve().parent.parent),
+    "/usr/lib/chameleon-installer",
+]
+for _p in _CANDIDATES:
+    if os.path.isdir(os.path.join(_p, "chameleon")) and _p not in sys.path:
+        sys.path.insert(0, _p)
+        break
+
+from chameleon.tray import main
+
+if __name__ == "__main__":
+    raise SystemExit(main())
