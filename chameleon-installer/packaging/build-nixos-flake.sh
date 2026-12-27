@@ -9,7 +9,7 @@ set -euo pipefail
 
 APP_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 DIST_DIR="${APP_DIR}/dist"
-NIX_VER="0.9.5-BETA-20261226"
+NIX_VER="0.9.6-BETA-20261226"
 BUNDLE_NAME="chameleon-installer-nixos-flake-${NIX_VER}"
 OUT_TAR="${DIST_DIR}/${BUNDLE_NAME}.tar.gz"
 OUT_NIX="${DIST_DIR}/chameleon-installer.nix"
@@ -24,6 +24,7 @@ cp -a "${APP_DIR}/bin" "${SRC}/bin"
 cp -a "${APP_DIR}/assets" "${SRC}/assets"
 cp -a "${APP_DIR}/flake.nix" "${SRC}/flake.nix"
 cp -a "${APP_DIR}/default.nix" "${SRC}/default.nix"
+cp -f "${APP_DIR}/pwa-catalog.json" "${APP_DIR}/repo-catalog.json" "${SRC}/"
 rm -rf "${SRC}/chameleon/__pycache__" "${SRC}/bin/__pycache__"
 
 rm -f "${DIST_DIR}"/chameleon-installer-nixos-flake-*.tar.gz "${OUT_NIX}"

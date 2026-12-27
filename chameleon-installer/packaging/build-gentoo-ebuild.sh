@@ -6,7 +6,7 @@ set -euo pipefail
 
 APP_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 DIST_DIR="${APP_DIR}/dist"
-GENTOO_VER="0.9.5_beta20261226"
+GENTOO_VER="0.9.6_beta20261226"
 TAR_NAME="chameleon-installer-${GENTOO_VER}"
 OUT_TAR="${DIST_DIR}/${TAR_NAME}.tar.gz"
 OUT_EBUILD="${DIST_DIR}/chameleon-installer-${GENTOO_VER}.ebuild"
@@ -19,11 +19,12 @@ SRC="${WORK}/${TAR_NAME}"
 cp -a "${APP_DIR}/chameleon" "${SRC}/chameleon"
 cp -a "${APP_DIR}/bin" "${SRC}/bin"
 cp -a "${APP_DIR}/assets" "${SRC}/assets"
+cp -f "${APP_DIR}/pwa-catalog.json" "${APP_DIR}/repo-catalog.json" "${SRC}/"
 rm -rf "${SRC}/chameleon/__pycache__"
 
 cat <<'INSTALL_EOF' > "${SRC}/install.sh"
 #!/usr/bin/env bash
-# Universal Linux Installer for Chameleon Installer (0.9.5-BETA-20261226)
+# Universal Linux Installer for Chameleon Installer (0.9.6-BETA-20261226)
 set -euo pipefail
 PREFIX="${DESTDIR:-}"
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -31,6 +32,8 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 install -d "${PREFIX}/usr/lib/chameleon-installer/chameleon" "${PREFIX}/usr/lib/chameleon-installer/assets"
 install -m 0644 "${SCRIPT_DIR}/chameleon/"*.py "${PREFIX}/usr/lib/chameleon-installer/chameleon/"
 install -m 0644 "${SCRIPT_DIR}/assets/chameleon-installer.svg" "${PREFIX}/usr/lib/chameleon-installer/assets/"
+install -m 0644 "${SCRIPT_DIR}/pwa-catalog.json" "${PREFIX}/usr/lib/chameleon-installer/pwa-catalog.json"
+install -m 0644 "${SCRIPT_DIR}/repo-catalog.json" "${PREFIX}/usr/lib/chameleon-installer/repo-catalog.json"
 install -Dm 0755 "${SCRIPT_DIR}/bin/chameleon-installer" "${PREFIX}/usr/bin/chameleon-installer"
 install -Dm 0755 "${SCRIPT_DIR}/bin/chameleon-tui" "${PREFIX}/usr/bin/chameleon-tui"
 install -Dm 0755 "${SCRIPT_DIR}/bin/chameleon-tray" "${PREFIX}/usr/bin/chameleon-tray"
@@ -68,7 +71,7 @@ inherit desktop python-single-r1 xdg
 
 DESCRIPTION="Chameleon Installer — Unified App Store & Updater (Portage, GURU, Flatpak & AppImages)"
 HOMEPAGE="https://imagineos.net/ https://github.com/rinkydinkyproject/ImagineOS"
-SRC_URI="https://github.com/rinkydinkyproject/ImagineOS/releases/download/chameleon-v0.9.5-BETA-20261226/${TAR_NAME}.tar.gz"
+SRC_URI="https://github.com/rinkydinkyproject/ImagineOS/releases/download/chameleon-v0.9.6-BETA-20261226/${TAR_NAME}.tar.gz"
 
 LICENSE="GPL-3+"
 SLOT="0"

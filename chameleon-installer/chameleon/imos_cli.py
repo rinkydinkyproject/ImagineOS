@@ -70,9 +70,11 @@ def _active_sources(source_filter: str = "all") -> set[str]:
         return {d["native_type"]}
     if sf == "community":
         return {d["community_type"]}
-    if sf in ("flatpak", "appimage", "nix", "snap"):
+    if sf in ("flatpak", "appimage", "nix", "snap", "pwa"):
         return {sf}
     srcs = {d["native_type"], "flatpak", "appimage"}
+    if bool(cfg.get("include_pwa_search", True)):
+        srcs.add("pwa")
     if bool(cfg.get("include_nix_search", True)) or d["family"] == "nixos":
         srcs.add("nix")
     if should_show_snaps(cfg=cfg):

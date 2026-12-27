@@ -33,14 +33,18 @@
       ]
     },
     {
-      "version": "Chameleon Installer, TUI, Tray & imos CLI 0.9.5-BETA",
+      "version": "Chameleon Installer, TUI, Tray & imos CLI 0.9.6-BETA",
       "date": "2026-12-26",
       "status": "Latest Beta · 7 Distro Families + ImagineOS OTA",
       "badge": "beta",
-      "release_url": "https://github.com/rinkydinkyproject/ImagineOS/releases/tag/chameleon-v0.9.5-BETA-20261226",
+      "release_url": "https://github.com/rinkydinkyproject/ImagineOS/releases/tag/chameleon-v0.9.6-BETA-20261226",
       "archive_url": "",
-      "summary": "Unified cross-distro Linux App Store, Integrated System Updater, Taskbar Notifier (chameleon-tray), Chameleon-TUI & cross-distro imos CLI wrapper — with true single-login session authentication (15-min AFK timeout), Snap/Nix/Flatpak/AppImage/Native support, and refined ImagineOS ASCII fastfetch branding.",
+      "summary": "Unified cross-distro Linux App Store, Integrated System Updater, Progressive Web App (PWA) Store (Helium & LibreWolf backends), Taskbar Notifier (chameleon-tray), Chameleon-TUI & cross-distro imos CLI — with ImagineOS/openSUSE taskbar migration & ImagineOS Cockpit integration.",
       "highlights": [
+        {
+          "tag": "new",
+          "text": "0.9.6-BETA — Unified Progressive Web Apps (PWA) Store & Dual Independent Backends (Helium + LibreWolf) + ImagineOS/openSUSE Taskbar Swap & Cockpit Link: 38+ categorized PWAs (Create, Play, Work & Web, Develop) + custom URL PWA creator integrated into Discover, Search & imos CLI with isolated profiles, origin icons, ProgramName PWA launchers, and automatic Helium/LibreWolf backend installation if missing; plus 1-click Myrlyn & Bazaar -> Chameleon taskbar/favorites swapper (ImagineOS/openSUSE only, keeps apps installed) and direct Cockpit link on ImagineOS."
+        },
         {
           "tag": "fixed",
           "text": "0.9.5-BETA — True Single-Login Session Auth (15-Min AFK Timeout): eliminated duplicate sudo/polkit login prompts by introducing a private 0700 per-session socket-client askpass shim that survives sudo's env_reset sanitization while keeping the credential strictly in RAM (kernel SO_PEERCRED UID verified, auto-locks after 15 minutes AFK or on app exit)."

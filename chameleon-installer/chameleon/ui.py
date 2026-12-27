@@ -72,12 +72,15 @@ from .appimage_engine import (
 from .auth_session import AUTH_SESSION
 from .default_manager import (
     get_default_manager_status,
+    launch_imagineos_cockpit,
     launch_tray_daemon,
     set_chameleon_as_default_package_manager,
     set_replace_native_updater,
     set_tray_autostart,
+    swap_myrlyn_bazaar_shortcuts_to_chameleon,
 )
 from .nix_backend import detect_nix_status, get_nix_install_options
+from .pwa_backend import detect_pwa_backends
 from .snap_backend import detect_snap_status, get_snap_install_options, should_show_snaps
 from .repo_catalog import (
     CatalogRepoEntry,
@@ -1020,6 +1023,109 @@ class SnapSetupDialog(QDialog):
                 self.selected_method = mid
                 break
         self.custom_store_url = self.custom_url_input.text().strip()
+        self.accept()
+
+
+class PwaInstallDialog(QDialog):
+    """Install a curated or custom URL Progressive Web App using Helium or LibreWolf (auto-installs backend if missing)."""
+
+    def __init__(
+        self,
+        default_name: str = "",
+        default_url: str = "",
+        default_category: str = "work",
+        default_backend: str = "helium",
+        parent: QWidget | None = None,
+    ):
+        super().__init__(parent)
+        self.selected_backend = default_backend if default_backend in ("helium", "librewolf") else "helium"
+        self.pwa_name = default_name
+        self.pwa_url = default_url
+        self.pwa_category = default_category or "work"
+        self.setWindowTitle(f"Install Web App (PWA) — {default_name}" if default_name else "Create Custom Web App (PWA)")
+        _clamp_dialog_size(self, 620, 450, min_w=460, min_h=340)
+
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(16, 14, 16, 14)
+        lay.setSpacing(9)
+
+        hdr = QLabel(f"🌐 Install '{default_name}' as Independent Web App (PWA)" if default_name else "🌐 Create Independent Web App (PWA)")
+        hdr.setWordWrap(True)
+        hdr.setStyleSheet("font-size: 13pt; font-weight: 800; color: #f5f3ff;")
+        lay.addWidget(hdr)
+
+        form_row = QHBoxLayout()
+        self.name_edit = QLineEdit(default_name)
+        self.name_edit.setPlaceholderText("App Name (e.g. Photopea, Notion)")
+        self.url_edit = QLineEdit(default_url)
+        self.url_edit.setPlaceholderText("https://app.example.com/")
+        self.cat_combo = QComboBox()
+        self._cats = ["work", "create", "play", "develop"]
+        self.cat_combo.addItems(["Work & Web", "Create", "Play", "Develop"])
+        if default_category.lower() in self._cats:
+            self.cat_combo.setCurrentIndex(self._cats.index(default_category.lower()))
+        form_row.addWidget(self.name_edit, 2)
+        form_row.addWidget(self.url_edit, 3)
+        form_row.addWidget(self.cat_combo, 1)
+        lay.addLayout(form_row)
+
+        sub = QLabel(
+            "Choose which browser engine powers this standalone PWA (each app gets its own isolated profile, icon & "
+            "'ProgramName PWA' launcher). If the chosen browser backend is missing, Chameleon installs it automatically first:"
+        )
+        sub.setWordWrap(True)
+        sub.setStyleSheet("color: #cbd5e1; font-size: 8.6pt;")
+        lay.addWidget(sub)
+
+        backends = detect_pwa_backends()
+        self._btn_group = QButtonGroup(self)
+        self._radios: list[tuple[QRadioButton, str]] = []
+        for bid in ("helium", "librewolf"):
+            binfo = backends[bid]
+            card = QFrame()
+            card.setObjectName("AppCard")
+            cl = QVBoxLayout(card)
+            cl.setContentsMargins(12, 8, 12, 8)
+            cl.setSpacing(3)
+            rb = QRadioButton(binfo["label"])
+            rb.setStyleSheet("font-weight: 700; color: #f5f3ff; font-size: 9.2pt;")
+            if bid == self.selected_backend:
+                rb.setChecked(True)
+            self._btn_group.addButton(rb)
+            self._radios.append((rb, bid))
+            cl.addWidget(rb)
+
+            st_col = "#86efac" if binfo["installed"] else "#fde68a"
+            st_pfx = "✓ Ready:" if binfo["installed"] else "⬇ Auto-installs dependency first:"
+            st_lbl = QLabel(f"{st_pfx} {binfo['detected_at']}")
+            st_lbl.setWordWrap(True)
+            st_lbl.setStyleSheet(f"color: {st_col}; font-size: 8.2pt; margin-left: 22px; border: none; background: transparent;")
+            cl.addWidget(st_lbl)
+            lay.addWidget(card)
+
+        lay.addStretch()
+        brow = QHBoxLayout()
+        brow.addStretch()
+        btn_cancel = QPushButton("Cancel")
+        btn_cancel.clicked.connect(self.reject)
+        btn_go = QPushButton("Install Web App (PWA)")
+        btn_go.setProperty("primary", "true")
+        btn_go.clicked.connect(self._on_accept)
+        brow.addWidget(btn_cancel)
+        brow.addWidget(btn_go)
+        lay.addLayout(brow)
+
+    def _on_accept(self):
+        self.pwa_name = self.name_edit.text().strip()
+        self.pwa_url = self.url_edit.text().strip()
+        self.pwa_category = self._cats[self.cat_combo.currentIndex()]
+        if not self.pwa_url:
+            QMessageBox.warning(self, __app_name__, "Please enter a valid web app URL (e.g. https://photopea.com).")
+            return
+        for rb, bid in self._radios:
+            if rb.isChecked():
+                self.selected_backend = bid
+                break
         self.accept()
 
 
@@ -2586,16 +2692,21 @@ class ChameleonMainWindow(QMainWindow):
         qa_grid.addWidget(self.btn_self_upd_sb, 1, 1)
 
         if self.distro.get("is_imagineos"):
-            btn_su = QPushButton("↻ System Updater")
-            btn_su.setToolTip("Open Chameleon's integrated System Updater (RPMs, Flatpaks, AppImages, Nix & Snap)")
+            btn_su = QPushButton("↻ Updater")
+            btn_su.setToolTip("Open Chameleon's integrated System Updater (RPMs, Flatpaks, AppImages, PWAs, Nix & Snap)")
             btn_su.setStyleSheet(qa_btn_style)
             btn_su.clicked.connect(self._launch_system_updater)
             qa_grid.addWidget(btn_su, 2, 0)
-            btn_tui_sb = QPushButton("⌘ Open TUI")
+            self.btn_cockpit_sb = QPushButton("⚙ Cockpit")
+            self.btn_cockpit_sb.setToolTip("Open ImagineOS System Administration (Cockpit)")
+            self.btn_cockpit_sb.setStyleSheet(qa_btn_style)
+            self.btn_cockpit_sb.clicked.connect(self._open_cockpit)
+            qa_grid.addWidget(self.btn_cockpit_sb, 2, 1)
+            btn_tui_sb = QPushButton("⌘ Open Chameleon-TUI (Terminal)")
             btn_tui_sb.setToolTip("Reminder: Chameleon-TUI is also available — opens chameleon-tui in your default terminal!")
             btn_tui_sb.setStyleSheet(qa_btn_style)
             btn_tui_sb.clicked.connect(self._open_tui_in_terminal)
-            qa_grid.addWidget(btn_tui_sb, 2, 1)
+            qa_grid.addWidget(btn_tui_sb, 3, 0, 1, 2)
         else:
             btn_tui_sb = QPushButton("⌘ Open Chameleon-TUI (Terminal)")
             btn_tui_sb.setToolTip("Reminder: Chameleon-TUI is also available — opens chameleon-tui in your default terminal!")
@@ -2979,6 +3090,7 @@ class ChameleonMainWindow(QMainWindow):
             (self.native_type, self.distro["native_label"], True, "true"),
             ("flatpak", "Flatpak", True, "true"),
             ("appimage", "AppImage", True, "true"),
+            ("pwa", "Web Apps (PWA)", bool(self.cfg.get("include_pwa_search", True)), "true"),
         ]
         if self.native_type != "nix":
             chip_defs.append(("nix", "Nix · Nixpkgs", bool(self.cfg.get("include_nix_search", True)), "true"))
@@ -3929,6 +4041,43 @@ class ChameleonMainWindow(QMainWindow):
         self.chk_replace_native_upd.toggled.connect(self._on_toggle_replace_native_updater)
         pl.addWidget(self.chk_replace_native_upd)
 
+        # ImagineOS / openSUSE-only 1-click button to swap Myrlyn & Bazaar taskbar/favorites shortcuts -> Chameleon
+        if self.distro.get("family") == "opensuse":
+            row_swap = QHBoxLayout()
+            swap_lbl = QLabel("Desktop Shortcuts (ImagineOS / openSUSE): remove Myrlyn & Bazaar from taskbar/favorites & pin Chameleon (apps stay installed).")
+            swap_lbl.setWordWrap(True)
+            swap_lbl.setStyleSheet(f"color: #cbd5e1; font-size: {_sp(8.3, sc)}; border: none; background: transparent;")
+            row_swap.addWidget(swap_lbl, 1)
+            self.btn_swap_myrlyn_bazaar = QPushButton("★ Swap Myrlyn & Bazaar → Chameleon Taskbar")
+            self.btn_swap_myrlyn_bazaar.setProperty("primary", "true")
+            self.btn_swap_myrlyn_bazaar.clicked.connect(self._swap_myrlyn_bazaar_taskbar)
+            row_swap.addWidget(self.btn_swap_myrlyn_bazaar)
+            pl.addLayout(row_swap)
+
+        # Progressive Web Apps (PWA · Helium / LibreWolf) Row
+        pwa_sep = QFrame()
+        pwa_sep.setFrameShape(QFrame.Shape.HLine)
+        pwa_sep.setStyleSheet("background-color: #2c2745; max-height: 1px; margin: 4px 0px;")
+        pl.addWidget(pwa_sep)
+
+        row_pwa = QHBoxLayout()
+        self.chk_pwa_search = QCheckBox("Include curated Web Apps (PWA) in Discover & Search · Default Engine:")
+        self.chk_pwa_search.setChecked(bool(self.cfg.get("include_pwa_search", True)))
+        self.chk_pwa_search.toggled.connect(self._save_prefs)
+        row_pwa.addWidget(self.chk_pwa_search)
+        self.pwa_backend_combo = QComboBox()
+        self._pwa_backends = ["helium", "librewolf"]
+        self.pwa_backend_combo.addItems(["Helium (Chromium App Window)", "LibreWolf (Isolated SSB)"])
+        cur_pb = str(self.cfg.get("pwa_default_backend", "helium"))
+        if cur_pb in self._pwa_backends:
+            self.pwa_backend_combo.setCurrentIndex(self._pwa_backends.index(cur_pb))
+        self.pwa_backend_combo.currentIndexChanged.connect(self._save_prefs)
+        row_pwa.addWidget(self.pwa_backend_combo)
+        self.btn_create_pwa = QPushButton("🌐 + Create Custom Web App (PWA)…")
+        self.btn_create_pwa.clicked.connect(self._open_custom_pwa_dialog)
+        row_pwa.addWidget(self.btn_create_pwa)
+        pl.addLayout(row_pwa)
+
         nix_sep = QFrame()
         nix_sep.setFrameShape(QFrame.Shape.HLine)
         nix_sep.setStyleSheet("background-color: #2c2745; max-height: 1px; margin: 4px 0px;")
@@ -4515,7 +4664,49 @@ class ChameleonMainWindow(QMainWindow):
         self.cfg["include_nix_search"] = self.chk_nix_search.isChecked()
         if hasattr(self, "chk_force_self_upd"):
             self.cfg["auto_self_update_force"] = self.chk_force_self_upd.isChecked()
+        if hasattr(self, "chk_pwa_search"):
+            self.cfg["include_pwa_search"] = self.chk_pwa_search.isChecked()
+        if hasattr(self, "pwa_backend_combo"):
+            self.cfg["pwa_default_backend"] = self._pwa_backends[self.pwa_backend_combo.currentIndex()]
         save_config(self.cfg)
+
+    def _open_cockpit(self):
+        ok, msg = launch_imagineos_cockpit()
+        self._set_status(msg)
+        if not ok:
+            QMessageBox.warning(self, "ImagineOS Cockpit", msg)
+
+    def _swap_myrlyn_bazaar_taskbar(self):
+        ok, msg = swap_myrlyn_bazaar_shortcuts_to_chameleon()
+        self._set_status(msg)
+        self._append_log(f"[{'+' if ok else '!'}] {msg}")
+        QMessageBox.information(self, __app_name__, msg)
+
+    def _open_custom_pwa_dialog(self):
+        dlg = PwaInstallDialog(
+            default_backend=str(self.cfg.get("pwa_default_backend", "helium")),
+            parent=self,
+        )
+        if dlg.exec() != QDialog.DialogCode.Accepted:
+            return
+        self.cfg["pwa_default_backend"] = dlg.selected_backend
+        save_config(self.cfg)
+        custom_item = AppItem(
+            id=f"pwa:{dlg.pwa_name.lower().replace(' ', '-')}",
+            name=dlg.pwa_name or dlg.pwa_url,
+            summary=f"Standalone {dlg.selected_backend.title()} Web App ({dlg.pwa_url})",
+            version="Web App",
+            source_type="pwa",
+            source_label=f"PWA · {dlg.selected_backend.title()}",
+            install_ref=dlg.pwa_name,
+            homepage_url=dlg.pwa_url,
+            extra={
+                "pwa_url": dlg.pwa_url,
+                "pwa_category": dlg.pwa_category,
+                "pwa_backend": dlg.selected_backend,
+            },
+        )
+        self._execute_direct_action("install", custom_item)
 
     def _on_toggle_default_pkgmgr(self, checked: bool):
         _, msg = set_chameleon_as_default_package_manager(enable=checked)
@@ -4823,6 +5014,26 @@ class ChameleonMainWindow(QMainWindow):
                 self._prompt_setup_nix(pending_pkg_name=item.name)
                 return
 
+        if item.source_type == "pwa" and action == "install":
+            dlg = PwaInstallDialog(
+                default_name=item.name,
+                default_url=str(item.extra.get("pwa_url") or item.homepage_url or ""),
+                default_category=str(item.extra.get("pwa_category") or item.category or "work"),
+                default_backend=str(self.cfg.get("pwa_default_backend", "helium")),
+                parent=self,
+            )
+            if dlg.exec() != QDialog.DialogCode.Accepted:
+                return
+            self.cfg["pwa_default_backend"] = dlg.selected_backend
+            save_config(self.cfg)
+            item.name = dlg.pwa_name or item.name
+            item.homepage_url = dlg.pwa_url
+            item.extra["pwa_url"] = dlg.pwa_url
+            item.extra["pwa_category"] = dlg.pwa_category
+            item.extra["pwa_backend"] = dlg.selected_backend
+            self._execute_direct_action("install", item)
+            return
+
         if item.source_type == "snap" and action == "install":
             if not detect_snap_status()["installed"]:
                 self._prompt_setup_snap(pending_pkg_name=item.name)
@@ -4837,7 +5048,7 @@ class ChameleonMainWindow(QMainWindow):
             return
 
         # Run YaST-style non-destructive dependency preflight BEFORE installing native/community packages!
-        if action == "install" and item.source_type not in ("flatpak", "appimage", "nix", "nix_flake", "snap"):
+        if action == "install" and item.source_type not in ("flatpak", "appimage", "nix", "nix_flake", "snap", "pwa"):
             self._run_preflight_check(item, interactive_only=False)
             return
 

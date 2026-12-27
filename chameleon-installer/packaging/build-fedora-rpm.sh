@@ -7,7 +7,7 @@ set -euo pipefail
 
 APP_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 DIST_DIR="${APP_DIR}/dist"
-RPM_VER="0.9.5.20261226"
+RPM_VER="0.9.6.20261226"
 
 if ! command -v rpmbuild >/dev/null 2>&1; then
     echo "[!] rpmbuild not found on this machine." >&2
@@ -31,6 +31,8 @@ mkdir -p \
 
 cp -a "${APP_DIR}/chameleon/"*.py "${STAGE}/usr/lib/chameleon-installer/chameleon/"
 cp -a "${APP_DIR}/assets/chameleon-installer.svg" "${STAGE}/usr/lib/chameleon-installer/assets/"
+install -m 0644 "${APP_DIR}/pwa-catalog.json" "${STAGE}/usr/lib/chameleon-installer/pwa-catalog.json"
+install -m 0644 "${APP_DIR}/repo-catalog.json" "${STAGE}/usr/lib/chameleon-installer/repo-catalog.json"
 install -m 0755 "${APP_DIR}/bin/chameleon-installer" "${STAGE}/usr/bin/chameleon-installer"
 install -m 0755 "${APP_DIR}/bin/chameleon-tui" "${STAGE}/usr/bin/chameleon-tui"
 install -m 0755 "${APP_DIR}/bin/chameleon-tray" "${STAGE}/usr/bin/chameleon-tray"

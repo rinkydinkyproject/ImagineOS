@@ -308,3 +308,134 @@ def get_default_manager_status(
         "detected_native_updaters": detected_native,
         "masked_native_updaters": masked_native,
     }
+
+
+def swap_myrlyn_bazaar_shortcuts_to_chameleon(
+    config_home: Path | None = None,
+    reload_plasma: bool = True,
+) -> tuple[bool, str]:
+    """ImagineOS / openSUSE helper: remove Myrlyn & Bazaar shortcuts from KDE Plasma taskbar & favorites
+    and add Chameleon Installer + Updater in their place (keeps Myrlyn & Bazaar applications installed!).
+    """
+    cfg_dir = config_home or _xdg_config_home()
+    applets_rc = cfg_dir / "plasma-org.kde.plasma.desktop-appletsrc"
+    remove_bare = {
+        "myrlyn-sudo.desktop",
+        "myrlyn.desktop",
+        "io.github.kolunmi.Bazaar.desktop",
+        "imagineos-bazaar.desktop",
+        "imagineos-updater.desktop",
+    }
+    chameleon_bare = ["chameleon-installer.desktop", "chameleon-updater.desktop"]
+
+    changed_lists = 0
+    if applets_rc.is_file():
+        try:
+            orig_txt = applets_rc.read_text(encoding="utf-8", errors="ignore")
+            backup = cfg_dir / "plasma-org.kde.plasma.desktop-appletsrc.bak-chameleon"
+            if not backup.exists():
+                backup.write_text(orig_txt, encoding="utf-8")
+            new_lines: list[str] = []
+            for line in orig_txt.splitlines():
+                if line.startswith(("favorites=", "launchers=")):
+                    key, raw_val = line.split("=", 1)
+                    entries = [e.strip() for e in raw_val.split(",") if e.strip()]
+                    use_app_prefix = (key == "launchers") or any(e.startswith("applications:") for e in entries)
+                    out_entries: list[str] = []
+                    insert_at = -1
+                    for e in entries:
+                        bare = e.removeprefix("applications:")
+                        if bare in remove_bare:
+                            if insert_at < 0:
+                                insert_at = len(out_entries)
+                            continue
+                        out_entries.append(e)
+                    to_add = [f"applications:{c}" if use_app_prefix else c for c in chameleon_bare]
+                    missing = [x for x in to_add if x not in out_entries]
+                    if missing:
+                        if insert_at >= 0:
+                            out_entries[insert_at:insert_at] = missing
+                        else:
+                            out_entries.extend(missing)
+                    new_line = f"{key}=" + ",".join(out_entries)
+                    if new_line != line:
+                        changed_lists += 1
+                    new_lines.append(new_line)
+                else:
+                    new_lines.append(line)
+            if changed_lists > 0:
+                applets_rc.write_text("\n".join(new_lines) + "\n", encoding="utf-8")
+        except OSError as exc:
+            return False, f"Could not update KDE Plasma panel config: {exc}"
+
+    # Also apply live via Plasma scripting D-Bus if running inside KDE Plasma
+    live_applied = False
+    if reload_plasma and config_home is None:
+        qdbus = shutil.which("qdbus6") or shutil.which("qdbus")
+        if qdbus:
+            js = (
+                "var rem = {'myrlyn-sudo.desktop':1,'myrlyn.desktop':1,'io.github.kolunmi.Bazaar.desktop':1,'imagineos-bazaar.desktop':1,'imagineos-updater.desktop':1};"
+                "var p = panels();"
+                "for (var i = 0; i < p.length; i++) {"
+                "  var ws = p[i].widgets();"
+                "  for (var j = 0; j < ws.length; j++) {"
+                "    var w = ws[j];"
+                "    if (w.type == 'org.kde.plasma.icontasks' || w.type == 'org.kde.plasma.taskmanager') {"
+                "      w.currentConfigGroup = ['General'];"
+                "      var ls = w.readConfig('launchers', '').split(',').filter(function(x){return x.length>0;});"
+                "      var nl = []; var ins = -1;"
+                "      for (var k=0;k<ls.length;k++){ var b=ls[k].replace(/^applications:/,''); if(rem[b]){if(ins<0)ins=nl.length; continue;} nl.push(ls[k]); }"
+                "      var add = ['applications:chameleon-installer.desktop','applications:chameleon-updater.desktop'];"
+                "      for (var m=add.length-1;m>=0;m--){ if(nl.indexOf(add[m])<0){ if(ins>=0) nl.splice(ins,0,add[m]); else nl.push(add[m]); } }"
+                "      w.writeConfig('launchers', nl);"
+                "    } else if (w.type == 'org.kde.plasma.kickoff') {"
+                "      w.currentConfigGroup = ['General'];"
+                "      var fv = w.readConfig('favorites', '').split(',').filter(function(x){return x.length>0;});"
+                "      var nf = []; var ins2 = -1;"
+                "      for (var k=0;k<fv.length;k++){ if(rem[fv[k]]){if(ins2<0)ins2=nf.length; continue;} nf.push(fv[k]); }"
+                "      var add2 = ['chameleon-installer.desktop','chameleon-updater.desktop'];"
+                "      for (var m=add2.length-1;m>=0;m--){ if(nf.indexOf(add2[m])<0){ if(ins2>=0) nf.splice(ins2,0,add2[m]); else nf.push(add2[m]); } }"
+                "      w.writeConfig('favorites', nf);"
+                "    }"
+                "  }"
+                "}"
+            )
+            try:
+                r = subprocess.run(
+                    [qdbus, "org.kde.PlasmaShell", "/PlasmaShell", "org.kde.PlasmaShell.evaluateScript", js],
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                    timeout=6,
+                )
+                live_applied = r.returncode == 0
+            except Exception:
+                pass
+
+    if live_applied or changed_lists > 0:
+        return (
+            True,
+            "Swapped Myrlyn & Bazaar taskbar/favorites shortcuts for Chameleon Installer & Updater! "
+            "(Myrlyn & Bazaar remain installed on your system.)",
+        )
+    return (
+        True,
+        "Chameleon shortcuts are already configured (or KDE Plasma panel config was not present yet — Myrlyn & Bazaar remain installed).",
+    )
+
+
+def launch_imagineos_cockpit() -> tuple[bool, str]:
+    """Launch ImagineOS Cockpit System Administration UI (ImagineOS-only shortcut)."""
+    for cand in ("/usr/bin/imagineos-cockpit", shutil.which("imagineos-cockpit") or ""):
+        if cand and Path(cand).is_file():
+            try:
+                subprocess.Popen([cand], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+                return True, "Launched ImagineOS Cockpit."
+            except Exception as exc:
+                return False, f"Could not launch imagineos-cockpit: {exc}"
+    if shutil.which("xdg-open"):
+        try:
+            subprocess.Popen(["xdg-open", "https://localhost:9090"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+            return True, "Opened Cockpit web interface (https://localhost:9090)."
+        except Exception as exc:
+            return False, f"Could not open Cockpit URL: {exc}"
+    return False, "Cockpit launcher not found."

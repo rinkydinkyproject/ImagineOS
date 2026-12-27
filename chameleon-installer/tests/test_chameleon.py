@@ -1590,6 +1590,105 @@ class TestChameleonUIHeadless(unittest.TestCase):
         self.assertIn("Package manager", win._detect_pkg_manager_lock())
         win.close()
 
+    def test_pwa_helium_librewolf_backend_and_taskbar_swap(self):
+        import tempfile
+        from chameleon import pwa_backend as pb
+        from chameleon import default_manager as dm
+
+        # 1. Curated localized PWA catalog covers all 4 categories with origin icons
+        cat = pb.load_pwa_catalog(allow_remote=False)
+        self.assertGreaterEqual(len(cat), 35)
+        cats_seen = {e["category"] for e in cat}
+        self.assertTrue({"create", "play", "work", "develop"}.issubset(cats_seen))
+        for sec in ("discover", "create", "play", "work", "develop"):
+            shelf = pb.build_pwa_storefront_shelf(sec)
+            self.assertGreaterEqual(len(shelf), 5)
+            for it in shelf:
+                self.assertEqual(it.source_type, "pwa")
+                self.assertTrue(it.icon_url.startswith("https://"))
+
+        # Search curated + direct URL PWA
+        hits = pb.search_pwas("photopea")
+        self.assertTrue(any(h.install_ref == "photopea" for h in hits))
+        url_hits = pb.search_pwas("https://excalidraw.com/")
+        self.assertTrue(any(h.homepage_url == "https://excalidraw.com/" for h in url_hits))
+
+        with tempfile.TemporaryDirectory() as tmp:
+            troot = Path(tmp)
+            pwa_root = troot / "pwas"
+            apps_dir = troot / "apps"
+
+            # 2. Helium isolated standalone PWA install + desktop label + clean uninstall
+            ok_h, _ = pb.install_pwa(
+                name="Photopea",
+                url="https://www.photopea.com/",
+                backend="helium",
+                category="create",
+                data_dir=pwa_root,
+                user_apps_dir=apps_dir,
+                exec_cmd_override=["/usr/bin/helium"],
+            )
+            self.assertTrue(ok_h)
+            df_h = apps_dir / "chameleon-pwa-photopea.desktop"
+            self.assertTrue(df_h.is_file())
+            txt_h = df_h.read_text(encoding="utf-8")
+            self.assertIn("Name=Photopea PWA", txt_h)
+            self.assertIn("--app=https://www.photopea.com/", txt_h)
+            self.assertIn("--user-data-dir=", txt_h)
+
+            # 3. LibreWolf isolated chromeless SSB PWA install + userChrome.css + uninstall
+            ok_l, _ = pb.install_pwa(
+                name="Proton Mail",
+                url="https://mail.proton.me/",
+                backend="librewolf",
+                category="work",
+                data_dir=pwa_root,
+                user_apps_dir=apps_dir,
+                exec_cmd_override=["/usr/bin/librewolf"],
+            )
+            self.assertTrue(ok_l)
+            df_l = apps_dir / "chameleon-pwa-proton-mail.desktop"
+            self.assertTrue(df_l.is_file())
+            txt_l = df_l.read_text(encoding="utf-8")
+            self.assertIn("Name=Proton Mail PWA", txt_l)
+            self.assertIn("--no-remote", txt_l)
+            self.assertTrue((pwa_root / "profiles" / "librewolf" / "proton-mail" / "chrome" / "userChrome.css").is_file())
+
+            inst = pb.list_installed_pwas(data_dir=pwa_root)
+            self.assertEqual(len(inst), 2)
+            ok_rm, _ = pb.remove_pwa("photopea", data_dir=pwa_root, user_apps_dir=apps_dir)
+            self.assertTrue(ok_rm)
+            self.assertFalse(df_h.exists())
+
+            # 4. ImagineOS / openSUSE Myrlyn & Bazaar -> Chameleon taskbar/favorites swap
+            cfg_home = troot / "xdg_cfg"
+            cfg_home.mkdir()
+            rc_file = cfg_home / "plasma-org.kde.plasma.desktop-appletsrc"
+            rc_file.write_text(
+                "[Containments][2][Applets][3][Configuration][General]\n"
+                "favorites=org.kde.dolphin.desktop,myrlyn-sudo.desktop,io.github.kolunmi.Bazaar.desktop,imagineos-updater.desktop\n"
+                "launchers=applications:org.kde.dolphin.desktop,applications:myrlyn-sudo.desktop,applications:io.github.kolunmi.Bazaar.desktop\n",
+                encoding="utf-8",
+            )
+            ok_sw, _ = dm.swap_myrlyn_bazaar_shortcuts_to_chameleon(config_home=cfg_home, reload_plasma=False)
+            self.assertTrue(ok_sw)
+            swapped = rc_file.read_text(encoding="utf-8")
+            self.assertNotIn("myrlyn-sudo.desktop", swapped)
+            self.assertNotIn("io.github.kolunmi.Bazaar.desktop", swapped)
+            self.assertIn("chameleon-installer.desktop", swapped)
+            self.assertIn("applications:chameleon-installer.desktop", swapped)
+            self.assertTrue((cfg_home / "plasma-org.kde.plasma.desktop-appletsrc.bak-chameleon").is_file())
+
+        # 5. Headless Qt6 PwaInstallDialog renders cleanly
+        os.environ["QT_QPA_PLATFORM"] = "offscreen"
+        from PyQt6.QtWidgets import QApplication
+        from chameleon.ui import PwaInstallDialog
+
+        _app = QApplication.instance() or QApplication([])
+        pdlg = PwaInstallDialog(default_name="Photopea", default_url="https://www.photopea.com/")
+        self.assertEqual(len(pdlg._radios), 2)
+        pdlg.close()
+
 
 if __name__ == "__main__":
     unittest.main()

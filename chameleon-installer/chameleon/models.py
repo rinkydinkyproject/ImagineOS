@@ -155,6 +155,13 @@ SOURCE_BADGE_META = {
         "border": "#fb923c",
         "fg": "#fed7aa",
     },
+    "pwa": {
+        "short": "PWA",
+        "label": "Web App · PWA",
+        "bg": "#0f2e3a",
+        "border": "#22d3ee",
+        "fg": "#cffafe",
+    },
     "github_bundled": {
         "short": "GitHub",
         "label": "Bundled App",
@@ -466,6 +473,9 @@ DEFAULT_CONFIG: dict[str, Any] = {
     "snap_custom_store_url": "",
     "snap_backend_mode": "snapd",  # snapd | snapd_desktop | custom_store | sideload
     "shortcut_label_snap": "SNAP",
+    "shortcut_label_pwa": "PWA",
+    "pwa_default_backend": "helium",  # helium | librewolf
+    "include_pwa_search": True,
     "tray_enabled": False,
     "tray_check_interval_min": 60,
     "replace_native_updater": False,

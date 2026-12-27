@@ -8,7 +8,7 @@ set -euo pipefail
 
 APP_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 DIST_DIR="${APP_DIR}/dist"
-PKG_VER="0.9.5.20261226"
+PKG_VER="0.9.6.20261226"
 
 if ! command -v makepkg >/dev/null 2>&1; then
     echo "[!] makepkg not found — run this script on an Arch/CachyOS machine." >&2
@@ -22,6 +22,7 @@ mkdir -p "$DIST_DIR"
 cp -a "${APP_DIR}/chameleon" "${WORK}/chameleon"
 cp -a "${APP_DIR}/bin" "${WORK}/bin"
 cp -a "${APP_DIR}/assets" "${WORK}/assets"
+cp -f "${APP_DIR}/pwa-catalog.json" "${APP_DIR}/repo-catalog.json" "${WORK}/"
 
 cat <<PKGBUILD_EOF > "${WORK}/PKGBUILD"
 pkgname=chameleon-installer
@@ -44,6 +45,8 @@ package() {
     install -d "\${pkgdir}/usr/lib/chameleon-installer/assets"
     install -m 0644 "${WORK}/chameleon/"*.py "\${pkgdir}/usr/lib/chameleon-installer/chameleon/"
     install -m 0644 "${WORK}/assets/chameleon-installer.svg" "\${pkgdir}/usr/lib/chameleon-installer/assets/"
+    install -m 0644 "${WORK}/pwa-catalog.json" "\${pkgdir}/usr/lib/chameleon-installer/pwa-catalog.json"
+    install -m 0644 "${WORK}/repo-catalog.json" "\${pkgdir}/usr/lib/chameleon-installer/repo-catalog.json"
 
     install -Dm 0755 "${WORK}/bin/chameleon-installer" "\${pkgdir}/usr/bin/chameleon-installer"
     install -Dm 0755 "${WORK}/bin/chameleon-tui" "\${pkgdir}/usr/bin/chameleon-tui"

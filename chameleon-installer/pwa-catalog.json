@@ -1,0 +1,48 @@
+{
+  "schema": 1,
+  "updated_at": "2026-12-26",
+  "pwas": [
+    {"id": "photopea", "name": "Photopea", "url": "https://www.photopea.com/", "category": "create", "summary": "Advanced Photoshop-compatible photo & PSD/XCF/Sketch editor in a standalone window", "developer": "Ivan Kutskir", "rating": 4.9, "featured": true},
+    {"id": "excalidraw", "name": "Excalidraw", "url": "https://excalidraw.com/", "category": "create", "summary": "Virtual hand-drawn whiteboard & diagramming studio (offline-ready)", "developer": "Excalidraw", "rating": 4.8, "featured": true},
+    {"id": "figma", "name": "Figma", "url": "https://www.figma.com/", "category": "create", "summary": "Collaborative interface design, prototyping & vector graphics", "developer": "Figma", "rating": 4.8, "featured": false},
+    {"id": "canva", "name": "Canva", "url": "https://www.canva.com/", "category": "create", "summary": "Graphic design, presentations, posters & social media studio", "developer": "Canva", "rating": 4.7, "featured": false},
+    {"id": "squoosh", "name": "Squoosh", "url": "https://squoosh.app/", "category": "create", "summary": "Offline-capable next-gen image compressor & WebP/AVIF converter", "developer": "GoogleChromeLabs", "rating": 4.7, "featured": false},
+    {"id": "bandlab", "name": "BandLab Studio", "url": "https://www.bandlab.com/studio", "category": "create", "summary": "Multi-track cloud DAW, beat maker & audio mastering studio", "developer": "BandLab", "rating": 4.6, "featured": false},
+    {"id": "tinkercad", "name": "Tinkercad", "url": "https://www.tinkercad.com/", "category": "create", "summary": "3D design, electronics circuits & 3D printing CAD app", "developer": "Autodesk", "rating": 4.7, "featured": false},
+
+    {"id": "geforce-now", "name": "NVIDIA GeForce NOW", "url": "https://play.geforcenow.com/", "category": "play", "summary": "Stream your Steam, Epic & GOG PC game library in high-FPS cloud gaming", "developer": "NVIDIA", "rating": 4.8, "featured": true},
+    {"id": "xbox-cloud", "name": "Xbox Cloud Gaming", "url": "https://www.xbox.com/play", "category": "play", "summary": "Play Xbox Game Pass titles directly in a standalone window", "developer": "Microsoft", "rating": 4.7, "featured": true},
+    {"id": "amazon-luna", "name": "Amazon Luna", "url": "https://luna.amazon.com/", "category": "play", "summary": "Cloud gaming service with Ubisoft+, GOG & controller support", "developer": "Amazon", "rating": 4.5, "featured": false},
+    {"id": "lichess", "name": "Lichess", "url": "https://lichess.org/", "category": "play", "summary": "Free, open-source, ad-free chess server & analysis board", "developer": "Lichess.org", "rating": 4.9, "featured": false},
+    {"id": "itch-io", "name": "itch.io", "url": "https://itch.io/", "category": "play", "summary": "Discover and play thousands of indie games & web jams", "developer": "itch.io", "rating": 4.7, "featured": false},
+    {"id": "twitch", "name": "Twitch", "url": "https://www.twitch.tv/", "category": "play", "summary": "Live gaming streams, esports & creator broadcasts", "developer": "Twitch Interactive", "rating": 4.6, "featured": false},
+
+    {"id": "proton-mail", "name": "Proton Mail", "url": "https://mail.proton.me/", "category": "work", "summary": "End-to-end encrypted private email by Proton AG", "developer": "Proton AG", "rating": 4.9, "featured": true},
+    {"id": "notion", "name": "Notion", "url": "https://www.notion.so/", "category": "work", "summary": "All-in-one workspace for notes, docs, wikis & project boards", "developer": "Notion Labs", "rating": 4.8, "featured": true},
+    {"id": "discord-web", "name": "Discord", "url": "https://discord.com/app", "category": "work", "summary": "Standalone Discord voice, video & community chat app", "developer": "Discord Inc.", "rating": 4.8, "featured": true},
+    {"id": "slack-web", "name": "Slack", "url": "https://app.slack.com/", "category": "work", "summary": "Team messaging, channels & workflow automation", "developer": "Salesforce", "rating": 4.6, "featured": false},
+    {"id": "whatsapp-web", "name": "WhatsApp", "url": "https://web.whatsapp.com/", "category": "work", "summary": "Encrypted desktop messaging & voice/video calls", "developer": "WhatsApp", "rating": 4.7, "featured": false},
+    {"id": "telegram-web", "name": "Telegram", "url": "https://web.telegram.org/", "category": "work", "summary": "Fast cloud-synced messaging with channels & bots", "developer": "Telegram FZ-LLC", "rating": 4.8, "featured": false},
+    {"id": "google-docs", "name": "Google Docs", "url": "https://docs.google.com/", "category": "work", "summary": "Collaborative cloud word processor & document editor", "developer": "Google", "rating": 4.7, "featured": false},
+    {"id": "microsoft-365", "name": "Microsoft 365", "url": "https://www.microsoft365.com/", "category": "work", "summary": "Word, Excel, PowerPoint & OneDrive web office suite", "developer": "Microsoft", "rating": 4.6, "featured": false},
+    {"id": "todoist", "name": "Todoist", "url": "https://app.todoist.com/", "category": "work", "summary": "Clean task manager, daily planner & reminders", "developer": "Doist", "rating": 4.8, "featured": false},
+    {"id": "trello", "name": "Trello", "url": "https://trello.com/", "category": "work", "summary": "Visual Kanban boards & agile team task tracking", "developer": "Atlassian", "rating": 4.6, "featured": false},
+    {"id": "spotify-web", "name": "Spotify", "url": "https://open.spotify.com/", "category": "work", "summary": "Music streaming, playlists & podcasts in an app window", "developer": "Spotify AB", "rating": 4.8, "featured": true},
+    {"id": "youtube-music", "name": "YouTube Music", "url": "https://music.youtube.com/", "category": "work", "summary": "Dedicated music player & personalized mixes", "developer": "Google", "rating": 4.7, "featured": false},
+    {"id": "youtube", "name": "YouTube", "url": "https://www.youtube.com/", "category": "work", "summary": "Standalone YouTube video player & subscriptions", "developer": "Google", "rating": 4.8, "featured": false},
+    {"id": "bluesky", "name": "Bluesky", "url": "https://bsky.app/", "category": "work", "summary": "Open social network powered by the AT Protocol", "developer": "Bluesky PBLLC", "rating": 4.7, "featured": false},
+    {"id": "reddit", "name": "Reddit", "url": "https://www.reddit.com/", "category": "work", "summary": "Communities, discussions & tech news in a standalone window", "developer": "Reddit Inc.", "rating": 4.5, "featured": false},
+    {"id": "plex-web", "name": "Plex", "url": "https://app.plex.tv/desktop/", "category": "work", "summary": "Personal media server player for movies, TV & music", "developer": "Plex Inc.", "rating": 4.7, "featured": false},
+
+    {"id": "github", "name": "GitHub", "url": "https://github.com/", "category": "develop", "summary": "Code hosting, pull requests, Actions & issue tracking", "developer": "GitHub", "rating": 4.9, "featured": true},
+    {"id": "gitlab", "name": "GitLab", "url": "https://gitlab.com/", "category": "develop", "summary": "Open DevSecOps platform, Git repos & CI/CD pipelines", "developer": "GitLab Inc.", "rating": 4.7, "featured": false},
+    {"id": "vscode-web", "name": "VS Code Web", "url": "https://vscode.dev/", "category": "develop", "summary": "Lightweight browser-native Visual Studio Code editor", "developer": "Microsoft", "rating": 4.8, "featured": true},
+    {"id": "stackblitz", "name": "StackBlitz", "url": "https://stackblitz.com/", "category": "develop", "summary": "Instant WebContainers full-stack Node/Vite/TypeScript IDE", "developer": "StackBlitz", "rating": 4.8, "featured": false},
+    {"id": "codepen", "name": "CodePen", "url": "https://codepen.io/", "category": "develop", "summary": "Interactive HTML, CSS & JavaScript frontend playground", "developer": "CodePen", "rating": 4.7, "featured": false},
+    {"id": "devdocs", "name": "DevDocs", "url": "https://devdocs.io/", "category": "develop", "summary": "Fast offline-ready API documentation across 100+ languages", "developer": "freeCodeCamp", "rating": 4.9, "featured": true},
+    {"id": "claude-ai", "name": "Claude", "url": "https://claude.ai/", "category": "develop", "summary": "AI assistant for coding, analysis & writing", "developer": "Anthropic", "rating": 4.8, "featured": false},
+    {"id": "chatgpt", "name": "ChatGPT", "url": "https://chatgpt.com/", "category": "develop", "summary": "Conversational AI assistant & developer helper", "developer": "OpenAI", "rating": 4.7, "featured": false},
+    {"id": "perplexity", "name": "Perplexity", "url": "https://www.perplexity.ai/", "category": "develop", "summary": "AI-powered cited answer & research engine", "developer": "Perplexity AI", "rating": 4.7, "featured": false},
+    {"id": "linear", "name": "Linear", "url": "https://linear.app/", "category": "develop", "summary": "High-speed issue tracking & sprint planning for software teams", "developer": "Linear Orbit", "rating": 4.8, "featured": false}
+  ]
+}

@@ -61,6 +61,14 @@ from .snap_backend import (
     should_show_snaps,
     upgrade_snap_packages,
 )
+from .pwa_backend import (
+    build_pwa_storefront_shelf,
+    install_pwa,
+    launch_installed_pwa,
+    list_installed_pwas,
+    remove_pwa,
+    search_pwas,
+)
 from .self_update import (
     check_chameleon_self_update,
     perform_chameleon_self_update,
@@ -730,6 +738,7 @@ def list_installed_native(filter_text: str = "", limit: int = 250) -> list[AppIt
         base.extend(list_installed_nix(filter_text, limit=80))
     if should_show_snaps() and detect_snap_status()["installed"]:
         base.extend(list_installed_snaps(filter_text, limit=80))
+    base.extend(list_installed_pwas(filter_text))
     return base[:limit]
 
 
@@ -1683,18 +1692,24 @@ def load_storefront_section(section: str) -> dict[str, list[AppItem]]:
         ai_shelf = _build_curated_appimage_shelf(ai_idx, native_idx, aur_map)
         nix_shelf = build_nix_storefront_shelf("discover", flathub_icon_map=fh_icon_map) if (load_config().get("include_nix_search", True) or detect_distro_family() == "nixos") else []
         snap_shelf = build_snap_storefront_shelf("discover", flathub_icon_map=fh_icon_map) if should_show_snaps() else []
+        pwa_shelf = build_pwa_storefront_shelf("discover")
         ordered: dict[str, list[AppItem]] = {}
         for k, v in shelves.items():
             ordered[k] = v
             if k == "Popular Right Now":
                 if ai_shelf:
                     ordered["Featured Portable AppImages"] = ai_shelf
+                if pwa_shelf:
+                    ordered["Featured Web Apps (PWA · Helium / LibreWolf)"] = pwa_shelf
                 if nix_shelf:
                     ordered["Featured Nixpkgs Apps (Reproducible)"] = nix_shelf
                 if snap_shelf:
                     ordered["Featured Snap Apps"] = snap_shelf
         shelves = ordered
     else:
+        pwa_shelf = build_pwa_storefront_shelf(section)
+        if pwa_shelf:
+            shelves["Web Apps (PWA · Helium / LibreWolf)"] = pwa_shelf
         if load_config().get("include_nix_search", True) or detect_distro_family() == "nixos":
             nix_shelf = build_nix_storefront_shelf(section, flathub_icon_map=fh_icon_map)
             if nix_shelf:
@@ -1836,6 +1851,28 @@ def get_item_dependencies(item: AppItem) -> tuple[list[str], list[str], str]:
 def _populate_native_provenance(item: AppItem) -> None:
     """Extract last-updated build/release dates, repo packager & upstream URL from native/AppImage metadata."""
     stype = item.source_type
+    if stype == "pwa":
+        if action == "install":
+            pwa_url = str(item.extra.get("pwa_url") or item.homepage_url or "")
+            pwa_backend = str(item.extra.get("pwa_backend") or cfg.get("pwa_default_backend", "helium"))
+            ok, msg = install_pwa(
+                name=item.name,
+                url=pwa_url,
+                backend=pwa_backend,
+                category=str(item.extra.get("pwa_category") or item.category or "work"),
+                slug=str(item.extra.get("pwa_slug") or item.install_ref or ""),
+                summary=item.summary,
+                icon_url=item.icon_url,
+                log_cb=log_cb,
+                pct_cb=pct_cb,
+                proc_cb=proc_cb,
+                run_priv_cb=_run_privileged,
+                cfg=cfg,
+            )
+            return ok, msg, False
+        ok, msg = remove_pwa(str(item.extra.get("pwa_slug") or item.install_ref or item.name), log_cb=log_cb)
+        return ok, msg, False
+
     if stype == "snap":
         if action == "install":
             classic = str(item.extra.get("confinement") or "").lower() == "classic"
@@ -2241,6 +2278,8 @@ def unified_search(query: str, sources: set[str], cfg: dict) -> list[AppItem]:
             futures[pool.submit(search_third_party_nix_sources, q)] = "nix_flake"
         if "snap" in sources and should_show_snaps(cfg=cfg):
             futures[pool.submit(search_snaps, q, 25, None, cfg)] = "snap"
+        if "pwa" in sources and bool(cfg.get("include_pwa_search", True)):
+            futures[pool.submit(search_pwas, q)] = "pwa"
 
         for fut in as_completed(futures):
             try:
@@ -2270,7 +2309,7 @@ def unified_search(query: str, sources: set[str], cfg: dict) -> list[AppItem]:
     _attach_cross_source_alternates(results)
 
     qlow = q.lower()
-    type_order = {"rpm": 0, "pacman": 0, "apt": 0, "dnf": 0, "portage": 0, "slackpkg": 0, "nix": 1, "flatpak": 1, "snap": 2, "appimage": 2, "opi": 3, "aur": 3}
+    type_order = {"rpm": 0, "pacman": 0, "apt": 0, "dnf": 0, "portage": 0, "slackpkg": 0, "nix": 1, "flatpak": 1, "snap": 2, "appimage": 2, "pwa": 2, "opi": 3, "aur": 3}
 
     def sort_key(it: AppItem):
         nlow = it.name.lower()
@@ -2664,6 +2703,28 @@ def execute_app_action(
     proc_cb: Callable[[subprocess.Popen], None] | None = None,
 ) -> tuple[bool, str, bool]:
     stype = item.source_type
+
+    if stype == "pwa":
+        if action == "install":
+            pwa_url = str(item.extra.get("pwa_url") or item.homepage_url or "")
+            pwa_backend = str(item.extra.get("pwa_backend") or cfg.get("pwa_default_backend", "helium"))
+            ok, msg = install_pwa(
+                name=item.name,
+                url=pwa_url,
+                backend=pwa_backend,
+                category=str(item.extra.get("pwa_category") or item.category or "work"),
+                slug=str(item.extra.get("pwa_slug") or item.install_ref or ""),
+                summary=item.summary,
+                icon_url=item.icon_url,
+                log_cb=log_cb,
+                pct_cb=pct_cb,
+                proc_cb=proc_cb,
+                run_priv_cb=_run_privileged,
+                cfg=cfg,
+            )
+            return ok, msg, False
+        ok, msg = remove_pwa(str(item.extra.get("pwa_slug") or item.install_ref or item.name), log_cb=log_cb)
+        return ok, msg, False
 
     if stype == "snap":
         if action == "install":
@@ -3492,6 +3553,10 @@ def _resolve_installed_appimage_path(item: AppItem) -> Path | None:
 
 def launch_installed_app(item: AppItem) -> tuple[bool, str]:
     """Launch any installed application (AppImage, Flatpak, or native/community package)."""
+    # 0. Standalone Progressive Web App (PWA)
+    if item.source_type == "pwa":
+        return launch_installed_pwa(str(item.extra.get("pwa_slug") or item.install_ref or item.name))
+
     # 1. AppImage
     if item.source_type == "appimage":
         app_path = _resolve_installed_appimage_path(item)

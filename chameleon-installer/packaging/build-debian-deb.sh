@@ -7,7 +7,7 @@ set -euo pipefail
 
 APP_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 DIST_DIR="${APP_DIR}/dist"
-DEB_VER="0.9.5~beta.20261226-1"
+DEB_VER="0.9.6~beta.20261226-1"
 OUT_DEB="${DIST_DIR}/chameleon-installer_${DEB_VER}_all.deb"
 
 WORK="$(mktemp -d /tmp/chameleon-deb.XXXXXX)"
@@ -26,6 +26,8 @@ install -d "${DATA}/usr/lib/chameleon-installer/chameleon" \
 
 install -m 0644 "${APP_DIR}/chameleon/"*.py "${DATA}/usr/lib/chameleon-installer/chameleon/"
 install -m 0644 "${APP_DIR}/assets/chameleon-installer.svg" "${DATA}/usr/lib/chameleon-installer/assets/"
+install -m 0644 "${APP_DIR}/pwa-catalog.json" "${DATA}/usr/lib/chameleon-installer/pwa-catalog.json"
+install -m 0644 "${APP_DIR}/repo-catalog.json" "${DATA}/usr/lib/chameleon-installer/repo-catalog.json"
 install -m 0755 "${APP_DIR}/bin/chameleon-installer" "${DATA}/usr/bin/chameleon-installer"
 install -m 0755 "${APP_DIR}/bin/chameleon-tui" "${DATA}/usr/bin/chameleon-tui"
 install -m 0755 "${APP_DIR}/bin/chameleon-tray" "${DATA}/usr/bin/chameleon-tray"

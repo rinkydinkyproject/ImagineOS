@@ -13,7 +13,7 @@ let
 in
 stdenvNoCC.mkDerivation rec {
   pname = if withGui then "chameleon-installer" else "chameleon-tui";
-  version = "0.9.5-BETA-20261226";
+  version = "0.9.6-BETA-20261226";
 
   src = ./.;
 
@@ -36,6 +36,8 @@ stdenvNoCC.mkDerivation rec {
              $out/share/polkit-1/rules.d
 
     install -m 0644 chameleon/*.py $out/lib/chameleon-installer/chameleon/
+    install -m 0644 pwa-catalog.json $out/lib/chameleon-installer/pwa-catalog.json
+    install -m 0644 repo-catalog.json $out/lib/chameleon-installer/repo-catalog.json
     install -m 0644 assets/chameleon-installer.svg $out/lib/chameleon-installer/assets/
     install -m 0755 bin/chameleon-pkg-helper $out/lib/chameleon-installer/chameleon-pkg-helper
     install -m 0755 bin/chameleon-askpass $out/bin/chameleon-askpass
