@@ -800,9 +800,12 @@ data["releases"] = rels
 p.write_text(json.dumps(data, indent=2) + "\n")
 PYCL
     fi
-    if git -C "$PROJECT_DIR" status --porcelain website/latest.json website/changelog.json | grep -q .; then
-        git -C "$PROJECT_DIR" add website/latest.json website/changelog.json
-        git -C "$PROJECT_DIR" commit -m "Update website latest.json for ImagineOS ${RELEASE_VER}" || true
+    if [[ -f "${PROJECT_DIR}/website/sync-chameleon-release.py" ]]; then
+        python3 "${PROJECT_DIR}/website/sync-chameleon-release.py" || true
+    fi
+    if git -C "$PROJECT_DIR" status --porcelain website/latest.json website/changelog.json website/chameleon-latest.json | grep -q .; then
+        git -C "$PROJECT_DIR" add website/latest.json website/changelog.json website/chameleon-latest.json
+        git -C "$PROJECT_DIR" commit -m "Update website release metadata for ImagineOS ${RELEASE_VER}" || true
         git -C "$PROJECT_DIR" pull --rebase origin main || true
         git -C "$PROJECT_DIR" push origin main || true
     fi

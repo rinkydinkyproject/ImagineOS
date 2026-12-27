@@ -319,6 +319,9 @@ if [[ -x "${PROJECT_DIR}/chameleon-installer/build-local-rpm.sh" ]]; then
     "${PROJECT_DIR}/chameleon-installer/build-local-rpm.sh"
     cp -f "${PROJECT_DIR}/chameleon-installer/dist"/imagineos-chameleon-*.rpm "${WORK}/RPMS/noarch/"
 fi
+if [[ -f "${PROJECT_DIR}/website/sync-chameleon-release.py" ]]; then
+    python3 "${PROJECT_DIR}/website/sync-chameleon-release.py" >/dev/null 2>&1 || true
+fi
 
 BUILT_RPMS=("${WORK}"/RPMS/noarch/*.rpm)
 echo "[*] Signing ${#BUILT_RPMS[@]} RPM(s) with ImagineOS Release GPG Key..."

@@ -1,0 +1,95 @@
+{
+  "version": "0.9.9-BETA-20261226",
+  "short_version": "0.9.9-BETA",
+  "date": "2026-12-26",
+  "tag": "chameleon-v0.9.9-BETA-20261226",
+  "release_url": "https://github.com/rinkydinkyproject/ImagineOS/releases/tag/chameleon-v0.9.9-BETA-20261226",
+  "assets": {
+    "opensuse_rpm": {
+      "filename": "imagineos-chameleon-0.9.9.20261226-1.noarch.rpm",
+      "url": "https://github.com/rinkydinkyproject/ImagineOS/releases/download/chameleon-v0.9.9-BETA-20261226/imagineos-chameleon-0.9.9.20261226-1.noarch.rpm",
+      "size": "234 KB"
+    },
+    "fedora_rpm": {
+      "filename": "chameleon-installer-fedora-0.9.9.20261226-1.noarch.rpm",
+      "url": "https://github.com/rinkydinkyproject/ImagineOS/releases/download/chameleon-v0.9.9-BETA-20261226/chameleon-installer-fedora-0.9.9.20261226-1.noarch.rpm",
+      "size": "234 KB"
+    },
+    "arch_pkg": {
+      "filename": "chameleon-installer-0.9.9.20261226-1-any.pkg.tar.zst",
+      "url": "https://github.com/rinkydinkyproject/ImagineOS/releases/download/chameleon-v0.9.9-BETA-20261226/chameleon-installer-0.9.9.20261226-1-any.pkg.tar.zst",
+      "size": "272 KB"
+    },
+    "debian_deb": {
+      "filename": "chameleon-installer_0.9.9.beta.20261226-1_all.deb",
+      "url": "https://github.com/rinkydinkyproject/ImagineOS/releases/download/chameleon-v0.9.9-BETA-20261226/chameleon-installer_0.9.9.beta.20261226-1_all.deb",
+      "size": "220 KB"
+    },
+    "slackware_txz": {
+      "filename": "chameleon-installer-0.9.9_beta20261226-noarch-1_imos.txz",
+      "url": "https://github.com/rinkydinkyproject/ImagineOS/releases/download/chameleon-v0.9.9-BETA-20261226/chameleon-installer-0.9.9_beta20261226-noarch-1_imos.txz",
+      "size": "220 KB"
+    },
+    "gentoo_ebuild": {
+      "filename": "chameleon-installer-0.9.9_beta20261226.ebuild",
+      "url": "https://github.com/rinkydinkyproject/ImagineOS/releases/download/chameleon-v0.9.9-BETA-20261226/chameleon-installer-0.9.9_beta20261226.ebuild",
+      "size": "1 KB"
+    },
+    "nixos_flake": {
+      "filename": "chameleon-installer-nixos-flake-0.9.9-BETA-20261226.tar.gz",
+      "url": "https://github.com/rinkydinkyproject/ImagineOS/releases/download/chameleon-v0.9.9-BETA-20261226/chameleon-installer-nixos-flake-0.9.9-BETA-20261226.tar.gz",
+      "size": "293 KB"
+    },
+    "universal_tar": {
+      "filename": "chameleon-installer-0.9.9_beta20261226.tar.gz",
+      "url": "https://github.com/rinkydinkyproject/ImagineOS/releases/download/chameleon-v0.9.9-BETA-20261226/chameleon-installer-0.9.9_beta20261226.tar.gz",
+      "size": "294 KB"
+    },
+    "sha256sums": {
+      "filename": "SHA256SUMS.txt",
+      "url": "https://github.com/rinkydinkyproject/ImagineOS/releases/download/chameleon-v0.9.9-BETA-20261226/SHA256SUMS.txt",
+      "size": "1 KB"
+    }
+  },
+  "changelog": [
+    {
+      "version": "0.9.9-BETA",
+      "date": "2026-12-26",
+      "items": [
+        "Cross-Machine App & Data Backup, Migration & Import Wizard (GUI, TUI & imos CLI): Export portable SHA-256-verified .tar.gz bundles of Flatpaks (+ ~/.var/app data), AppImages (+ binaries or GitHub repos), PWAs (+ isolated Helium/LibreWolf profiles), Nixpkgs & 3rd-party flakes, Snaps, hardware-filtered Native/Community packages & opt-in configs \u2014 with selective non-destructive restore, cross-distro mapping, CPU arch-mismatch handling, and built-in caveats.",
+        "PWA SponsorBlock Suppression: Automatically disables SponsorBlock in Helium (--disable-extensions) and LibreWolf (runOncePerModification.extensionsInstall) PWAs \u2014 including existing PWAs \u2014 keeping SponsorBlock strictly restricted to the main browser's first run."
+      ]
+    },
+    {
+      "version": "0.9.8-BETA",
+      "date": "2026-12-26",
+      "items": [
+        "True Single-Login Architecture (All Distros): Serialized prompt lock prevents overlapping dialogs, SELinux/AppArmor-proof sudo -S RAM piping, encrypted single-use tmpfs auth handoff across auto-restarts, and openSUSE !targetpw fix.",
+        "Universal Cross-Distro Immutable Detection & Live User-Space Overlay Self-Updates: Detects ImagineOS Immutable, MicroOS/Aeon/Kalpa, Silverblue/Kinoite/Bazzite, SteamOS, Vanilla OS, BlendOS, Endless OS, NixOS & read-only /usr \u2014 updating Chameleon live into ~/.local/lib/chameleon-installer/overlay with zero root prompt while clearly reminding users that other OS updates still require a reboot."
+      ]
+    },
+    {
+      "version": "0.9.7-BETA",
+      "date": "2026-12-26",
+      "items": [
+        "Single-Instance Lock & IPC Window Activation: Enforces strictly one GUI and one Tray instance per user session via fcntl.flock + 0600 Unix domain socket, forwarding CLI args and focusing the running window.",
+        "Clickable Desktop Toast Notifications in Tray: Native notify-send desktop popups with Review & Update, Update All Now, and Security Advisories action buttons (with Qt tray fallback and 4-hour pending update reminders), plus renamed the ImagineOS Cockpit sidebar shortcut to System Settings."
+      ]
+    },
+    {
+      "version": "0.9.6-BETA",
+      "date": "2026-12-26",
+      "items": [
+        "Unified Progressive Web Apps (PWA) Store & Engine (Helium + LibreWolf): 39 categorized PWAs + custom URL PWA creator with origin website icons, isolated profiles, ProgramName PWA launchers, and automatic Helium/LibreWolf backend installation.",
+        "ImagineOS / openSUSE Panel & Taskbar Swapper + System Settings Shortcut: 1-click removal of Myrlyn & Bazaar shortcuts from the KDE Plasma panel/favorites (keeping both installed) with Chameleon pinned in their place."
+      ]
+    },
+    {
+      "version": "0.9.5-BETA",
+      "date": "2026-12-26",
+      "items": [
+        "Integrated System Updater, Cross-Distro imos CLI Wrapper & Terminal TUI Launcher: Merged ImagineOS's System Updater UI into Chameleon, bundled chameleon-tui and cross-distro imos CLI across all 9 packages, and shipped the ImagineOS cosmic lightbulb ASCII fastfetch banner across bash, zsh, fish & TTYs."
+      ]
+    }
+  ]
+}

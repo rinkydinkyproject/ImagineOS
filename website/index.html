@@ -57,6 +57,7 @@
 						<div>
 							<h1>ImagineOS</h1>
 							<p class="hero-tagline">Creation, Gaming &amp; Productivity Linux · openSUSE Slowroll + KDE Plasma 6 · Rolling &amp; Immutable</p>
+							<p id="hero-release-pill" style="margin:0.4rem 0 0; font-size:0.85em; color:#d8b4fe;">Latest Release: <strong>ImagineOS 0.9-2026.12.26-2126</strong> &middot; Chameleon Installer <strong>0.9.9-BETA</strong></p>
 						</div>
 					</div>
 					<p>
@@ -488,16 +489,15 @@
 					<div class="chameleon-head">
 						<img src="images/chameleon-installer.svg" alt="Chameleon Installer Logo" class="chameleon-logo" />
 						<div>
-							<span class="dl-badge immutable" style="margin-bottom:0.45rem;">0.9.6-BETA · Cross-Distro Linux App Store · GUI + TUI</span>
+							<span id="chameleon-ver-badge" class="dl-badge immutable" style="margin-bottom:0.45rem;">0.9.9-BETA · Cross-Distro Linux App Store · GUI + TUI</span>
 							<h2 style="margin:0;">Chameleon Installer &amp; Chameleon-TUI</h2>
-							<p class="chameleon-sub">One unified software store for Native Repos, Flatpak, AppImages &amp; Community Packages — with YaST-style dependency resolution, live CVE security scoring, and automatic AppImage updates &amp; cleanup.</p>
+							<p class="chameleon-sub">One unified software store for Native Repos, Flatpak, AppImages, PWAs (Helium &amp; LibreWolf), Nix &amp; Snaps — with YaST-style dependency resolution, live CVE scoring, cross-machine Backup &amp; Migration, immutable live self-updates, and clickable tray toast alerts.</p>
 						</div>
 					</div>
 
 					<p>
-						Built for ImagineOS and packaged natively for <strong>7 Linux distro families</strong> (openSUSE, Arch/CachyOS, Debian/Ubuntu, Fedora, Slackware, Gentoo &amp; <strong>NixOS</strong>) — plus optional 1-click <strong>Cross-Distro Nix</strong> setup and automatic <code>FPAK</code> / <code>AIMG</code> / <code>NIX</code> shortcut labeling —
-						<strong>Chameleon Installer</strong> gives you a clean, source-agnostic App Store experience alongside a full-featured purple terminal edition (<strong>Chameleon-TUI</strong>)
-						for SSH, TTY, and keyboard-first workflows. Both ship automatically on ImagineOS via <code>imagineos-repo</code> updates and are available standalone on GitHub Releases.
+						Built for ImagineOS and packaged natively for <strong>7 Linux distro families</strong> (openSUSE, Arch/CachyOS, Debian/Ubuntu, Fedora, Slackware, Gentoo &amp; <strong>NixOS</strong>) — plus optional 1-click <strong>Cross-Distro Nix</strong> &amp; <strong>Snap</strong> setup, a unified <strong>Progressive Web Apps (PWA)</strong> store, automatic <code>FPAK</code> / <code>AIMG</code> / <code>PWA</code> / <code>NIX</code> / <code>SNAP</code> shortcut labeling, and a built-in <strong>Cross-Machine App &amp; Data Backup / Migration / Import</strong> wizard —
+						<strong>Chameleon Installer</strong> gives you a clean, source-agnostic App Store and integrated System Updater alongside a full-featured purple terminal edition (<strong>Chameleon-TUI</strong>) and cross-distro <code>imos</code> CLI. Both ship automatically on ImagineOS via <code>imagineos-repo</code> updates and are available standalone on GitHub Releases.
 					</p>
 
 					<div class="chameleon-pair">
@@ -505,22 +505,22 @@
 							<span class="dl-badge">Desktop GUI · Qt6</span>
 							<h3>Chameleon Installer (<code>chameleon-installer</code>)</h3>
 							<ul class="chameleon-list">
-								<li><strong>Unified Multi-Source Storefront &amp; Screenshots:</strong> Browse &amp; search Native distro packages, <strong>Flatpak</strong>, <strong>AppImages</strong>, and community repos with clear source badges, live ratings, real icons, and <strong>automatic 6-tier preview screenshots</strong> (Flathub, AppImageHub, GitHub README, Snapcraft, Official Site &amp; Web Preview fallback) with a click-to-zoom lightbox.</li>
-								<li><strong>YaST-Style Dependency Resolver:</strong> Preflights installs before touching your system, catches missing repos or version conflicts, lets you enable missing repos (Packman, Multilib, RPM Fusion, Universe, GURU) in 1 click, or offers a clean Flatpak/AppImage escape hatch.</li>
-								<li><strong>Live CVE Security Scoring (OSV.dev):</strong> Displays CVSS v3.1 severity badges (Critical/High/Medium/Low), affected versions, known-issue advisory links, and plain-English urgency guidance.</li>
-								<li><strong>Automatic AppImage Updates &amp; Duplicate Cleanup:</strong> 6-tier auto-discovery (including Gear Lever migration), zero-rate-limit GitHub CDN updates, and an optional <strong>AppImage Cleanup &amp; Consolidation</strong> tool that protects the newest complete binary and safely moves old duplicates to Trash.</li>
-								<li><strong>Adaptive Theme Engine:</strong> Defaults to ImagineOS Purple on ImagineOS, with a first-run <strong>Match Running System Theme</strong> option (KDE/Qt Palette, Catppuccin, Dracula, Nord, Adwaita Light/Dark) on other distros.</li>
+								<li><strong>Unified Multi-Source Storefront, PWAs &amp; Screenshots:</strong> Browse &amp; search Native repos, <strong>Flatpak</strong>, <strong>AppImages</strong>, <strong>39+ categorized PWAs</strong> (Helium &amp; LibreWolf with auto-deps and SponsorBlock suppressed in PWAs), <strong>Nix</strong>, <strong>Snap</strong> &amp; community repos with real icons and 6-tier preview screenshots.</li>
+								<li><strong>True Single-Login + Single-Instance + Tray Toasts:</strong> Enter your password once per session (15-min AFK timeout, SELinux-proof piping &amp; seamless restart handoff), enforce strictly one GUI &amp; Tray window with IPC focus forwarding, and get clickable desktop toast popups when updates or CVE advisories arrive.</li>
+								<li><strong>Live Zero-Reboot Self-Updates on Immutable OSes:</strong> Automatically detects ImagineOS Immutable, MicroOS/Aeon/Kalpa, Silverblue/Kinoite/Bazzite, SteamOS, Vanilla OS, BlendOS, Endless OS &amp; NixOS — updating Chameleon live into a SHA-256-verified user-space overlay while clearly noting that other OS updates still require a reboot.</li>
+								<li><strong>Cross-Machine App &amp; Data Backup / Migration / Import:</strong> Export portable SHA-256-verified <code>.tar.gz</code> bundles of Flatpaks (+ app data), AppImages, PWAs (+ profiles), Nix, Snaps, hardware-filtered Native apps &amp; configs, and restore selectively on another PC.</li>
+								<li><strong>YaST-Style Dependency Resolver &amp; Live CVE Scoring:</strong> Preflights installs, enables missing repos in 1 click, scores CVEs via OSV.dev CVSS v3.1, and adapts cleanly to small laptop screens &amp; system themes.</li>
 							</ul>
 						</div>
 
 						<div class="dl-card immutable-card">
-							<span class="dl-badge immutable">Terminal UI · Python curses</span>
-							<h3>Chameleon-TUI (<code>chameleon-tui</code>)</h3>
+							<span class="dl-badge immutable">Terminal UI · Python curses + imos CLI</span>
+							<h3>Chameleon-TUI &amp; Cross-Distro <code>imos</code> CLI</h3>
 							<ul class="chameleon-list">
 								<li><strong>Zero Extra Dependencies:</strong> Pure Python <code>curses</code> interface themed in ImagineOS purple — works over SSH, headless servers, recovery TTYs, Wayland/X11 terminals, and minimal tiling WMs.</li>
-								<li><strong>Feature Parity in the Terminal:</strong> Search across native repos, Flatpak, AppImages, and community helpers; inspect versions, dependencies, and CVE alerts before installing.</li>
-								<li><strong>Interactive Dependency &amp; Security Prompts:</strong> Runs the exact same cross-distro dependency preflight, conflict solver, repo enabler, and OSV.dev CVE advisories as the desktop GUI.</li>
-								<li><strong>1-Key Updates &amp; AppImage Cleanup:</strong> Update all native packages, Flatpaks, and AppImages together (<code>u</code>) or launch interactive duplicate AppImage consolidation (<code>x</code> or <code>chameleon-tui --cleanup-appimages</code>).</li>
+								<li><strong>Full Feature Parity in the Terminal:</strong> Search &amp; install across native repos, Flatpak, AppImages, PWAs, Nix, Snaps &amp; community helpers; inspect versions, dependencies, and CVE alerts before installing.</li>
+								<li><strong>Backup &amp; Migrate from CLI/TUI:</strong> Run <code>imos backup</code>, <code>imos inspect-backup</code>, and <code>imos import</code> (or <code>chameleon-tui --backup</code> / <code>--import</code>) to move your entire app stack between computers.</li>
+								<li><strong>1-Key Updates &amp; AppImage Cleanup:</strong> Update all native packages, Flatpaks, AppImages, Nix &amp; Snaps together (<code>u</code>) or consolidate duplicate AppImages (<code>x</code> or <code>--cleanup-appimages</code>).</li>
 								<li><strong>Built-In Distro Help Guide:</strong> Press <code>?</code> anytime for tailored documentation covering your running distro&rsquo;s native package manager, community repo helper, and safety tips.</li>
 							</ul>
 						</div>
@@ -530,10 +530,10 @@
 					<div class="dl-arch-group" id="chameleon-downloads">
 						<div class="dl-arch-head">
 							<div>
-								<h3>Download Chameleon Installer &amp; Chameleon-TUI &mdash; 0.9.6-BETA (2026-12-26)</h3>
-								<p class="dl-arch-sub">Every package includes <strong>both</strong> the Desktop GUI (<code>chameleon-installer</code>) and Terminal UI (<code>chameleon-tui</code>), with <strong>built-in cross-distro self-updating</strong> from GitHub Releases (SHA-256 verified) on NixOS, Arch, Debian/Ubuntu, Fedora, Slackware, Gentoo &amp; openSUSE. ImagineOS users also receive updates automatically via <code>imos update</code>.</p>
+								<h3 id="chameleon-dl-heading">Download Chameleon Installer &amp; Chameleon-TUI &mdash; 0.9.9-BETA (2026-12-26)</h3>
+								<p class="dl-arch-sub">Every package includes <strong>both</strong> the Desktop GUI (<code>chameleon-installer</code>) and Terminal UI (<code>chameleon-tui</code> + <code>imos</code> CLI), with <strong>built-in cross-distro self-updating</strong> from GitHub Releases (SHA-256 verified, including live zero-reboot user-space overlays on immutable OSes). ImagineOS users also receive updates automatically via <code>imos update</code>.</p>
 							</div>
-							<a href="https://github.com/rinkydinkyproject/ImagineOS/releases/tag/chameleon-v0.9.6-BETA-20261226" class="button primary small" target="_blank" rel="noopener">GitHub Release &rarr;</a>
+							<a id="chameleon-gh-release-btn" href="https://github.com/rinkydinkyproject/ImagineOS/releases/tag/chameleon-v0.9.9-BETA-20261226" class="button primary small" target="_blank" rel="noopener">GitHub Release &rarr;</a>
 						</div>
 
 						<div class="dl-grid-2">
@@ -541,19 +541,19 @@
 								<div class="dl-card-head">
 									<span class="dl-badge">RPM · zypper + OPI · dnf + COPR</span>
 									<h4>openSUSE / ImagineOS &amp; Fedora</h4>
-									<p>Native noarch RPMs with automatic <code>transactional-update</code> overlay support on Immutable editions.</p>
+									<p>Native noarch RPMs with live immutable user-space overlay self-updates on ImagineOS Immutable, MicroOS/Aeon, Silverblue &amp; Bazzite.</p>
 								</div>
 								<div class="dl-item-list">
 									<div class="dl-item">
-										<a href="https://github.com/rinkydinkyproject/ImagineOS/releases/download/chameleon-v0.9.6-BETA-20261226/imagineos-chameleon-0.9.6.20261226-1.noarch.rpm" class="button primary fit dl-primary-btn" target="_blank" rel="noopener">
+										<a id="chameleon-link-opensuse" href="https://github.com/rinkydinkyproject/ImagineOS/releases/download/chameleon-v0.9.9-BETA-20261226/imagineos-chameleon-0.9.9.20261226-1.noarch.rpm" class="button primary fit dl-primary-btn" target="_blank" rel="noopener">
 											<span class="dl-btn-title">ImagineOS / openSUSE (.rpm)</span>
-											<span class="dl-btn-meta"><span class="dl-size-tag">170 KB</span><span class="dl-host-tag">GitHub</span></span>
+											<span class="dl-btn-meta"><span class="dl-size-tag">234 KB</span><span class="dl-host-tag">GitHub</span></span>
 										</a>
 									</div>
 									<div class="dl-item">
-										<a href="https://github.com/rinkydinkyproject/ImagineOS/releases/download/chameleon-v0.9.6-BETA-20261226/chameleon-installer-fedora-0.9.6.20261226-1.noarch.rpm" class="button primary fit dl-primary-btn" target="_blank" rel="noopener">
+										<a id="chameleon-link-fedora" href="https://github.com/rinkydinkyproject/ImagineOS/releases/download/chameleon-v0.9.9-BETA-20261226/chameleon-installer-fedora-0.9.9.20261226-1.noarch.rpm" class="button primary fit dl-primary-btn" target="_blank" rel="noopener">
 											<span class="dl-btn-title">Fedora / Nobara (.rpm)</span>
-											<span class="dl-btn-meta"><span class="dl-size-tag">170 KB</span><span class="dl-host-tag">GitHub</span></span>
+											<span class="dl-btn-meta"><span class="dl-size-tag">234 KB</span><span class="dl-host-tag">GitHub</span></span>
 										</a>
 									</div>
 								</div>
@@ -570,15 +570,15 @@
 								</div>
 								<div class="dl-item-list">
 									<div class="dl-item">
-										<a href="https://github.com/rinkydinkyproject/ImagineOS/releases/download/chameleon-v0.9.6-BETA-20261226/chameleon-installer-0.9.6.20261226-1-any.pkg.tar.zst" class="button primary fit dl-primary-btn" target="_blank" rel="noopener">
+										<a id="chameleon-link-arch" href="https://github.com/rinkydinkyproject/ImagineOS/releases/download/chameleon-v0.9.9-BETA-20261226/chameleon-installer-0.9.9.20261226-1-any.pkg.tar.zst" class="button primary fit dl-primary-btn" target="_blank" rel="noopener">
 											<span class="dl-btn-title">Arch / CachyOS (.pkg.tar.zst)</span>
-											<span class="dl-btn-meta"><span class="dl-size-tag">200 KB</span><span class="dl-host-tag">GitHub</span></span>
+											<span class="dl-btn-meta"><span class="dl-size-tag">272 KB</span><span class="dl-host-tag">GitHub</span></span>
 										</a>
 									</div>
 									<div class="dl-item">
-										<a href="https://github.com/rinkydinkyproject/ImagineOS/releases/download/chameleon-v0.9.6-BETA-20261226/chameleon-installer_0.9.6.beta.20261226-1_all.deb" class="button primary fit dl-primary-btn" target="_blank" rel="noopener">
+										<a id="chameleon-link-debian" href="https://github.com/rinkydinkyproject/ImagineOS/releases/download/chameleon-v0.9.9-BETA-20261226/chameleon-installer_0.9.9.beta.20261226-1_all.deb" class="button primary fit dl-primary-btn" target="_blank" rel="noopener">
 											<span class="dl-btn-title">Debian / Ubuntu / Mint (.deb)</span>
-											<span class="dl-btn-meta"><span class="dl-size-tag">158 KB</span><span class="dl-host-tag">GitHub</span></span>
+											<span class="dl-btn-meta"><span class="dl-size-tag">220 KB</span><span class="dl-host-tag">GitHub</span></span>
 										</a>
 									</div>
 								</div>
@@ -595,13 +595,13 @@
 								</div>
 								<div class="dl-item-list">
 									<div class="dl-item">
-										<a href="https://github.com/rinkydinkyproject/ImagineOS/releases/download/chameleon-v0.9.6-BETA-20261226/chameleon-installer-0.9.6_beta20261226-noarch-1_imos.txz" class="button primary fit dl-primary-btn" target="_blank" rel="noopener">
+										<a id="chameleon-link-slackware" href="https://github.com/rinkydinkyproject/ImagineOS/releases/download/chameleon-v0.9.9-BETA-20261226/chameleon-installer-0.9.9_beta20261226-noarch-1_imos.txz" class="button primary fit dl-primary-btn" target="_blank" rel="noopener">
 											<span class="dl-btn-title">Slackware (.txz)</span>
-											<span class="dl-btn-meta"><span class="dl-size-tag">158 KB</span><span class="dl-host-tag">GitHub</span></span>
+											<span class="dl-btn-meta"><span class="dl-size-tag">220 KB</span><span class="dl-host-tag">GitHub</span></span>
 										</a>
 									</div>
 									<div class="dl-item">
-										<a href="https://github.com/rinkydinkyproject/ImagineOS/releases/download/chameleon-v0.9.6-BETA-20261226/chameleon-installer-0.9.6_beta20261226.ebuild" class="button primary fit dl-primary-btn" target="_blank" rel="noopener">
+										<a id="chameleon-link-gentoo" href="https://github.com/rinkydinkyproject/ImagineOS/releases/download/chameleon-v0.9.9-BETA-20261226/chameleon-installer-0.9.9_beta20261226.ebuild" class="button primary fit dl-primary-btn" target="_blank" rel="noopener">
 											<span class="dl-btn-title">Gentoo Portage (.ebuild)</span>
 											<span class="dl-btn-meta"><span class="dl-size-tag">1 KB</span><span class="dl-host-tag">GitHub</span></span>
 										</a>
@@ -620,23 +620,23 @@
 								</div>
 								<div class="dl-item-list">
 									<div class="dl-item">
-										<a href="https://github.com/rinkydinkyproject/ImagineOS/releases/download/chameleon-v0.9.6-BETA-20261226/chameleon-installer-nixos-flake-0.9.6-BETA-20261226.tar.gz" class="button primary fit dl-primary-btn" target="_blank" rel="noopener">
+										<a id="chameleon-link-nixos" href="https://github.com/rinkydinkyproject/ImagineOS/releases/download/chameleon-v0.9.9-BETA-20261226/chameleon-installer-nixos-flake-0.9.9-BETA-20261226.tar.gz" class="button primary fit dl-primary-btn" target="_blank" rel="noopener">
 											<span class="dl-btn-title">NixOS Flake Bundle (.tar.gz)</span>
-											<span class="dl-btn-meta"><span class="dl-size-tag">200 KB</span><span class="dl-host-tag">GitHub</span></span>
+											<span class="dl-btn-meta"><span class="dl-size-tag">293 KB</span><span class="dl-host-tag">GitHub</span></span>
 										</a>
 									</div>
 									<div class="dl-item">
-										<a href="https://github.com/rinkydinkyproject/ImagineOS/releases/download/chameleon-v0.9.6-BETA-20261226/chameleon-installer-0.9.6_beta20261226.tar.gz" class="button primary fit dl-primary-btn" target="_blank" rel="noopener">
+										<a id="chameleon-link-tarball" href="https://github.com/rinkydinkyproject/ImagineOS/releases/download/chameleon-v0.9.9-BETA-20261226/chameleon-installer-0.9.9_beta20261226.tar.gz" class="button primary fit dl-primary-btn" target="_blank" rel="noopener">
 											<span class="dl-btn-title">Universal Source Tarball (.tar.gz)</span>
-											<span class="dl-btn-meta"><span class="dl-size-tag">200 KB</span><span class="dl-host-tag">GitHub</span></span>
+											<span class="dl-btn-meta"><span class="dl-size-tag">295 KB</span><span class="dl-host-tag">GitHub</span></span>
 										</a>
 									</div>
 								</div>
 								<div class="dl-card-foot">
 									<span>NixOS: <code>nix run github:rinkydinkyproject/ImagineOS?dir=chameleon-installer</code></span> &middot;
-									<a href="https://github.com/rinkydinkyproject/ImagineOS/releases/download/chameleon-v0.9.6-BETA-20261226/SHA256SUMS.txt" target="_blank" rel="noopener">SHA256SUMS.txt</a>
+									<a id="chameleon-link-sha256" href="https://github.com/rinkydinkyproject/ImagineOS/releases/download/chameleon-v0.9.9-BETA-20261226/SHA256SUMS.txt" target="_blank" rel="noopener">SHA256SUMS.txt</a>
 									&middot;
-									<a href="https://github.com/rinkydinkyproject/ImagineOS/releases/tag/chameleon-v0.9.6-BETA-20261226" target="_blank" rel="noopener">Release Notes</a>
+									<a id="chameleon-link-notes" href="https://github.com/rinkydinkyproject/ImagineOS/releases/tag/chameleon-v0.9.9-BETA-20261226" target="_blank" rel="noopener">Release Notes</a>
 								</div>
 							</div>
 						</div>
@@ -664,7 +664,27 @@
 								</div>
 								<a href="changelog.html" class="button small">Full Site Changelog &rarr;</a>
 							</div>
-							<div class="chameleon-cl-list">
+							<div id="chameleon-cl-list" class="chameleon-cl-list">
+								<div class="chameleon-cl-item">
+									<div class="chameleon-cl-ver"><strong>0.9.9-BETA</strong><span>2026-12-26</span></div>
+									<ul>
+										<li><strong>Cross-Machine App &amp; Data Backup, Migration &amp; Import Wizard (GUI, TUI &amp; <code>imos</code> CLI):</strong> Export portable SHA-256-verified <code>.tar.gz</code> bundles of Flatpaks (+ <code>~/.var/app</code> data), AppImages (+ binaries or GitHub repos), PWAs (+ isolated Helium/LibreWolf profiles), Nixpkgs &amp; 3rd-party flakes, Snaps, hardware-filtered Native/Community packages &amp; opt-in configs — with selective non-destructive restore, cross-distro mapping, CPU arch-mismatch handling, and built-in caveats.</li>
+										<li><strong>PWA SponsorBlock Suppression:</strong> Suppresses SponsorBlock in Helium (<code>--disable-extensions</code>) and LibreWolf (<code>runOncePerModification.extensionsInstall</code>) PWAs — including retroactively patching existing PWAs — keeping SponsorBlock strictly on the main browser&rsquo;s first run.</li>
+									</ul>
+								</div>
+								<div class="chameleon-cl-item">
+									<div class="chameleon-cl-ver"><strong>0.9.8-BETA</strong><span>2026-12-26</span></div>
+									<ul>
+										<li><strong>True Single-Login Architecture (All Distros):</strong> Serialized prompt lock prevents overlapping dialogs, SELinux/AppArmor-proof <code>sudo -S</code> RAM piping, encrypted single-use tmpfs restart handoff across auto-updates, and openSUSE <code>!targetpw</code> fix.</li>
+										<li><strong>Universal Immutable Detection &amp; Live User-Space Overlay Self-Updates:</strong> Detects ImagineOS Immutable, MicroOS/Aeon/Kalpa, Silverblue/Kinoite/Bazzite, SteamOS, Vanilla OS, BlendOS, Endless OS &amp; NixOS — updating Chameleon live into <code>~/.local/lib/chameleon-installer/overlay</code> with zero root prompt while reminding users that other OS updates still require a reboot.</li>
+									</ul>
+								</div>
+								<div class="chameleon-cl-item">
+									<div class="chameleon-cl-ver"><strong>0.9.7-BETA</strong><span>2026-12-26</span></div>
+									<ul>
+										<li><strong>Single-Instance Lock &amp; IPC Window Activation + Clickable Tray Toasts:</strong> Strictly one GUI &amp; Tray instance per session with Unix-socket focus forwarding, clickable native desktop toast popups (<code>notify-send</code> + Qt tray fallback + 4h reminders), automatic Plasma Panel migration pinning Chameleon in place of Myrlyn &amp; Bazaar, and Cockpit button labeled <strong>System Settings</strong>.</li>
+									</ul>
+								</div>
 								<div class="chameleon-cl-item">
 									<div class="chameleon-cl-ver"><strong>0.9.6-BETA</strong><span>2026-12-26</span></div>
 									<ul>
@@ -1021,10 +1041,48 @@ imos bench --compare     # Side-by-side % delta report</code></pre>
 				</div>
 			</section>
 
-			<!-- Five: Support / Donations -->
+			<!-- Five: Support, Community & Donations -->
 			<section id="donate" class="wrapper style3 fade-up">
 				<div class="inner">
-					<h2>Support ImagineOS</h2>
+					<h2>Support &amp; Community</h2>
+					<p>
+						Need help troubleshooting an issue, want to share feedback, or just want to hang out with other ImagineOS and Chameleon users?
+						Use the channels below so we can help you quickly and keep everything organized:
+					</p>
+
+					<div class="chameleon-pair" style="margin-bottom: 2.2rem;">
+						<div class="dl-card">
+							<span class="dl-badge">Bug Reports &amp; Technical Support</span>
+							<h3>For Support Issues</h3>
+							<p>
+								Found a bug, installer problem, hardware quirk, or Chameleon error? Please report it on
+								<a href="https://github.com/rinkydinkyproject/ImagineOS/issues" target="_blank" rel="noopener"><strong>GitHub Issues</strong></a>.
+							</p>
+							<p style="background: rgba(124, 58, 237, 0.14); border-left: 3px solid #a855f7; padding: 0.75rem 0.95rem; border-radius: 6px; font-size: 0.92em;">
+								<strong>Required for Proper Support:</strong> Please include a <strong>screenshot, photo, or the exact error text</strong> of the issue you are experiencing.
+								Before posting, make sure to <strong>scrub and hide any private or personal information</strong> (such as personal usernames, IP addresses, email addresses, passwords, or tokens).
+							</p>
+							<ul class="actions" style="margin-top: 1rem; margin-bottom: 0;">
+								<li><a href="https://github.com/rinkydinkyproject/ImagineOS/issues" class="button primary small" target="_blank" rel="noopener">Open GitHub Issues &rarr;</a></li>
+							</ul>
+						</div>
+
+						<div class="dl-card immutable-card">
+							<span class="dl-badge immutable">Community, Ideas &amp; Feedback</span>
+							<h3>Discussions &amp; Feedback</h3>
+							<p>
+								For regular discussions, feature suggestions, hardware compatibility notes, desktop setups, and general feedback,
+								join us on <a href="https://github.com/rinkydinkyproject/ImagineOS/discussions" target="_blank" rel="noopener"><strong>GitHub Discussions</strong></a>
+								or chat directly with the community on <a href="https://discord.gg/eJbbEEWKE" target="_blank" rel="noopener"><strong>Discord</strong></a>.
+							</p>
+							<ul class="actions" style="margin-top: 1rem; margin-bottom: 0; display: flex; flex-wrap: wrap; gap: 0.65rem;">
+								<li><a href="https://github.com/rinkydinkyproject/ImagineOS/discussions" class="button primary small" target="_blank" rel="noopener">GitHub Discussions &rarr;</a></li>
+								<li><a href="https://discord.gg/eJbbEEWKE" class="button small" target="_blank" rel="noopener">Join Discord Community &rarr;</a></li>
+							</ul>
+						</div>
+					</div>
+
+					<h3 style="margin-top: 0.5rem;">Donations &amp; Supporting Development</h3>
 					<p>
 						Donations are welcome and help cover the time and effort put into ImagineOS—buys a beer or a cup of coffee
 						(depending on which I&apos;m feeling and the time of day). <strong>This project will remain free for all regardless.</strong>
@@ -1081,7 +1139,7 @@ imos bench --compare     # Side-by-side % delta report</code></pre>
 		<footer id="footer" class="wrapper style1-alt">
 			<div class="inner">
 				<ul class="menu">
-					<li>&copy; ImagineOS Project (<a href="https://github.com/rinkydinkyproject/ImagineOS" target="_blank" rel="noopener">rinkydinkyproject</a> · <a href="https://github.com/rinkydinkyproject/ImagineOS/issues" target="_blank" rel="noopener">Issues</a> · <a href="https://github.com/rinkydinkyproject/ImagineOS/discussions" target="_blank" rel="noopener">Discussions</a>).</li>
+					<li>&copy; ImagineOS Project (<a href="https://github.com/rinkydinkyproject/ImagineOS" target="_blank" rel="noopener">rinkydinkyproject</a> · <a href="https://github.com/rinkydinkyproject/ImagineOS/issues" target="_blank" rel="noopener">Issues</a> · <a href="https://github.com/rinkydinkyproject/ImagineOS/discussions" target="_blank" rel="noopener">Discussions</a> · <a href="https://discord.gg/eJbbEEWKE" target="_blank" rel="noopener">Discord</a>).</li>
 					<li>ImagineOS is an independent project based on openSUSE Slowroll and is not affiliated with or endorsed by SUSE LLC or the openSUSE Project.</li>
 					<li>Design: <a href="https://html5up.net/hyperspace" target="_blank" rel="noopener">HTML5 UP (Hyperspace)</a> by AJ (<a href="mailto:aj@lkn.io">aj@lkn.io</a> | <a href="https://x.com/ajlkn" target="_blank" rel="noopener">@ajlkn</a>), licensed under <a href="https://creativecommons.org/licenses/by/3.0/" target="_blank" rel="noopener">CCA 3.0</a>.</li>
 				</ul>
@@ -1178,6 +1236,12 @@ imos bench --compare     # Side-by-side % delta report</code></pre>
 
 							if (x86Heading) x86Heading.innerHTML = `ImagineOS x86_64 &mdash; ${data.version}`;
 							if (x86Badge) x86Badge.textContent = "Rolling & Immutable Live";
+							const heroPill = document.getElementById("hero-release-pill");
+							if (heroPill) {
+								heroPill.dataset.imosVer = data.version;
+								const cVer = heroPill.dataset.chamVer || "0.9.9-BETA";
+								heroPill.innerHTML = `Latest Release: <strong>ImagineOS ${data.version}</strong> &middot; Chameleon Installer <strong>${cVer}</strong>`;
+							}
 							if (rollingBadge) {
 								rollingBadge.textContent = hasSf
 									? "Rolling Slowroll · SourceForge Primary"
@@ -1293,6 +1357,70 @@ imos bench --compare     # Side-by-side % delta report</code></pre>
 							ghReleaseUrl: data.github_release_url || "",
 							version: data.version
 						});
+				} catch (_) {}
+			})();
+		</script>
+		<script>
+			// Dynamically sync Chameleon Installer version, download buttons, file sizes & changelog on every release
+			(async () => {
+				const esc = s => String(s || "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;","\"":"&quot;","'":"&#39;"}[c]));
+				try {
+					const res = await fetch("chameleon-latest.json?t=" + Date.now(), { cache: "no-store" });
+					if (!res.ok) return;
+					const c = await res.json();
+					if (!c || !c.short_version) return;
+
+					const badge = document.getElementById("chameleon-ver-badge");
+					if (badge) badge.textContent = `${c.short_version} · Cross-Distro Linux App Store · GUI + TUI`;
+
+					const dlHead = document.getElementById("chameleon-dl-heading");
+					if (dlHead) dlHead.innerHTML = `Download Chameleon Installer &amp; Chameleon-TUI &mdash; ${esc(c.short_version)} (${esc(c.date || "")})`;
+
+					const ghBtn = document.getElementById("chameleon-gh-release-btn");
+					if (ghBtn && c.release_url) ghBtn.href = c.release_url;
+
+					const heroPill = document.getElementById("hero-release-pill");
+					if (heroPill) {
+						heroPill.dataset.chamVer = c.short_version;
+						const imVer = heroPill.dataset.imosVer || "0.9-2026.12.26-2126";
+						heroPill.innerHTML = `Latest Release: <strong>ImagineOS ${esc(imVer)}</strong> &middot; Chameleon Installer <strong>${esc(c.short_version)}</strong>`;
+					}
+
+					const a = c.assets || {};
+					const linkMap = {
+						"chameleon-link-opensuse": a.opensuse_rpm,
+						"chameleon-link-fedora": a.fedora_rpm,
+						"chameleon-link-arch": a.arch_pkg,
+						"chameleon-link-debian": a.debian_deb,
+						"chameleon-link-slackware": a.slackware_txz,
+						"chameleon-link-gentoo": a.gentoo_ebuild,
+						"chameleon-link-nixos": a.nixos_flake,
+						"chameleon-link-tarball": a.universal_tar,
+					};
+					for (const [id, info] of Object.entries(linkMap)) {
+						const el = document.getElementById(id);
+						if (!el || !info) continue;
+						if (info.url) el.href = info.url;
+						const sz = el.querySelector(".dl-size-tag");
+						if (sz && info.size) sz.textContent = info.size;
+					}
+					const shaEl = document.getElementById("chameleon-link-sha256");
+					if (shaEl && a.sha256sums && a.sha256sums.url) shaEl.href = a.sha256sums.url;
+					const notesEl = document.getElementById("chameleon-link-notes");
+					if (notesEl && c.release_url) notesEl.href = c.release_url;
+
+					const clList = document.getElementById("chameleon-cl-list");
+					if (clList && Array.isArray(c.changelog) && c.changelog.length) {
+						const existingVers = new Set(Array.from(clList.querySelectorAll(".chameleon-cl-ver strong")).map(n => n.textContent.trim()));
+						const missing = c.changelog.filter(entry => entry && entry.version && !existingVers.has(entry.version));
+						if (missing.length) {
+							const prependHtml = missing.map(entry => {
+								const lis = (entry.items || []).map(it => `<li>${esc(it)}</li>`).join("");
+								return `<div class="chameleon-cl-item"><div class="chameleon-cl-ver"><strong>${esc(entry.version)}</strong><span>${esc(entry.date || "")}</span></div><ul>${lis}</ul></div>`;
+							}).join("");
+							clList.insertAdjacentHTML("afterbegin", prependHtml);
+						}
+					}
 				} catch (_) {}
 			})();
 		</script>
