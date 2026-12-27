@@ -1,21 +1,57 @@
 #!/usr/bin/env python3
-"""Launcher for ImagineOS Chameleon Installer (works both installed and from repo checkout)."""
+"""Launcher for ImagineOS Chameleon Installer (supports immutable user-space live overlays)."""
 import os
+import re
 import sys
 from pathlib import Path
 
 os.environ.setdefault("QT_LOGGING_RULES", "qt.qpa.services=false")
 
-for candidate in (
-    Path(__file__).resolve().parent.parent / "lib" / "chameleon-installer",
-    Path(__file__).resolve().parent.parent,
-    Path("/usr/lib/chameleon-installer"),
-):
-    if (candidate / "chameleon" / "ui.py").is_file():
-        sys.path.insert(0, str(candidate))
-        break
 
-from chameleon.ui import main
+def _ver_tuple(init_py: Path) -> tuple[int, int, int, int, int]:
+    try:
+        txt = init_py.read_text(encoding="utf-8", errors="ignore")
+        m = re.search(r'__version__\s*=\s*["\']([^"\']+)["\']', txt)
+        if not m:
+            return (0, 0, 0, 0, 0)
+        s = m.group(1).strip()
+        vm = re.search(r"(\d+)\.(\d+)(?:\.(\d+))?", s)
+        if not vm:
+            return (0, 0, 0, 0, 0)
+        low = s.lower()
+        stab = 0 if any(t in low for t in ("alpha", "beta", "rc", "dev")) else 1
+        dm = re.search(r"(20\d{6})", s)
+        return (int(vm.group(1)), int(vm.group(2)), int(vm.group(3) or 0), stab, int(dm.group(1)) if dm else 0)
+    except Exception:
+        return (0, 0, 0, 0, 0)
+
+
+def _select_chameleon_root(entry_file: str) -> Path | None:
+    base: Path | None = None
+    for cand in (
+        Path(__file__).resolve().parent.parent / "lib" / "chameleon-installer",
+        Path(__file__).resolve().parent.parent,
+        Path("/usr/lib/chameleon-installer"),
+    ):
+        if (cand / "chameleon" / entry_file).is_file():
+            base = cand
+            break
+    # Skip user-space overlay when running directly from a local git repo checkout
+    if base is not None and (base / "tests").is_dir():
+        return base
+    ov_env = os.environ.get("CHAMELEON_USER_OVERLAY_DIR", "").strip()
+    overlay = Path(ov_env) if ov_env else (Path.home() / ".local" / "lib" / "chameleon-installer" / "overlay")
+    if (overlay / "chameleon" / entry_file).is_file():
+        if base is None or _ver_tuple(overlay / "chameleon" / "__init__.py") > _ver_tuple(base / "chameleon" / "__init__.py"):
+            return overlay
+    return base
+
+
+_root = _select_chameleon_root("ui.py")
+if _root is not None:
+    sys.path.insert(0, str(_root))
+
+from chameleon.ui import main  # noqa: E402
 
 if __name__ == "__main__":
     raise SystemExit(main())

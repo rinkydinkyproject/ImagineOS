@@ -16,6 +16,8 @@ Automatically expires after 15 minutes of AFK inactivity or immediately when loc
 from __future__ import annotations
 
 import atexit
+import hashlib
+import json
 import os
 import secrets
 import shutil
@@ -30,6 +32,22 @@ from pathlib import Path
 from typing import Callable
 
 SESSION_TTL_SECONDS = 15 * 60  # 15 minutes of AFK inactivity
+HANDOFF_MAX_AGE_SECONDS = 25.0
+
+
+def _xor_stream(data: bytes, key: bytes) -> bytes:
+    """Derive a SHA-256 counter keystream from `key` and XOR with `data`."""
+    out = bytearray(len(data))
+    blk = 0
+    pos = 0
+    while pos < len(data):
+        pad = hashlib.sha256(key + blk.to_bytes(4, "big")).digest()
+        n = min(len(pad), len(data) - pos)
+        for i in range(n):
+            out[pos + i] = data[pos + i] ^ pad[i]
+        pos += n
+        blk += 1
+    return bytes(out)
 
 
 class ChameleonAuthSession:
@@ -37,6 +55,7 @@ class ChameleonAuthSession:
 
     def __init__(self) -> None:
         self._lock = threading.Lock()
+        self._prompt_lock = threading.Lock()
         self._secret: str = ""
         self._expires_at: float = 0.0
         self._token: str = ""
@@ -48,6 +67,7 @@ class ChameleonAuthSession:
         self._stop_evt = threading.Event()
         self._sudo_unavailable: bool = False
         self._passwordless_sudo: bool = False
+        self._handed_off: bool = False
 
     def is_unlocked(self) -> bool:
         with self._lock:
@@ -70,6 +90,86 @@ class ChameleonAuthSession:
         with self._lock:
             if self._secret and time.monotonic() < self._expires_at:
                 self._expires_at = time.monotonic() + SESSION_TTL_SECONDS
+
+    def get_secret_for_stdin(self) -> str | None:
+        """Return the cached RAM password for direct `sudo -S` piping (SELinux & env_reset proof)."""
+        with self._lock:
+            if self._passwordless_sudo:
+                return ""
+            now = time.monotonic()
+            if self._secret and now < self._expires_at:
+                self._expires_at = now + SESSION_TTL_SECONDS
+                return self._secret
+            return None
+
+    def export_restart_handoff(self) -> dict[str, str]:
+        """Create an encrypted, single-use tmpfs handoff so auto-restarts after self-update
+        do not force the user to enter their password a second time.
+        """
+        with self._lock:
+            now_mono = time.monotonic()
+            if self._passwordless_sudo or not self._secret or now_mono >= self._expires_at:
+                return {}
+            rem = max(5.0, min(float(SESSION_TTL_SECONDS), self._expires_at - now_mono))
+            payload = json.dumps(
+                {"secret": self._secret, "remaining": rem, "created": time.time()}
+            ).encode("utf-8")
+
+        key = secrets.token_bytes(32)
+        blob = _xor_stream(payload, key)
+        base_str = os.environ.get("XDG_RUNTIME_DIR", "").strip()
+        parent = Path(base_str) if (base_str and os.path.isdir(base_str) and os.access(base_str, os.W_OK)) else Path(tempfile.gettempdir())
+        hpath = parent / f"chameleon-handoff-{os.getuid()}-{os.getpid()}-{secrets.token_hex(8)}"
+        old_umask = os.umask(0o177)
+        try:
+            hpath.write_bytes(blob)
+            os.chmod(hpath, 0o600)
+        except OSError:
+            return {}
+        finally:
+            os.umask(old_umask)
+        self._handed_off = True
+        return {
+            "CHAMELEON_AUTH_HANDOFF_PATH": str(hpath),
+            "CHAMELEON_AUTH_HANDOFF_KEY": key.hex(),
+        }
+
+    def import_restart_handoff(self) -> bool:
+        """Consume a one-time encrypted restart handoff into RAM and immediately delete it."""
+        path_str = os.environ.pop("CHAMELEON_AUTH_HANDOFF_PATH", "").strip()
+        key_hex = os.environ.pop("CHAMELEON_AUTH_HANDOFF_KEY", "").strip()
+        if not path_str or not key_hex:
+            return False
+        hpath = Path(path_str)
+        try:
+            st = hpath.stat()
+            if hasattr(os, "getuid") and st.st_uid != os.getuid():
+                return False
+            raw = hpath.read_bytes()
+        except OSError:
+            return False
+        finally:
+            try:
+                hpath.unlink(missing_ok=True)
+            except OSError:
+                pass
+        try:
+            key = bytes.fromhex(key_hex)
+            data = json.loads(_xor_stream(raw, key).decode("utf-8"))
+            created = float(data.get("created", 0.0))
+            if abs(time.time() - created) > HANDOFF_MAX_AGE_SECONDS:
+                return False
+            sec = str(data.get("secret") or "")
+            rem = max(5.0, min(float(SESSION_TTL_SECONDS), float(data.get("remaining", SESSION_TTL_SECONDS))))
+            if not sec:
+                return False
+            with self._lock:
+                self._secret = sec
+                self._expires_at = time.monotonic() + rem
+                self._start_server_locked()
+            return True
+        except Exception:
+            return False
 
     def sudo_available(self) -> bool:
         return bool(shutil.which("sudo")) and not self._sudo_unavailable
@@ -289,56 +389,63 @@ class ChameleonAuthSession:
         prompt_text: str = "Enter your password once to unlock Chameleon Installer for this session (15-min AFK timeout):",
         log_cb: Callable[[str], None] | None = None,
     ) -> tuple[bool, str]:
-        """Ensure an active single-session sudo credential exists (prompts ONCE per session)."""
+        """Ensure an active single-session sudo credential exists (serialized — prompts ONCE per session)."""
         if not self.sudo_available():
             return False, "sudo unavailable"
         if self.is_unlocked():
             self.touch()
             return True, "Using active authentication session."
 
-        # Only bypass prompt when sudoers genuinely grants NOPASSWD (not a short tty cache!)
-        if self._has_true_nopasswd_sudo():
-            with self._lock:
-                self._passwordless_sudo = True
-            return True, "Using passwordless sudo session."
+        with self._prompt_lock:
+            if not self.sudo_available():
+                return False, "sudo unavailable"
+            if self.is_unlocked():
+                self.touch()
+                return True, "Using active authentication session."
 
-        if log_cb:
-            log_cb("[*] Requesting one-time session login (carries across all System, AUR, Flatpak, Snap & Repo actions · 15-min AFK timeout)…")
+            # Only bypass prompt when sudoers genuinely grants NOPASSWD (not a short tty cache!)
+            if self._has_true_nopasswd_sudo():
+                with self._lock:
+                    self._passwordless_sudo = True
+                return True, "Using passwordless sudo session."
 
-        cur_prompt = prompt_text
-        for attempt in range(3):
-            try:
-                env = os.environ.copy()
-                env.pop("CHAMELEON_AUTH_SOCK", None)
-                env.pop("CHAMELEON_AUTH_TOKEN", None)
-                env["CHAMELEON_FORCE_PROMPT"] = "1"
-                res = subprocess.run(
-                    [askpass_bin, cur_prompt],
-                    stdin=subprocess.DEVNULL,
-                    capture_output=True,
-                    text=True,
-                    env=env,
-                    timeout=120,
-                )
-            except subprocess.TimeoutExpired:
-                return False, "Authentication prompt timed out."
-            except Exception as exc:
-                return False, f"Authentication helper failed: {exc}"
+            if log_cb:
+                log_cb("[*] Requesting one-time session login (carries across all System, AUR, Flatpak, Snap & Repo actions · 15-min AFK timeout)…")
 
-            if res.returncode != 0 or not res.stdout.strip():
-                return False, "Authentication cancelled by user."
+            cur_prompt = prompt_text
+            for attempt in range(3):
+                try:
+                    env = os.environ.copy()
+                    env.pop("CHAMELEON_AUTH_SOCK", None)
+                    env.pop("CHAMELEON_AUTH_TOKEN", None)
+                    env["CHAMELEON_FORCE_PROMPT"] = "1"
+                    res = subprocess.run(
+                        [askpass_bin, cur_prompt],
+                        stdin=subprocess.DEVNULL,
+                        capture_output=True,
+                        text=True,
+                        env=env,
+                        timeout=120,
+                    )
+                except subprocess.TimeoutExpired:
+                    return False, "Authentication prompt timed out."
+                except Exception as exc:
+                    return False, f"Authentication helper failed: {exc}"
 
-            pwd = res.stdout.rstrip("\r\n")
-            ok, msg = self.unlock_with_password(pwd)
-            if ok:
-                if log_cb:
-                    log_cb("[+] Session authenticated once — carries across System, AUR, Flatpak, Snap & Repo operations (15-min AFK timeout).")
-                return True, msg
-            if self._sudo_unavailable:
-                return False, msg
-            cur_prompt = f"Incorrect password (attempt {attempt + 2}/3). Enter your password:"
+                if res.returncode != 0 or not res.stdout.strip():
+                    return False, "Authentication cancelled by user."
 
-        return False, "Authentication failed after 3 attempts."
+                pwd = res.stdout.rstrip("\r\n")
+                ok, msg = self.unlock_with_password(pwd)
+                if ok:
+                    if log_cb:
+                        log_cb("[+] Session authenticated once — carries across System, AUR, Flatpak, Snap & Repo operations (15-min AFK timeout).")
+                    return True, msg
+                if self._sudo_unavailable:
+                    return False, msg
+                cur_prompt = f"Incorrect password (attempt {attempt + 2}/3). Enter your password:"
+
+            return False, "Authentication failed after 3 attempts."
 
     def build_env(self, askpass_bin: str, base_env: dict[str, str] | None = None) -> dict[str, str]:
         """Return subprocess env with `SUDO_ASKPASS` pointing to the `env_reset`-proof session shim."""
@@ -368,11 +475,13 @@ class ChameleonAuthSession:
     def lock(self) -> None:
         """Immediately wipe cached in-memory credential, remove socket/shim, and run `sudo -k`."""
         with self._lock:
+            handed_off = self._handed_off
             self._secret = ""
             self._expires_at = 0.0
             self._passwordless_sudo = False
+            self._handed_off = False
             self._stop_server_locked()
-        if shutil.which("sudo"):
+        if not handed_off and shutil.which("sudo"):
             try:
                 subprocess.run(
                     ["sudo", "-k"],

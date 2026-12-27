@@ -22,6 +22,7 @@ import re
 import secrets
 import shutil
 import subprocess
+import tarfile
 import tempfile
 import time
 import urllib.error
@@ -33,7 +34,13 @@ from pathlib import Path
 from typing import Any, Callable
 
 from . import __version__
-from .models import CACHE_DIR, append_log_file, detect_distro_family, get_distro_info
+from .models import (
+    CACHE_DIR,
+    append_log_file,
+    detect_distro_family,
+    detect_immutable_environment,
+    get_distro_info,
+)
 
 GITHUB_REPO = "rinkydinkyproject/ImagineOS"
 RELEASES_ATOM_URL = f"https://github.com/{GITHUB_REPO}/releases.atom"
@@ -42,6 +49,7 @@ RELEASE_TAG_API_URL = f"https://api.github.com/repos/{GITHUB_REPO}/releases/tags
 RELEASE_EXPANDED_ASSETS_URL = f"https://github.com/{GITHUB_REPO}/releases/expanded_assets/{{tag}}"
 RELEASE_TAG_PREFIX = "chameleon-v"
 SELF_UPDATE_CACHE_FILE = CACHE_DIR / "chameleon_self_update.json"
+IMMUTABLE_NOTICE_FILE = CACHE_DIR / "immutable_update_notice.json"
 SELF_UPDATE_CACHE_TTL = 15 * 60  # 15 minutes
 USER_AGENT = f"ChameleonInstaller/{__version__} (+https://imagineos.net)"
 
@@ -52,8 +60,140 @@ ASSET_KIND_LABELS = {
     "opensuse_rpm": "openSUSE / ImagineOS (.rpm)",
     "slackware_txz": "Slackware (.txz)",
     "nixos_flake": "NixOS Flake (.tar.gz)",
+    "user_overlay": "Immutable User-Space Overlay (.tar.gz · zero-reboot live update)",
     "tarball": "Universal Linux (.tar.gz)",
 }
+
+
+def get_user_overlay_dir() -> Path:
+    """Return per-user overlay directory used for live zero-reboot self-updates on immutable OSes."""
+    override = os.environ.get("CHAMELEON_USER_OVERLAY_DIR", "").strip()
+    if override:
+        return Path(override)
+    return Path.home() / ".local" / "lib" / "chameleon-installer" / "overlay"
+
+
+def save_immutable_update_notice(version: str, immutable_label: str) -> None:
+    """Persist a one-time notice shown after restart on immutable systems."""
+    try:
+        CACHE_DIR.mkdir(parents=True, exist_ok=True)
+        IMMUTABLE_NOTICE_FILE.write_text(
+            json.dumps(
+                {
+                    "version": version,
+                    "immutable_label": immutable_label,
+                    "timestamp": time.time(),
+                },
+                indent=2,
+            ),
+            encoding="utf-8",
+        )
+    except OSError:
+        pass
+
+
+def consume_immutable_update_notice() -> dict[str, Any] | None:
+    """Read and remove any pending post-update immutable reboot advisory."""
+    if not IMMUTABLE_NOTICE_FILE.is_file():
+        return None
+    try:
+        data = json.loads(IMMUTABLE_NOTICE_FILE.read_text(encoding="utf-8"))
+    except Exception:
+        data = None
+    finally:
+        try:
+            IMMUTABLE_NOTICE_FILE.unlink(missing_ok=True)
+        except OSError:
+            pass
+    return data if isinstance(data, dict) else None
+
+
+def install_user_overlay_from_tarball(
+    tar_path: Path,
+    overlay_dir: Path | None = None,
+    log_cb: Callable[[str], None] | None = None,
+) -> tuple[bool, str]:
+    """Safely extract a verified Chameleon universal tarball into the user-space overlay."""
+    target = overlay_dir or get_user_overlay_dir()
+    target.parent.mkdir(parents=True, exist_ok=True)
+    staging = target.parent / f"overlay.new.{os.getpid()}.{secrets.token_hex(4)}"
+    backup = target.parent / f"overlay.old.{os.getpid()}.{secrets.token_hex(4)}"
+    try:
+        staging.mkdir(parents=True, exist_ok=True)
+        with tarfile.open(tar_path, "r:gz") as tf:
+            members = tf.getmembers()
+            # Detect single top-level directory prefix inside tarball (e.g. chameleon-installer-0.9.8_beta.../)
+            top_dirs = {m.name.split("/", 1)[0] for m in members if m.name and not m.name.startswith(".")}
+            strip_prefix = next(iter(top_dirs)) + "/" if len(top_dirs) == 1 else ""
+            wanted_roots = ("chameleon/", "bin/", "assets/", "pwa-catalog.json", "repo-catalog.json")
+            extracted = 0
+            for m in members:
+                rel = m.name
+                if strip_prefix and rel.startswith(strip_prefix):
+                    rel = rel[len(strip_prefix):]
+                rel = rel.lstrip("/")
+                if not rel or rel.startswith("..") or "/../" in f"/{rel}/":
+                    continue
+                if not any(rel == r.rstrip("/") or rel.startswith(r) for r in wanted_roots):
+                    continue
+                if m.issym() or m.islnk() or m.isdev():
+                    continue
+                dest = (staging / rel).resolve()
+                if not str(dest).startswith(str(staging.resolve())):
+                    continue
+                if m.isdir():
+                    dest.mkdir(parents=True, exist_ok=True)
+                elif m.isfile():
+                    dest.parent.mkdir(parents=True, exist_ok=True)
+                    src_fh = tf.extractfile(m)
+                    if src_fh is None:
+                        continue
+                    with src_fh, open(dest, "wb") as out_fh:
+                        shutil.copyfileobj(src_fh, out_fh)
+                    os.chmod(dest, 0o755 if rel.startswith("bin/") else 0o644)
+                    extracted += 1
+
+        if not (staging / "chameleon" / "__init__.py").is_file() or extracted == 0:
+            shutil.rmtree(staging, ignore_errors=True)
+            return False, "Downloaded tarball did not contain valid Chameleon Python modules."
+
+        # Atomic directory swap
+        if target.exists():
+            os.replace(target, backup)
+        os.replace(staging, target)
+        shutil.rmtree(backup, ignore_errors=True)
+        if log_cb:
+            log_cb(f"[+] Installed live user-space overlay ({extracted} files) -> {target}")
+        return True, f"Installed user-space overlay to {target}"
+    except Exception as exc:
+        shutil.rmtree(staging, ignore_errors=True)
+        if not target.exists() and backup.exists():
+            try:
+                os.replace(backup, target)
+            except OSError:
+                pass
+        return False, f"Failed to extract user-space overlay: {exc}"
+
+
+def prune_superseded_user_overlay(
+    system_lib_dir: Path = Path("/usr/lib/chameleon-installer"),
+    overlay_dir: Path | None = None,
+) -> bool:
+    """Remove ~/.local/lib/chameleon-installer/overlay once the system package is >= overlay version."""
+    target = overlay_dir or get_user_overlay_dir()
+    ov_init = target / "chameleon" / "__init__.py"
+    sys_init = system_lib_dir / "chameleon" / "__init__.py"
+    if not ov_init.is_file() or not sys_init.is_file():
+        return False
+    try:
+        m_ov = re.search(r'__version__\s*=\s*["\']([^"\']+)["\']', ov_init.read_text(encoding="utf-8", errors="ignore"))
+        m_sys = re.search(r'__version__\s*=\s*["\']([^"\']+)["\']', sys_init.read_text(encoding="utf-8", errors="ignore"))
+        if m_ov and m_sys and parse_chameleon_version(m_sys.group(1)) >= parse_chameleon_version(m_ov.group(1)):
+            shutil.rmtree(target, ignore_errors=True)
+            return True
+    except Exception:
+        pass
+    return False
 
 
 @dataclass
@@ -211,8 +351,13 @@ def parse_assets_from_expanded_html(html: str, tag: str) -> list[dict[str, str]]
 def select_release_asset_for_distro(
     assets: list[dict[str, str]],
     distro_family: str,
+    immutable: bool = False,
 ) -> tuple[dict[str, str] | None, str, str]:
     """Select the native package asset for `distro_family` + locate `SHA256SUMS.txt`.
+
+    On immutable OSes (ImagineOS Immutable, MicroOS/Aeon/Kalpa, Silverblue/Kinoite/Bazzite,
+    SteamOS, Vanilla OS, BlendOS, Endless OS, etc.), selects the universal tarball so Chameleon
+    updates live into ~/.local/lib/chameleon-installer/overlay without mutating read-only /usr.
 
     Returns: (selected_asset_dict_or_None, asset_kind, sha256_url)
     """
@@ -230,7 +375,14 @@ def select_release_asset_for_distro(
                 return a
         return None
 
-    tarball = _find(lambda n: n.startswith("chameleon-installer-") and n.endswith(".tar.gz"))
+    tarball = _find(
+        lambda n: n.startswith("chameleon-installer-")
+        and n.endswith(".tar.gz")
+        and "nixos-flake" not in n
+    )
+
+    if immutable and fam != "nixos" and tarball:
+        return tarball, "user_overlay", sha_url
 
     if fam == "arch":
         a = _find(lambda n: n.endswith(".pkg.tar.zst") or n.endswith(".pkg.tar.xz"))
@@ -367,7 +519,10 @@ def check_chameleon_self_update(
             )
 
         latest_ver = tag[len(RELEASE_TAG_PREFIX):] if tag.lower().startswith(RELEASE_TAG_PREFIX) else tag.lstrip("v")
-        asset, kind, sha_url = select_release_asset_for_distro(assets, fam)
+        imm_env = detect_immutable_environment()
+        asset, kind, sha_url = select_release_asset_for_distro(
+            assets, fam, immutable=bool(imm_env["is_immutable"])
+        )
         upd_avail = is_newer_version(latest_ver, current_version)
         info = SelfUpdateInfo(
             current_version=current_version,
@@ -524,6 +679,34 @@ def perform_chameleon_self_update(
 
         if pct_cb:
             pct_cb(68)
+        imm_env = detect_immutable_environment()
+        use_user_overlay = (
+            info.asset_kind == "user_overlay"
+            or (bool(imm_env["is_immutable"]) and info.asset_kind == "tarball")
+        )
+        if use_user_overlay and safe_name.endswith(".tar.gz"):
+            imm_label = imm_env.get("label") or f"{info.distro_family.title()} Immutable"
+            _log(
+                f"[*] Immutable system detected ({imm_label}) — installing Chameleon v{info.latest_version} "
+                "into user-space overlay (zero root changes & zero reboot needed for Chameleon itself)…"
+            )
+            ok_ov, msg_ov = install_user_overlay_from_tarball(dl_path, log_cb=_log)
+            if not ok_ov:
+                return False, msg_ov, False
+            save_immutable_update_notice(info.latest_version, imm_label)
+            try:
+                SELF_UPDATE_CACHE_FILE.unlink(missing_ok=True)
+            except OSError:
+                pass
+            if pct_cb:
+                pct_cb(100)
+            msg = (
+                f"Chameleon Installer & TUI updated live to v{info.latest_version} via immutable user-space overlay! "
+                f"Note: any other OS/system package updates on {imm_label} will still require a reboot to activate."
+            )
+            _log(f"[+] {msg}")
+            return True, msg, True
+
         _log(f"[*] Installing Chameleon Installer v{info.latest_version} for {info.distro_family.title()}…")
 
         # NixOS installs imperatively via `nix profile` without mutating /usr

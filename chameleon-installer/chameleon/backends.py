@@ -2347,12 +2347,13 @@ def _stream_cmd(
     reboot_flag: list[bool] | None = None,
     idle_timeout: int = 0,
     output_tail: list[str] | None = None,
+    stdin_secret: str | None = None,
 ) -> int:
     if log_cb:
         log_cb(f"$ {' '.join(cmd)}")
     proc = subprocess.Popen(
         cmd,
-        stdin=subprocess.DEVNULL,
+        stdin=subprocess.PIPE if stdin_secret is not None else subprocess.DEVNULL,
         stdout=subprocess.PIPE,
         stderr=subprocess.STDOUT,
         text=True,
@@ -2360,6 +2361,17 @@ def _stream_cmd(
         env=env,
         start_new_session=True,
     )
+    if stdin_secret is not None and proc.stdin is not None:
+        try:
+            proc.stdin.write(stdin_secret + "\n")
+            proc.stdin.flush()
+        except Exception:
+            pass
+        finally:
+            try:
+                proc.stdin.close()
+            except Exception:
+                pass
     if proc_cb:
         proc_cb(proc)
     assert proc.stdout is not None
@@ -2438,8 +2450,22 @@ def _run_privileged(
         ok, err = AUTH_SESSION.ensure_authenticated(askpass, log_cb=log_cb)
         if ok:
             env = AUTH_SESSION.build_env(askpass)
+            secret = AUTH_SESSION.get_secret_for_stdin()
+            if secret:
+                # Pipe cached RAM credential directly into `sudo -S -p ""` — 100% SELinux, AppArmor & env_reset proof!
+                return _stream_cmd(
+                    ["sudo", "-S", "-p", "", *cmd],
+                    log_cb=log_cb,
+                    pct_cb=pct_cb,
+                    proc_cb=proc_cb,
+                    env=env,
+                    reboot_flag=reboot_flag,
+                    idle_timeout=idle_timeout,
+                    output_tail=output_tail,
+                    stdin_secret=secret,
+                )
             return _stream_cmd(
-                ["sudo", "-A", *cmd],
+                ["sudo", "-n", *cmd] if secret == "" else ["sudo", "-A", *cmd],
                 log_cb=log_cb,
                 pct_cb=pct_cb,
                 proc_cb=proc_cb,
@@ -2807,9 +2833,9 @@ def execute_app_action(
             rc = _run_privileged(cmd, log_cb=log_cb, pct_cb=pct_cb, proc_cb=proc_cb)
         else:
             rc = _stream_cmd(cmd, log_cb=log_cb, pct_cb=pct_cb, proc_cb=proc_cb)
-        if rc != 0 and rc != 126:
+        if rc != 0 and rc != 126 and scope_flag == "--system":
             rc = _stream_cmd(
-                ["flatpak", "uninstall", "-y", "--noninteractive", item.install_ref],
+                ["flatpak", "uninstall", "--user", "-y", "--noninteractive", item.install_ref],
                 log_cb=log_cb,
                 pct_cb=pct_cb,
                 proc_cb=proc_cb,

@@ -33,7 +33,7 @@ from .default_manager import (
     set_replace_native_updater,
     set_tray_autostart,
 )
-from .models import load_config, save_config
+from .models import detect_immutable_environment, load_config, save_config
 from .self_update import check_chameleon_self_update
 from .single_instance import SingleInstanceGuard
 
@@ -392,10 +392,16 @@ class ChameleonTrayController(QObject):
     def _on_check_done(self, count: int, updates: list, self_info, manual: bool = False):
         self.last_count = count
         if self_info is not None and bool(load_config().get("auto_self_update_force", True)):
+            imm = detect_immutable_environment()
+            imm_note = (
+                " (live user-space overlay — other system changes still require a reboot)"
+                if imm.get("is_immutable")
+                else ""
+            )
             self.show_desktop_toast(
                 __app_name__,
-                f"Updating Chameleon Installer to v{self_info.latest_version} automatically…",
-                timeout_ms=5000,
+                f"Updating Chameleon Installer to v{self_info.latest_version} automatically…{imm_note}",
+                timeout_ms=6500,
             )
             self._launch_gui("--self-update")
 

@@ -88,7 +88,13 @@ from .repo_catalog import (
     load_enabled_nix_sources,
     sync_nix_sources_to_registry,
 )
-from .self_update import SelfUpdateInfo, check_chameleon_self_update, perform_chameleon_self_update
+from .self_update import (
+    SelfUpdateInfo,
+    check_chameleon_self_update,
+    consume_immutable_update_notice,
+    perform_chameleon_self_update,
+    prune_superseded_user_overlay,
+)
 from .single_instance import SingleInstanceGuard
 from .shortcut_labels import (
     ShortcutCandidate,
@@ -2847,6 +2853,23 @@ class ChameleonMainWindow(QMainWindow):
         tab_map = {0: "discover", 1: "updates", 2: "installed", 3: "sources", 4: "security"}
         self._open_nav(tab_map.get(initial_tab, "discover"))
 
+        # If Chameleon just auto-restarted from an immutable user-space overlay self-update, inform the user
+        # clearly that Chameleon updated live while any other system/OS changes still require a reboot.
+        imm_notice = consume_immutable_update_notice()
+        if imm_notice:
+            n_ver = str(imm_notice.get("version") or __version__)
+            n_lbl = str(imm_notice.get("immutable_label") or self.distro.get("immutable_label") or "Immutable Linux")
+            self.self_update_lbl.setText(
+                f"✓ Chameleon Installer updated live to v{n_ver} via immutable user-space overlay "
+                f"({n_lbl}). Note: any other OS/system package changes still require a reboot to activate."
+            )
+            self.btn_self_upd_now.hide()
+            self.btn_self_upd_notes.hide()
+            self.self_update_banner.show()
+            self._set_status(
+                f"Chameleon v{n_ver} active live (immutable overlay) — reboot still required for other system updates."
+            )
+
         # Quietly auto-discover any existing AppImages on the system & attach repos in the background
         QTimer.singleShot(2500, self._background_appimage_discover)
         # Quietly check GitHub Releases for a newer Chameleon Installer build on any distro
@@ -5439,6 +5462,8 @@ class ChameleonMainWindow(QMainWindow):
                 QMessageBox.warning(self, __app_name__, info.error)
             return
         if info.update_available:
+            self.btn_self_upd_now.show()
+            self.btn_self_upd_notes.show()
             self.self_update_lbl.setText(
                 f"✨ Chameleon Installer v{info.latest_version} is available! "
                 f"(Current: v{info.current_version} · Package: {info.asset_kind_label})"
@@ -5480,10 +5505,16 @@ class ChameleonMainWindow(QMainWindow):
     def _restart_chameleon(self):
         exe = shutil.which("chameleon-installer") or sys.argv[0]
         try:
+            # Preserve the active single-login session across automatic self-update restarts
+            # via an encrypted, single-use tmpfs handoff (never forces a second password prompt!)
+            child_env = os.environ.copy()
+            handoff = AUTH_SESSION.export_restart_handoff()
+            if handoff:
+                child_env.update(handoff)
             # Release single-instance lock before spawning replacement so the new process acquires it cleanly
             if self._instance_guard is not None:
                 self._instance_guard.release()
-            subprocess.Popen([exe], start_new_session=True)
+            subprocess.Popen([exe], env=child_env, start_new_session=True)
             QApplication.quit()
         except Exception as exc:
             QMessageBox.information(self, __app_name__, f"Please close and reopen Chameleon Installer ({exc}).")
@@ -6196,6 +6227,11 @@ def main(argv: list[str] | None = None) -> int:
         )
         print(f"[{'+' if ok else '!'}] {msg}")
         return 0 if ok else 1
+
+    # Clean up any user-space overlay once the system package catches up after a reboot,
+    # and import any one-time encrypted auth handoff from an automatic self-update restart.
+    prune_superseded_user_overlay()
+    AUTH_SESSION.import_restart_handoff()
 
     # Enforce single GUI instance per user session (focuses existing window & forwards CLI args)
     instance_guard: SingleInstanceGuard | None = None

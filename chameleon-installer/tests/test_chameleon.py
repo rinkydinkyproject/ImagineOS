@@ -1758,6 +1758,92 @@ class TestChameleonUIHeadless(unittest.TestCase):
         self.assertTrue(ctrl.should_send_update_toast(3, False, manual=False, now=now + 5 * 3600))
         self.assertTrue(ctrl.should_send_update_toast(0, False, manual=True, now=now + 60))
 
+    def test_immutable_detection_user_overlay_and_auth_handoff(self):
+        import io
+        import tarfile
+        import time
+        from chameleon.auth_session import ChameleonAuthSession
+        from chameleon.models import detect_immutable_environment
+        from chameleon.self_update import (
+            install_user_overlay_from_tarball,
+            prune_superseded_user_overlay,
+            select_release_asset_for_distro,
+        )
+
+        # 1. Cross-distro immutable OS detection
+        ro_mounts = "/dev/nvme0n1p2 / btrfs ro,relatime 0 0\n"
+        rw_mounts = "/dev/nvme0n1p2 / btrfs rw,relatime 0 0\n"
+        self.assertTrue(detect_immutable_environment({"ID": "steamos", "PRETTY_NAME": "SteamOS"}, ro_mounts)["is_immutable"])
+        self.assertTrue(detect_immutable_environment({"ID": "vanilla", "PRETTY_NAME": "Vanilla OS"}, rw_mounts)["is_immutable"])
+        self.assertTrue(detect_immutable_environment({"ID": "endless", "PRETTY_NAME": "Endless OS"}, rw_mounts)["is_immutable"])
+        self.assertTrue(detect_immutable_environment({"ID": "arch", "PRETTY_NAME": "Custom RO"}, ro_mounts)["is_immutable"])
+        self.assertFalse(detect_immutable_environment({"ID": "cachyos", "PRETTY_NAME": "CachyOS"}, rw_mounts)["is_immutable"])
+
+        # 2. Asset selection chooses user_overlay tarball on immutable distros (all families except nixos flake)
+        fake_assets = [
+            {"name": "imagineos-chameleon-0.9.8.20261226-1.noarch.rpm", "url": "https://ex/suse.rpm"},
+            {"name": "chameleon-installer-fedora-0.9.8.20261226-1.noarch.rpm", "url": "https://ex/fed.rpm"},
+            {"name": "chameleon-installer_0.9.8~beta.20261226-1_all.deb", "url": "https://ex/deb.deb"},
+            {"name": "chameleon-installer-0.9.8_beta20261226.tar.gz", "url": "https://ex/uni.tar.gz"},
+            {"name": "chameleon-installer-nixos-flake-0.9.8-BETA-20261226.tar.gz", "url": "https://ex/nix.tar.gz"},
+            {"name": "SHA256SUMS.txt", "url": "https://ex/SHA256SUMS.txt"},
+        ]
+        a_imm, k_imm, _ = select_release_asset_for_distro(fake_assets, "opensuse", immutable=True)
+        self.assertEqual(k_imm, "user_overlay")
+        self.assertEqual(a_imm["name"], "chameleon-installer-0.9.8_beta20261226.tar.gz")
+        a_fed_imm, k_fed_imm, _ = select_release_asset_for_distro(fake_assets, "fedora", immutable=True)
+        self.assertEqual(k_fed_imm, "user_overlay")
+        a_mut, k_mut, _ = select_release_asset_for_distro(fake_assets, "opensuse", immutable=False)
+        self.assertEqual(k_mut, "opensuse_rpm")
+
+        # 3. User-space overlay extraction + traversal protection + superseded pruning
+        with tempfile.TemporaryDirectory() as tmp:
+            troot = Path(tmp)
+            tar_p = troot / "chameleon-installer-0.9.8_beta20261226.tar.gz"
+            with tarfile.open(tar_p, "w:gz") as tf:
+                init_bytes = b'__version__ = "0.9.8-BETA-20261226"\n__app_name__ = "Chameleon Installer"\n'
+                ti = tarfile.TarInfo("chameleon-installer-0.9.8_beta20261226/chameleon/__init__.py")
+                ti.size = len(init_bytes)
+                tf.addfile(ti, io.BytesIO(init_bytes))
+                bad = tarfile.TarInfo("chameleon-installer-0.9.8_beta20261226/../evil.txt")
+                bad.size = 4
+                tf.addfile(bad, io.BytesIO(b"nope"))
+
+            ov_dir = troot / "user-lib" / "overlay"
+            ok_ov, _ = install_user_overlay_from_tarball(tar_p, overlay_dir=ov_dir)
+            self.assertTrue(ok_ov)
+            self.assertTrue((ov_dir / "chameleon" / "__init__.py").is_file())
+            self.assertFalse((troot / "user-lib" / "evil.txt").exists())
+
+            # System version older -> keep overlay; system version >= overlay -> prune automatically
+            sys_lib = troot / "sys-lib"
+            (sys_lib / "chameleon").mkdir(parents=True)
+            (sys_lib / "chameleon" / "__init__.py").write_text('__version__ = "0.9.7-BETA-20261226"\n', encoding="utf-8")
+            self.assertFalse(prune_superseded_user_overlay(system_lib_dir=sys_lib, overlay_dir=ov_dir))
+            self.assertTrue(ov_dir.exists())
+
+            (sys_lib / "chameleon" / "__init__.py").write_text('__version__ = "0.9.8-BETA-20261226"\n', encoding="utf-8")
+            self.assertTrue(prune_superseded_user_overlay(system_lib_dir=sys_lib, overlay_dir=ov_dir))
+            self.assertFalse(ov_dir.exists())
+
+        # 4. Encrypted one-time restart auth handoff preserves RAM password across auto-restart
+        s1 = ChameleonAuthSession()
+        s1._secret = "super-secret-session-pass"
+        s1._expires_at = time.monotonic() + 600
+        env_ho = s1.export_restart_handoff()
+        self.assertIn("CHAMELEON_AUTH_HANDOFF_PATH", env_ho)
+        self.assertIn("CHAMELEON_AUTH_HANDOFF_KEY", env_ho)
+        ho_file = Path(env_ho["CHAMELEON_AUTH_HANDOFF_PATH"])
+        self.assertTrue(ho_file.is_file())
+        self.assertNotIn(b"super-secret-session-pass", ho_file.read_bytes())
+
+        os.environ.update(env_ho)
+        s2 = ChameleonAuthSession()
+        self.assertTrue(s2.import_restart_handoff())
+        self.assertFalse(ho_file.exists())  # Immediately unlinked on read
+        self.assertEqual(s2.get_secret_for_stdin(), "super-secret-session-pass")
+        s2.lock()
+
 
 if __name__ == "__main__":
     unittest.main()

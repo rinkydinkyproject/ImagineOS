@@ -310,7 +310,8 @@ fi
     "etc/skel/.config/fish/config.fish" \
     "etc/motd.d/10-imagineos-opi.motd" \
     "etc/skel/.config/gtk-3.0" \
-    "etc/skel/.config/gtk-4.0"
+    "etc/skel/.config/gtk-4.0" \
+    "etc/sudoers.d/10-imagineos-wheel"
 
 # Also build & include Chameleon Installer (imagineos-chameleon) in the signed RPM repo!
 if [[ -x "${PROJECT_DIR}/chameleon-installer/build-local-rpm.sh" ]]; then

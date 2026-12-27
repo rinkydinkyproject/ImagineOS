@@ -555,6 +555,7 @@ done
 cp "$WALLPAPER_OUT" "${OVERLAY_DIR}/usr/share/wallpapers/openSUSEdefault/screenshot.png"
 
 cat <<'SUDO_EOF' > "${OVERLAY_DIR}/etc/sudoers.d/10-imagineos-wheel"
+Defaults:%wheel !targetpw
 %wheel ALL=(ALL:ALL) ALL
 SUDO_EOF
 chmod 0440 "${OVERLAY_DIR}/etc/sudoers.d/10-imagineos-wheel"

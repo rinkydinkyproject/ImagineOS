@@ -1055,8 +1055,8 @@ PYEOF
         # Usage: self-update-install <distro_family> <staged_package_file>
         FAM="${2:-}"
         PKG_FILE="${3:-}"
-        if [[ -z "$PKG_FILE" || "$PKG_FILE" != /tmp/chameleon-self-update-* || "$PKG_FILE" == *".."* ]]; then
-            echo "[!] Refusing self-update-install outside /tmp/chameleon-self-update-*: ${PKG_FILE}" >&2
+        if [[ -z "$PKG_FILE" || ( "$PKG_FILE" != /tmp/chameleon-self-update-* && "$PKG_FILE" != /var/tmp/chameleon-self-update-* ) || "$PKG_FILE" == *".."* ]]; then
+            echo "[!] Refusing self-update-install outside /tmp or /var/tmp chameleon-self-update-*: ${PKG_FILE}" >&2
             exit 2
         fi
         if [[ ! -f "$PKG_FILE" || -L "$PKG_FILE" ]]; then
@@ -1085,8 +1085,12 @@ PYEOF
             *.rpm)
                 if [[ "$FAM" == "opensuse" ]]; then
                     if [[ "$IS_IMMUTABLE" -eq 1 ]]; then
-                        transactional-update --non-interactive --continue run zypper --non-interactive --no-gpg-checks install --allow-unsigned-rpm --force-resolution "$PKG_FILE" 2>&1
+                        # /tmp is private inside tukit snapshots; stage into /var/tmp so transactional-update can read it
+                        TU_STAGE="$(mktemp -d /var/tmp/chameleon-tu-rpm.XXXXXX)"
+                        cp -f "$PKG_FILE" "${TU_STAGE}/$(basename "$PKG_FILE")"
+                        transactional-update --non-interactive --continue run zypper --non-interactive --no-gpg-checks install --allow-unsigned-rpm --force-resolution "${TU_STAGE}/$(basename "$PKG_FILE")" 2>&1
                         RC=$?
+                        rm -rf "$TU_STAGE"
                         [[ "$RC" -eq 0 ]] && echo "REBOOT_RECOMMENDED=1"
                     elif command -v zypper >/dev/null 2>&1; then
                         zypper --non-interactive --no-gpg-checks install --allow-unsigned-rpm --force-resolution "$PKG_FILE" 2>&1

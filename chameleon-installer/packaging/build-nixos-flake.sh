@@ -9,7 +9,7 @@ set -euo pipefail
 
 APP_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 DIST_DIR="${APP_DIR}/dist"
-NIX_VER="0.9.7-BETA-20261226"
+NIX_VER="0.9.8-BETA-20261226"
 BUNDLE_NAME="chameleon-installer-nixos-flake-${NIX_VER}"
 OUT_TAR="${DIST_DIR}/${BUNDLE_NAME}.tar.gz"
 OUT_NIX="${DIST_DIR}/chameleon-installer.nix"

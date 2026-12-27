@@ -279,16 +279,25 @@ def detect_sbo_helper() -> str:
     return "sbopkg"
 
 
-def is_immutable_system() -> bool:
-    if Path("/etc/imagineos-immutable").is_file() or Path("/etc/NIXOS").is_file():
-        return True
-    if shutil.which("rpm-ostree") and Path("/run/ostree-booted").exists():
-        return True
-    if not shutil.which("transactional-update"):
+def _mount_is_readonly(target_mount: str, proc_mounts_text: str | None = None) -> bool:
+    """Fast /proc/mounts check for read-only mount options (with findmnt fallback)."""
+    try:
+        text = proc_mounts_text if proc_mounts_text is not None else Path("/proc/mounts").read_text(encoding="utf-8", errors="ignore")
+        matched_ro: bool | None = None
+        for line in text.splitlines():
+            parts = line.split()
+            if len(parts) >= 4 and parts[1] == target_mount:
+                opts = [o.strip() for o in parts[3].split(",")]
+                matched_ro = "ro" in opts
+        if matched_ro is not None:
+            return matched_ro
+    except Exception:
+        pass
+    if proc_mounts_text is not None:
         return False
     try:
         r = subprocess.run(
-            ["findmnt", "-n", "-o", "OPTIONS", "/"],
+            ["findmnt", "-n", "-o", "OPTIONS", target_mount],
             capture_output=True,
             text=True,
             timeout=5,
@@ -297,6 +306,51 @@ def is_immutable_system() -> bool:
         return "ro" in opts
     except Exception:
         return False
+
+
+def detect_immutable_environment(
+    osr: dict[str, str] | None = None,
+    proc_mounts_text: str | None = None,
+) -> dict[str, Any]:
+    """Detect immutable / atomic Linux environments across all supported distro families.
+
+    Covers: ImagineOS Immutable, openSUSE MicroOS/Aeon/Kalpa, Fedora Silverblue/Kinoite/
+    Bazzite/Aurora/Bluefin/Universal Blue (rpm-ostree), NixOS, SteamOS, Vanilla OS (ABRoot),
+    BlendOS (Akshara), Endless OS, and generic read-only `/` or `/usr` systems.
+    """
+    info = osr if osr is not None else read_os_release()
+    did = info.get("ID", "").lower()
+    variant = info.get("VARIANT_ID", "").lower()
+    pretty = info.get("PRETTY_NAME") or info.get("NAME") or "Immutable Linux"
+
+    if Path("/etc/imagineos-immutable").is_file():
+        return {"is_immutable": True, "kind": "transactional-update", "label": "ImagineOS Immutable (transactional-update)"}
+    if Path("/etc/NIXOS").is_file() or did == "nixos":
+        return {"is_immutable": True, "kind": "nixos", "label": "NixOS (declarative immutable)"}
+    if Path("/run/ostree-booted").exists() or (shutil.which("rpm-ostree") and did in ("bazzite", "silverblue", "kinoite", "aurora", "bluefin")):
+        return {"is_immutable": True, "kind": "rpm-ostree", "label": f"{pretty} (OSTree / rpm-ostree)"}
+    if Path("/etc/steamos-release").is_file() or did == "steamos":
+        if _mount_is_readonly("/", proc_mounts_text) or _mount_is_readonly("/usr", proc_mounts_text) or shutil.which("steamos-readonly"):
+            return {"is_immutable": True, "kind": "steamos", "label": "SteamOS (read-only root)"}
+    if shutil.which("abroot") or Path("/etc/abroot").exists() or did == "vanilla":
+        return {"is_immutable": True, "kind": "abroot", "label": f"{pretty} (ABRoot immutable)"}
+    if shutil.which("akshara") or Path("/etc/blendos-release").is_file() or did == "blendos":
+        return {"is_immutable": True, "kind": "blendos", "label": "BlendOS (immutable)"}
+    if did == "endless":
+        return {"is_immutable": True, "kind": "ostree", "label": "Endless OS (OSTree immutable)"}
+    if shutil.which("transactional-update") and (
+        _mount_is_readonly("/", proc_mounts_text)
+        or _mount_is_readonly("/usr", proc_mounts_text)
+        or any(k in (did + " " + variant + " " + pretty.lower()) for k in ("microos", "aeon", "kalpa"))
+    ):
+        return {"is_immutable": True, "kind": "transactional-update", "label": f"{pretty} (transactional-update)"}
+    if _mount_is_readonly("/", proc_mounts_text) or _mount_is_readonly("/usr", proc_mounts_text):
+        return {"is_immutable": True, "kind": "readonly-root", "label": f"{pretty} (read-only system)"}
+    return {"is_immutable": False, "kind": "mutable", "label": ""}
+
+
+def is_immutable_system() -> bool:
+    return bool(detect_immutable_environment()["is_immutable"])
 
 
 def get_distro_info() -> dict[str, Any]:
@@ -332,6 +386,7 @@ def get_distro_info() -> dict[str, Any]:
     }
     base_distro = base_map.get(family, family.title())
 
+    imm_env = detect_immutable_environment(osr)
     return {
         "id": distro_id,
         "pretty_name": pretty,
@@ -340,7 +395,9 @@ def get_distro_info() -> dict[str, Any]:
         "is_imagineos": is_imagineos(),
         "is_ubuntu_based": is_ubuntu_based(osr),
         "arch": arch,
-        "immutable": is_immutable_system(),
+        "immutable": bool(imm_env["is_immutable"]),
+        "immutable_kind": str(imm_env["kind"]),
+        "immutable_label": str(imm_env["label"]),
         "aur_helper": aur_helper,
         "sbo_helper": sbo_helper,
         "native_type": native_type,
