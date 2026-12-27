@@ -1211,6 +1211,96 @@ class TestChameleonUIHeadless(unittest.TestCase):
         self.assertGreaterEqual(cdlg.tbl_fp.rowCount(), 4)
         cdlg.close()
 
+    def test_small_screen_macbook_air_responsive_scaling(self):
+        from chameleon.themes import UI_SCALE_LABELS, compute_ui_scale, scale_qss_fonts
+        from chameleon.models import AppItem, get_distro_info
+
+        # 1. Scale curve handles MacBook Air 11" (1366x768), 13" (1440x900), Steam Deck (1280x800), and 1080p desktops
+        self.assertIn("0.75", UI_SCALE_LABELS)
+        self.assertLessEqual(compute_ui_scale(1366, 768, pref="auto"), 0.85)
+        self.assertLessEqual(compute_ui_scale(1280, 800, pref="auto"), 0.85)
+        self.assertLessEqual(compute_ui_scale(1440, 900, pref="auto"), 0.90)
+        self.assertEqual(compute_ui_scale(1920, 1080, pref="auto"), 1.00)
+        self.assertEqual(compute_ui_scale(1920, 1080, window_w=1220, window_h=800, pref="auto"), 1.00)
+        self.assertEqual(compute_ui_scale(1920, 1080, pref="0.75"), 0.75)
+
+        # 2. QSS scaler scales pill heights and single-value padding cleanly on compact screens
+        scaled_qss = scale_qss_fonts(
+            "QPushButton { padding: 8px; min-height: 26px; font-size: 10pt; }",
+            0.82,
+        )
+        self.assertIn("font-size: 8.2pt", scaled_qss)
+        self.assertIn("min-height: 21px", scaled_qss)
+        self.assertIn("padding: 7px;", scaled_qss)
+
+        # 3. Headless Qt6 MacBook Air 11" (1366x768) & 13" (1440x900) layout checks
+        os.environ["QT_QPA_PLATFORM"] = "offscreen"
+        from PyQt6.QtWidgets import QApplication
+        from chameleon.ui import (
+            ChameleonMainWindow,
+            CuratedRepoCatalogDialog,
+            NixSetupDialog,
+            ShortcutLabelDialog,
+            StoreAppTile,
+        )
+
+        _app = QApplication.instance() or QApplication([])
+        win = ChameleonMainWindow()
+        win.cfg["ui_scale"] = "auto"
+
+        # Simulate 13" MacBook Air (1440x900) with realistic 1320x800 window
+        win._screen_w, win._screen_h = 1440, 900
+        win.resize(1320, 800)
+        win._apply_responsive_scale(force_rerender=True)
+        self.assertLessEqual(win._ui_scale, 0.90)
+        self.assertLessEqual(win.sidebar.width(), 196)
+        self.assertEqual(win._grid_columns(), 2)
+
+        # Collapsing sidebar widens content area enough for 3 columns on 13" MacBook Air
+        win._toggle_sidebar()
+        self.assertTrue(win.sidebar.isHidden())
+        self.assertEqual(win._grid_columns(), 3)
+        win._toggle_sidebar()
+        self.assertFalse(win.sidebar.isHidden())
+
+        # Simulate 11" MacBook Air (1366x768) with realistic 1280x706 window
+        win._screen_w, win._screen_h = 1366, 768
+        win.resize(1280, 706)
+        win._apply_responsive_scale(force_rerender=True)
+        self.assertLessEqual(win._ui_scale, 0.84)
+        self.assertLessEqual(win.sidebar.width(), 182)
+        self.assertEqual(win._grid_columns(), 2)
+
+        # Compact StoreAppTile uses smaller icon & hides date chip when scale < 0.90
+        sample = AppItem(
+            id="org.blender.Blender",
+            name="Blender Very Long Application Title That Must Elide Cleanly",
+            source_type="flatpak",
+            source_label="Flathub",
+            summary="3D creation suite",
+            version="4.3.2",
+            rating=4.9,
+            downloads_label="5M+",
+            last_updated="2026-12-20",
+        )
+        tile_sm = StoreAppTile(sample, scale=0.82)
+        self.assertLessEqual(tile_sm._icon_size, 42)
+        # Detail view switches to 3x2 metrics cleanly on compact screens
+        win._render_detail_view(sample)
+
+        # Clamped modal dialogs fit cleanly on small screens (no oversized minimum sizes)
+        dinfo = get_distro_info()
+        for dlg in (
+            NixSetupDialog(dinfo, pending_pkg_name="Blender"),
+            CuratedRepoCatalogDialog(dinfo, set(), set()),
+            ShortcutLabelDialog([]),
+        ):
+            self.assertLessEqual(dlg.minimumWidth(), 600)
+            self.assertLessEqual(dlg.minimumHeight(), 440)
+            dlg.close()
+
+        win.close()
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -22,8 +22,9 @@ THEME_LABELS = {
 
 UI_SCALE_LABELS = {
     "auto": "Auto (Fit Screen Resolution)",
-    "0.80": "Compact (80% — Small Screens / Netbooks)",
-    "0.90": "Small (90% — 768p / 800p Laptops)",
+    "0.75": "Ultra Compact (75% — 11\" Laptops / 720p)",
+    "0.80": "Compact (80% — 11\"–13\" MacBook Air / Netbooks)",
+    "0.90": "Small (90% — 13\"–14\" Laptops / 900p)",
     "1.00": "Standard (100%)",
     "1.15": "Large (115%)",
 }
@@ -36,7 +37,11 @@ def compute_ui_scale(
     window_h: int | None = None,
     pref: str = "auto",
 ) -> float:
-    """Compute effective UI scale factor (0.78..1.25) from user preference or display size."""
+    """Compute effective UI scale factor (0.75..1.25) from user preference or display size.
+
+    Tuned so 11" MacBook Air (1366x768), 13" MacBook Air (1440x900), Steam Deck (1280x800),
+    and ARM Chromebooks breathe comfortably without cramped text, oversized icons, or clipping.
+    """
     p = str(pref or "auto").strip().lower()
     if p != "auto":
         try:
@@ -46,15 +51,23 @@ def compute_ui_scale(
             pass
     eff_w = window_w if (window_w and window_w > 0) else screen_w
     eff_h = window_h if (window_h and window_h > 0) else screen_h
-    if eff_w <= 920 or eff_h <= 620:
-        return 0.82
-    if eff_w <= 1380 or eff_h <= 800:
-        return 0.90
+    small_screen = (screen_w > 0 and screen_w <= 1480) or (screen_h > 0 and screen_h <= 900)
+    if small_screen:
+        if eff_w <= 960 or eff_h <= 620:
+            return 0.76
+        if eff_w <= 1280 or eff_h <= 768:
+            return 0.82
+        return 0.88
+    # Larger desktop monitors (1080p+): stay 100% by default, scale smoothly only if user shrinks the window
+    if eff_w <= 960 or eff_h <= 620:
+        return 0.78
+    if eff_w <= 1160 or eff_h <= 700:
+        return 0.88
     return 1.00
 
 
 def scale_qss_fonts(qss: str, scale: float) -> str:
-    """Proportionally scale all `font-size: Xpt` and compact padding values in a QSS stylesheet."""
+    """Proportionally scale font-size, padding, and pill/chip control heights in a QSS stylesheet."""
     if abs(scale - 1.0) < 0.01:
         return qss
 
@@ -65,12 +78,26 @@ def scale_qss_fonts(qss: str, scale: float) -> str:
 
     out = re.sub(r"font-size:\s*([0-9]+(?:\.[0-9]+)?)pt", _sub_pt, qss)
     if scale < 0.95:
-        def _sub_pad(m: re.Match) -> str:
+        def _sub_pad2(m: re.Match) -> str:
             v1 = max(2, int(round(int(m.group(1)) * scale)))
             v2 = max(4, int(round(int(m.group(2)) * scale)))
             return f"padding: {v1}px {v2}px"
 
-        out = re.sub(r"padding:\s*(\d+)px\s+(\d+)px", _sub_pad, out)
+        def _sub_pad1(m: re.Match) -> str:
+            v = max(3, int(round(int(m.group(1)) * scale)))
+            return f"padding: {v}px;"
+
+        def _sub_dim(m: re.Match) -> str:
+            prop = m.group(1)
+            val = int(m.group(2))
+            if val < 16:
+                return m.group(0)
+            scaled = max(16, int(round(val * scale)))
+            return f"{prop}: {scaled}px"
+
+        out = re.sub(r"padding:\s*(\d+)px\s+(\d+)px", _sub_pad2, out)
+        out = re.sub(r"padding:\s*(\d+)px;", _sub_pad1, out)
+        out = re.sub(r"\b(min-width|min-height|max-height):\s*(\d+)px", _sub_dim, out)
     return out
 
 
