@@ -24,10 +24,13 @@ done
 
 source "${PROJECT_DIR}/distro.conf"
 RPM_VER="${DISTRO_RELEASE:-0.9}.$(date +%Y%m%d%H%M)"
-OVERLAY="${PROJECT_DIR}/kiwi-desc/root"
+WORK="$(mktemp -d /tmp/imagineos-rpmbuild.XXXXXX)"
+trap 'rm -rf "$WORK"' EXIT
+mkdir -p "${WORK}"/{BUILD,RPMS,SOURCES,SPECS,SRPMS,overlay,dvd-remaster}
+OVERLAY="${OVERLAY_DIR:-${WORK}/overlay}"
 
-echo "[*] Generating fresh overlay for ImagineOS RPMs (version ${RPM_VER})..."
-"${PROJECT_DIR}/generate-branding.sh" >/dev/null
+echo "[*] Generating fresh isolated overlay for ImagineOS RPMs (version ${RPM_VER})..."
+OVERLAY_DIR="${OVERLAY}" DVD_DIR="${WORK}/dvd-remaster" "${PROJECT_DIR}/generate-branding.sh" >/dev/null
 
 # Stage ImagineOS Conversion & Cross-Distro Migration Suite into overlay for imagineos-tools
 if [[ -d "${PROJECT_DIR}/imagineos-migration/imagineos_migrate" ]]; then
@@ -44,10 +47,6 @@ if [[ -f "${PROJECT_DIR}/tools/storage-wizard/imagineos_storage_wizard.py" ]]; t
     install -Dm 0755 "${PROJECT_DIR}/tools/storage-wizard/imagineos-storage-wizard" "${OVERLAY}/usr/bin/imagineos-storage-wizard"
     install -Dm 0644 "${PROJECT_DIR}/tools/storage-wizard/imagineos-storage-wizard.desktop" "${OVERLAY}/usr/share/applications/imagineos-storage-wizard.desktop"
 fi
-
-WORK="$(mktemp -d /tmp/imagineos-rpmbuild.XXXXXX)"
-trap 'rm -rf "$WORK"' EXIT
-mkdir -p "${WORK}"/{BUILD,RPMS,SOURCES,SPECS,SRPMS}
 
 build_pkg() {
     local name="$1" summary="$2" requires="$3" post="$4" triggers="$5"
@@ -173,8 +172,8 @@ fi
 
 build_pkg "imagineos-tools" \
     "ImagineOS Desktop Launchers and App Helpers (Chameleon Installer & TUI, Cockpit PWA, BentoPDF, AM-GUI, Bazaar, Aerion Mail)" \
-    "Requires: python3, imagineos-chameleon
-Recommends: opi, fastfetch" \
+    "Requires: python3, imagineos-chameleon, fastfetch
+Recommends: opi" \
     "%post
 update-desktop-database /usr/share/applications >/dev/null 2>&1 || true
 gtk-update-icon-cache -f /usr/share/icons/hicolor >/dev/null 2>&1 || true
@@ -240,7 +239,7 @@ fi
 
 build_pkg "imagineos-branding-themes" \
     "ImagineOS Purple Dark System Themes & Permanent Branding Guard (OS Identity, SDDM, Plymouth, GRUB, YaST2, Cockpit, Browsers, Euro-Office)" \
-    "Requires: imagineos-tools, firewalld, systemd-resolved" \
+    "Requires: imagineos-tools, fastfetch, firewalld, systemd-resolved" \
     "%post
 [ -x /usr/sbin/imagineos-reapply-branding.sh ] && /usr/sbin/imagineos-reapply-branding.sh >/dev/null 2>&1 || true
 systemctl enable firewalld.service systemd-resolved.service >/dev/null 2>&1 || true
@@ -291,8 +290,15 @@ fi
     "usr/share/konsole/ImagineOS.profile" \
     "etc/profile.d/imagineos-prompt.sh" \
     "etc/profile.d/imagineos-fastfetch.sh" \
+    "etc/profile.d/imagineos-fastfetch.csh" \
+    "etc/bash.bashrc.local" \
+    "etc/zsh.zshrc.local" \
+    "etc/ksh.kshrc.local" \
+    "etc/ash.ashrc.local" \
+    "etc/fish/conf.d/99-imagineos-fastfetch.fish" \
     "etc/fastfetch/imagineos-logo.txt" \
     "etc/fastfetch/config.jsonc" \
+    "etc/xdg/fastfetch/config.jsonc" \
     "etc/skel/.bashrc" \
     "etc/skel/.zshrc" \
     "etc/skel/.config/fish/config.fish" \

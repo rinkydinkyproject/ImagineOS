@@ -3,9 +3,9 @@ set -euo pipefail
 
 PROJECT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 CONF_FILE="${PROJECT_DIR}/distro.conf"
-OVERLAY_DIR="${PROJECT_DIR}/kiwi-desc/root"
-DVD_DIR="${PROJECT_DIR}/dvd-remaster"
-INSTSYS_DIR="${DVD_DIR}/instsys-overlay"
+OVERLAY_DIR="${OVERLAY_DIR:-${PROJECT_DIR}/kiwi-desc/root}"
+DVD_DIR="${DVD_DIR:-${PROJECT_DIR}/dvd-remaster}"
+INSTSYS_DIR="${INSTSYS_DIR:-${DVD_DIR}/instsys-overlay}"
 
 if [[ ! -f "$CONF_FILE" ]]; then
     echo "[!] Missing ${CONF_FILE}" >&2
@@ -10446,7 +10446,7 @@ case "$CMD" in
 
     status)
         if command -v fastfetch >/dev/null 2>&1; then
-            fastfetch 2>/dev/null || fastfetch --logo-color-1 cyan --logo-color-2 magenta --logo-color-3 yellow
+            fastfetch --config /etc/fastfetch/config.jsonc 2>/dev/null || fastfetch
             echo ""
         else
             PRETTY_OS="$(grep -E '^PRETTY_NAME=' /etc/os-release 2>/dev/null | head -n 1 | cut -d= -f2- | tr -d '"')"
@@ -11918,8 +11918,18 @@ YAST_KCM_EOF
     chmod 644 /usr/share/plasma/systemsettings/externalmodules/YaST-systemsettings.desktop 2>/dev/null || true
 fi
 
+# Ensure global zshrc also invokes /etc/zsh.zshrc.local if zsh is installed
+if [ -f /etc/zshrc ] && ! grep -qE 'zsh\.zshrc\.local|imagineos-fastfetch' /etc/zshrc 2>/dev/null; then
+    printf '\n# ImagineOS global interactive fastfetch startup\n[ -f /etc/zsh.zshrc.local ] && . /etc/zsh.zshrc.local\n' >> /etc/zshrc 2>/dev/null || true
+fi
+# Ensure XDG fastfetch default config stays synced to /etc/fastfetch/config.jsonc
+if [ -f /etc/fastfetch/config.jsonc ]; then
+    mkdir -p /etc/xdg/fastfetch 2>/dev/null || true
+    cp -f /etc/fastfetch/config.jsonc /etc/xdg/fastfetch/config.jsonc 2>/dev/null || true
+fi
+
 if command -v restorecon >/dev/null 2>&1 && selinuxenabled 2>/dev/null; then
-    restorecon -F /usr/lib/os-release /etc/os-release /etc/default/grub /etc/plymouth/plymouthd.conf /etc/sddm.conf.d/zz-99-imagineos.conf /etc/xdg/kscreenlockerrc >/dev/null 2>&1 || true
+    restorecon -F /usr/lib/os-release /etc/os-release /etc/default/grub /etc/plymouth/plymouthd.conf /etc/sddm.conf.d/zz-99-imagineos.conf /etc/xdg/kscreenlockerrc /etc/fastfetch/config.jsonc /etc/fastfetch/imagineos-logo.txt /etc/xdg/fastfetch/config.jsonc >/dev/null 2>&1 || true
 fi
 exit 0
 REAPPLY_BRAND_EOF
@@ -11975,32 +11985,40 @@ ZYPP_PLUGIN_EOF
 chmod +x "${OVERLAY_DIR}/usr/lib/zypp/plugins/commit/imagineos-branding-guard"
 
 # ==============================================================================
-# ImagineOS Refined ASCII Fastfetch Logo, Interactive Shell Startup & Chameleon Tray Autostart
+# ImagineOS Cosmic Lightbulb ASCII Fastfetch Logo, Global Default Config & Universal Console/TTY Autoload
 # ==============================================================================
 mkdir -p "${OVERLAY_DIR}/etc/fastfetch" \
+         "${OVERLAY_DIR}/etc/xdg/fastfetch" \
          "${OVERLAY_DIR}/etc/profile.d" \
+         "${OVERLAY_DIR}/etc/fish/conf.d" \
          "${OVERLAY_DIR}/etc/skel/.config/fish" \
          "${OVERLAY_DIR}/etc/xdg/autostart"
 
 cat <<'FASTFETCH_LOGO_EOF' > "${OVERLAY_DIR}/etc/fastfetch/imagineos-logo.txt"
-            $1,.-~"""""~-.,          $2✦$1
-         $1.'       $3.$1       '.       $3+$1
-       $1/    $1,.-~$2~~~~$1~-.,    \     $1/^\
-      $1;   $1.' $2.---~~~---.$1 '.   ;   $1/ o \
-  $3.$1  $1|   $1/  $2/  $3,.-~-.,$2  \  $1\   | $1/_   _\
-     $1|  $1|  $2|  $3/  .---.  \$2  |  $1|  |$1 / | \
- $1✦   $1|  $1|  $2| $3|  (  O  ) |$2 |  $1|  |/$1  $3+$1
-     $1|   $1\  $2\  $3'-----' /$2  /  $1/  /
-  $1,.-$1|    $1'. $2'---~~~---'$1 .'   $1/
- $1/ $3+$1  \     $1'~-.,___,.-~'   $1.'    $3✦$1
- $1\     '~-.,____________,.-'
-  $1'~-.,_____$1|       |$1_____
-        $1✦   |       |   $3.$1
-            $1'~-----~'
-            $1(~~~~~~~)
-            $1(~~~~~~~)
-             $1'~___~'
+                $1@@@@@@@@%_$2           +$1
+            $1_@%"$3     .   $1"%@_$2       .+|+.  $3.$1
+          $1_@%' $4..--===--..$1 `%@_      $2'|'   $3+$1
+         $1@"  $4%#*****%%%#$3.  $1"@,       $2'   $1/^\
+       $1_@' $4."$2.%@@@@@@@@%%@%$4, :%. $1`@,   $1/ o \
+     $3*$1 @'  $2/%%%%@@$3*$2%@@@%%;  $4%  $1'@  $1/-| |-\
+       $1@  $4%%#$2,@@@@@$3 .:. $2@@@@% $4##  $1@ $1./'  /'
+       $1@ $4:%# $2%@@@@$3::   ::$2#@%%'$4.%#.$1  ./%`
+   $4.+$1  '@  $4@, $2%@%$3,$2%@%%$3*:$2@@$4#%#% $5.%"`   $3+$1
+$4-+|+- $1_:@, $4`% $2. $4%%%,$2`@@@@@%%'$4.%" $1,@' $3-+|+-
+   $4'$1 $3*$1 .@'  $1`@, $3:.  $4"%%%%%,$2-_$4*"" $1_@"   $3'$1
+      $1@'  $3+$1  $4'%%    $3*   $5=*%%"$1   @%    $3*
+      $1%x.$3-+- $1.-=*=@%%=m.$2  .  $1@`   $3+
+       $1.#=====^*  @   $3.$1 @   @'   $3.+|+.
+         $4+$1       $1@`     @' ,@`    $3'|'
+       $4-+|+-     $1@:    .@  @`      $3'
+         $4'        $1"&ms="`
+                 $1msms#%#%@"
+                $1@*msmmsss%#@
+                 $1sssss##*`
+                $1@_-m@@@@
+                  $1'"=='
 FASTFETCH_LOGO_EOF
+chmod 0644 "${OVERLAY_DIR}/etc/fastfetch/imagineos-logo.txt"
 
 cat <<'FASTFETCH_CFG_EOF' > "${OVERLAY_DIR}/etc/fastfetch/config.jsonc"
 {
@@ -12009,21 +12027,23 @@ cat <<'FASTFETCH_CFG_EOF' > "${OVERLAY_DIR}/etc/fastfetch/config.jsonc"
     "type": "file",
     "source": "/etc/fastfetch/imagineos-logo.txt",
     "color": {
-      "1": "cyan",
+      "1": "bright_cyan",
       "2": "magenta",
-      "3": "yellow"
+      "3": "bright_yellow",
+      "4": "cyan",
+      "5": "bright_magenta"
     },
     "padding": {
       "top": 1,
-      "left": 1,
-      "right": 3
+      "left": 2,
+      "right": 4
     }
   },
   "display": {
-    "separator": "  ➜  ",
+    "separator": ": ",
     "color": {
-      "keys": "magenta",
-      "title": "cyan"
+      "keys": "bright_cyan",
+      "title": "bright_cyan"
     }
   },
   "modules": [
@@ -12035,27 +12055,37 @@ cat <<'FASTFETCH_CFG_EOF' > "${OVERLAY_DIR}/etc/fastfetch/config.jsonc"
     "uptime",
     "packages",
     "shell",
+    "display",
     "de",
     "wm",
     "terminal",
     "cpu",
     "gpu",
     "memory",
-    "disk",
+    {
+      "type": "disk",
+      "folders": "/"
+    },
+    "localip",
     "break",
     "colors"
   ]
 }
 FASTFETCH_CFG_EOF
+chmod 0644 "${OVERLAY_DIR}/etc/fastfetch/config.jsonc"
+cp -f "${OVERLAY_DIR}/etc/fastfetch/config.jsonc" "${OVERLAY_DIR}/etc/xdg/fastfetch/config.jsonc"
+chmod 0644 "${OVERLAY_DIR}/etc/xdg/fastfetch/config.jsonc"
 
-# Interactive console startup: auto-run fastfetch (or neofetch fallback) cleanly on bash, zsh, and fish
+# Universal interactive console & TTY startup: runs fastfetch once per interactive shell/TTY regardless of user profile
 cat <<'FF_PROFILED_EOF' > "${OVERLAY_DIR}/etc/profile.d/imagineos-fastfetch.sh"
-# ImagineOS interactive terminal welcome banner (fastfetch / neofetch)
+# ImagineOS interactive terminal & TTY welcome banner (fastfetch)
+# Set NO_FASTFETCH=1 in your shell environment to opt out.
 case "$-" in
     *i*)
-        if [ -t 1 ] && [ -z "${NO_FASTFETCH:-}" ] && [ -z "${IMAGINEOS_FF_SHOWN:-}" ] \
+        if [ -t 0 ] && [ -t 1 ] && [ -z "${NO_FASTFETCH:-}" ] \
+           && [ "${IMAGINEOS_FF_PID:-}" != "$$" ] \
            && [ -z "${VSCODE_INJECTION:-}" ] && [ "${TERM:-dumb}" != "dumb" ]; then
-            export IMAGINEOS_FF_SHOWN=1
+            IMAGINEOS_FF_PID="$$"
             if command -v fastfetch >/dev/null 2>&1; then
                 fastfetch --config /etc/fastfetch/config.jsonc 2>/dev/null || fastfetch
             elif command -v neofetch >/dev/null 2>&1; then
@@ -12067,6 +12097,58 @@ esac
 FF_PROFILED_EOF
 chmod 0644 "${OVERLAY_DIR}/etc/profile.d/imagineos-fastfetch.sh"
 
+cat <<'FF_PROFILED_CSH_EOF' > "${OVERLAY_DIR}/etc/profile.d/imagineos-fastfetch.csh"
+# ImagineOS interactive csh/tcsh welcome banner (fastfetch)
+if ( $?prompt && ! $?NO_FASTFETCH && ! $?IMAGINEOS_FF_SHOWN && ! $?VSCODE_INJECTION ) then
+    if ( -t 1 ) then
+        set IMAGINEOS_FF_SHOWN=1
+        which fastfetch >& /dev/null
+        if ( $status == 0 ) then
+            fastfetch --config /etc/fastfetch/config.jsonc
+        endif
+    endif
+endif
+FF_PROFILED_CSH_EOF
+chmod 0644 "${OVERLAY_DIR}/etc/profile.d/imagineos-fastfetch.csh"
+
+# System-wide interactive non-login hooks (openSUSE /etc/bash.bashrc sources these for ALL users & TTYs)
+cat <<'BASH_LOCAL_EOF' > "${OVERLAY_DIR}/etc/bash.bashrc.local"
+# ImagineOS global interactive bash startup (all users & TTYs)
+[ -f /etc/profile.d/imagineos-fastfetch.sh ] && . /etc/profile.d/imagineos-fastfetch.sh
+BASH_LOCAL_EOF
+chmod 0644 "${OVERLAY_DIR}/etc/bash.bashrc.local"
+
+cp -f "${OVERLAY_DIR}/etc/bash.bashrc.local" "${OVERLAY_DIR}/etc/ksh.kshrc.local"
+cp -f "${OVERLAY_DIR}/etc/bash.bashrc.local" "${OVERLAY_DIR}/etc/ash.ashrc.local"
+
+cat <<'ZSH_LOCAL_EOF' > "${OVERLAY_DIR}/etc/zsh.zshrc.local"
+# ImagineOS global interactive zsh startup (all users & TTYs)
+if [[ -o interactive && -t 0 && -t 1 && -z "${NO_FASTFETCH:-}" && "${IMAGINEOS_FF_PID:-}" != "$$" && -z "${VSCODE_INJECTION:-}" && "${TERM:-dumb}" != "dumb" ]]; then
+    IMAGINEOS_FF_PID="$$"
+    if command -v fastfetch >/dev/null 2>&1; then
+        fastfetch --config /etc/fastfetch/config.jsonc 2>/dev/null || fastfetch
+    elif command -v neofetch >/dev/null 2>&1; then
+        neofetch
+    fi
+fi
+ZSH_LOCAL_EOF
+chmod 0644 "${OVERLAY_DIR}/etc/zsh.zshrc.local"
+
+cat <<'FISH_CONFD_EOF' > "${OVERLAY_DIR}/etc/fish/conf.d/99-imagineos-fastfetch.fish"
+# ImagineOS global interactive fish startup (all users & TTYs)
+if status is-interactive; and test -t 0; and test -t 1; and not set -q NO_FASTFETCH; and not set -q VSCODE_INJECTION; and test "$TERM" != "dumb"
+    if not set -q IMAGINEOS_FF_PID; or test "$IMAGINEOS_FF_PID" != "$fish_pid"
+        set -g IMAGINEOS_FF_PID $fish_pid
+        if type -q fastfetch
+            fastfetch --config /etc/fastfetch/config.jsonc 2>/dev/null; or fastfetch
+        else if type -q neofetch
+            neofetch
+        end
+    end
+end
+FISH_CONFD_EOF
+chmod 0644 "${OVERLAY_DIR}/etc/fish/conf.d/99-imagineos-fastfetch.fish"
+
 cat <<'SKEL_BASHRC_EOF' > "${OVERLAY_DIR}/etc/skel/.bashrc"
 # ImagineOS default ~/.bashrc
 [[ $- != *i* ]] && return
@@ -12076,25 +12158,13 @@ SKEL_BASHRC_EOF
 cat <<'SKEL_ZSHRC_EOF' > "${OVERLAY_DIR}/etc/skel/.zshrc"
 # ImagineOS default ~/.zshrc
 [[ -o interactive ]] || return
-if [[ -t 1 && -z "${NO_FASTFETCH:-}" && -z "${IMAGINEOS_FF_SHOWN:-}" && -z "${VSCODE_INJECTION:-}" && "${TERM:-dumb}" != "dumb" ]]; then
-    export IMAGINEOS_FF_SHOWN=1
-    if command -v fastfetch >/dev/null 2>&1; then
-        fastfetch --config /etc/fastfetch/config.jsonc 2>/dev/null || fastfetch
-    elif command -v neofetch >/dev/null 2>&1; then
-        neofetch
-    fi
-fi
+[ -f /etc/zsh.zshrc.local ] && . /etc/zsh.zshrc.local
 SKEL_ZSHRC_EOF
 
 cat <<'SKEL_FISH_EOF' > "${OVERLAY_DIR}/etc/skel/.config/fish/config.fish"
 # ImagineOS default Fish config
-if status is-interactive; and test -t 1; and not set -q NO_FASTFETCH; and not set -q IMAGINEOS_FF_SHOWN; and not set -q VSCODE_INJECTION
-    set -gx IMAGINEOS_FF_SHOWN 1
-    if type -q fastfetch
-        fastfetch --config /etc/fastfetch/config.jsonc 2>/dev/null; or fastfetch
-    else if type -q neofetch
-        neofetch
-    end
+if test -f /etc/fish/conf.d/99-imagineos-fastfetch.fish
+    source /etc/fish/conf.d/99-imagineos-fastfetch.fish
 end
 SKEL_FISH_EOF
 
