@@ -50,6 +50,7 @@ from PyQt6.QtWidgets import (
     QScrollArea,
     QSizePolicy,
     QStackedWidget,
+    QTabWidget,
     QTableWidget,
     QTableWidgetItem,
     QVBoxLayout,
@@ -70,6 +71,15 @@ from .appimage_engine import (
     set_appimage_source,
 )
 from .auth_session import AUTH_SESSION
+from .backup_migration import (
+    MIGRATION_CAVEATS,
+    BackupOptions,
+    ImportOptions,
+    collect_migration_inventory,
+    export_migration_bundle,
+    import_migration_bundle,
+    inspect_migration_bundle,
+)
 from .default_manager import (
     get_default_manager_status,
     launch_imagineos_cockpit,
@@ -2501,6 +2511,427 @@ class StoreAppTile(QFrame):
 
 
 # ==============================================================================
+# Cross-Machine Application & Data Backup / Migration / Import Wizard
+# ==============================================================================
+class _MigrationWorker(QThread):
+    log_line = pyqtSignal(str)
+    progress = pyqtSignal(int)
+    done_scan = pyqtSignal(dict)
+    done_export = pyqtSignal(bool, str, dict)
+    done_import = pyqtSignal(object)
+
+    def __init__(self, mode: str, **kwargs):
+        super().__init__()
+        self.mode = mode
+        self.kwargs = kwargs
+
+    def run(self):
+        if self.mode == "scan":
+            inv = collect_migration_inventory()
+            self.done_scan.emit(inv)
+        elif self.mode == "export":
+            ok, msg, meta = export_migration_bundle(
+                output_path=self.kwargs["output_path"],
+                inventory=self.kwargs.get("inventory"),
+                options=self.kwargs.get("options"),
+                log_cb=self.log_line.emit,
+                pct_cb=self.progress.emit,
+            )
+            self.done_export.emit(ok, msg, meta)
+        elif self.mode == "import":
+            rep = import_migration_bundle(
+                bundle_path=self.kwargs["bundle_path"],
+                options=self.kwargs.get("options"),
+                log_cb=self.log_line.emit,
+                pct_cb=self.progress.emit,
+            )
+            self.done_import.emit(rep)
+
+
+class BackupMigrationDialog(QDialog):
+    """Unified Export (Backup) & Import (Restore) wizard for migrating apps across computers."""
+
+    def __init__(self, initial_tab: int = 0, import_path: str = "", parent=None):
+        super().__init__(parent)
+        self.setWindowTitle("Chameleon — Backup, Migrate & Import Apps")
+        self.setMinimumSize(640, 480)
+        _clamp_dialog_size(self, 780, 620)
+        self._inventory: dict | None = None
+        self._bundle_info: dict | None = None
+        self._worker: _MigrationWorker | None = None
+
+        root = QVBoxLayout(self)
+        root.setContentsMargins(16, 14, 16, 14)
+        root.setSpacing(10)
+
+        hdr = QLabel("💾 Cross-Machine App Backup, Migration & Import")
+        hdr.setStyleSheet("font-size: 13.5pt; font-weight: 800; color: #f5f3ff;")
+        root.addWidget(hdr)
+
+        sub = QLabel(
+            "Export Flatpaks, AppImages, PWAs, Nix packages, Snaps, Native apps & user app data into a "
+            "portable SHA-256-verified archive — and restore selectively on any other Linux computer."
+        )
+        sub.setWordWrap(True)
+        sub.setStyleSheet("color: #a6adc8; font-size: 9pt;")
+        root.addWidget(sub)
+
+        self.tabs = QTabWidget()
+        root.addWidget(self.tabs, 1)
+
+        # ---- Tab 0: Backup / Export ----
+        exp_page = QWidget()
+        el = QVBoxLayout(exp_page)
+        el.setSpacing(8)
+        self.lbl_scan = QLabel("Scanning installed apps, Flatpaks, AppImages, PWAs, Nix & Snaps…")
+        self.lbl_scan.setWordWrap(True)
+        self.lbl_scan.setStyleSheet("color: #c4b5fd; font-weight: 600; font-size: 9.2pt;")
+        el.addWidget(self.lbl_scan)
+
+        self.chk_exp_fp = QCheckBox("Flatpaks & Flatpak remotes")
+        self.chk_exp_fp.setChecked(True)
+        self.chk_exp_fp_data = QCheckBox("Include Flatpak app data (~/.var/app, caches excluded)")
+        self.chk_exp_fp_data.setChecked(True)
+        self.chk_exp_ai = QCheckBox("Tracked AppImages & GitHub update URLs")
+        self.chk_exp_ai.setChecked(True)
+        self.chk_exp_ai_bin = QCheckBox("Bundle .AppImage binary files (uncheck for smaller repo-only backup)")
+        self.chk_exp_ai_bin.setChecked(True)
+        self.chk_exp_pwa = QCheckBox("Chameleon Web Apps (PWAs — Helium / LibreWolf)")
+        self.chk_exp_pwa.setChecked(True)
+        self.chk_exp_pwa_prof = QCheckBox("Include isolated PWA profiles (settings/bookmarks; logins require re-sign-in)")
+        self.chk_exp_pwa_prof.setChecked(True)
+        self.chk_exp_nix = QCheckBox("Nix packages & 3rd-party Nix flake sources")
+        self.chk_exp_nix.setChecked(True)
+        self.chk_exp_snap = QCheckBox("Snap packages")
+        self.chk_exp_snap.setChecked(True)
+        self.chk_exp_native = QCheckBox("Explicitly installed Native & Community packages (hardware drivers auto-excluded)")
+        self.chk_exp_native.setChecked(True)
+        self.chk_exp_cfgs = QCheckBox("Include ~/.config/<app> user configs (sensitive vaults & caches auto-excluded)")
+        self.chk_exp_cfgs.setChecked(False)
+        self.chk_exp_cham = QCheckBox("Include Chameleon Installer settings & registries")
+        self.chk_exp_cham.setChecked(True)
+
+        for cb in (
+            self.chk_exp_fp,
+            self.chk_exp_fp_data,
+            self.chk_exp_ai,
+            self.chk_exp_ai_bin,
+            self.chk_exp_pwa,
+            self.chk_exp_pwa_prof,
+            self.chk_exp_nix,
+            self.chk_exp_snap,
+            self.chk_exp_native,
+            self.chk_exp_cfgs,
+            self.chk_exp_cham,
+        ):
+            el.addWidget(cb)
+
+        out_row = QHBoxLayout()
+        import platform as _plat
+        import time as _tm
+        default_name = f"chameleon-backup-{(_plat.node() or 'linux').split('.')[0]}-{_tm.strftime('%Y%m%d')}.tar.gz"
+        self.ed_exp_path = QLineEdit(str(Path.home() / default_name))
+        out_row.addWidget(QLabel("Save Bundle:"))
+        out_row.addWidget(self.ed_exp_path, 1)
+        btn_browse_exp = QPushButton("Browse…")
+        btn_browse_exp.clicked.connect(self._browse_export_path)
+        out_row.addWidget(btn_browse_exp)
+        el.addLayout(out_row)
+
+        exp_btns = QHBoxLayout()
+        btn_rescan = QPushButton("↻ Rescan This PC")
+        btn_rescan.clicked.connect(self._start_scan)
+        exp_btns.addWidget(btn_rescan)
+        exp_btns.addStretch()
+        self.btn_run_export = QPushButton("💾 Create Migration Bundle")
+        self.btn_run_export.setProperty("primary", "true")
+        self.btn_run_export.clicked.connect(self._start_export)
+        exp_btns.addWidget(self.btn_run_export)
+        el.addLayout(exp_btns)
+        self.tabs.addTab(exp_page, "Backup / Export This PC")
+
+        # ---- Tab 1: Import / Restore ----
+        imp_page = QWidget()
+        il = QVBoxLayout(imp_page)
+        il.setSpacing(8)
+        in_row = QHBoxLayout()
+        self.ed_imp_path = QLineEdit(import_path)
+        self.ed_imp_path.setPlaceholderText("Select a chameleon-backup-*.tar.gz file from another computer…")
+        in_row.addWidget(QLabel("Bundle File:"))
+        in_row.addWidget(self.ed_imp_path, 1)
+        btn_browse_imp = QPushButton("Browse…")
+        btn_browse_imp.clicked.connect(self._browse_import_path)
+        in_row.addWidget(btn_browse_imp)
+        btn_inspect = QPushButton("Inspect")
+        btn_inspect.clicked.connect(self._inspect_selected_bundle)
+        in_row.addWidget(btn_inspect)
+        il.addLayout(in_row)
+
+        self.lbl_bundle_summary = QLabel("Choose a Chameleon backup bundle to inspect its contents and migration caveats.")
+        self.lbl_bundle_summary.setWordWrap(True)
+        self.lbl_bundle_summary.setStyleSheet("color: #c4b5fd; font-size: 9pt; font-weight: 600;")
+        il.addWidget(self.lbl_bundle_summary)
+
+        self.lbl_bundle_warnings = QLabel("")
+        self.lbl_bundle_warnings.setWordWrap(True)
+        self.lbl_bundle_warnings.setStyleSheet("color: #fbbf24; font-size: 8.6pt;")
+        self.lbl_bundle_warnings.hide()
+        il.addWidget(self.lbl_bundle_warnings)
+
+        self.chk_imp_fp = QCheckBox("Restore Flatpaks & remotes")
+        self.chk_imp_fp.setChecked(True)
+        self.chk_imp_fp_data = QCheckBox("Restore Flatpak user data (~/.var/app, backs up existing first)")
+        self.chk_imp_fp_data.setChecked(True)
+        self.chk_imp_ai = QCheckBox("Restore AppImages (re-downloads matching arch automatically on cross-arch)")
+        self.chk_imp_ai.setChecked(True)
+        self.chk_imp_pwa = QCheckBox("Restore PWAs (auto-installs Helium / LibreWolf if missing)")
+        self.chk_imp_pwa.setChecked(True)
+        self.chk_imp_pwa_prof = QCheckBox("Restore isolated PWA profiles")
+        self.chk_imp_pwa_prof.setChecked(True)
+        self.chk_imp_nix = QCheckBox("Restore Nix packages & 3rd-party Nix sources")
+        self.chk_imp_nix.setChecked(True)
+        self.chk_imp_snap = QCheckBox("Restore Snap packages")
+        self.chk_imp_snap.setChecked(True)
+        self.chk_imp_native = QCheckBox("Restore Native packages (auto-mapped across distros, drivers excluded)")
+        self.chk_imp_native.setChecked(True)
+        self.chk_imp_cfgs = QCheckBox("Restore ~/.config/<app> user configs (existing configs backed up first)")
+        self.chk_imp_cfgs.setChecked(False)
+        self.chk_imp_cham = QCheckBox("Restore Chameleon Installer settings")
+        self.chk_imp_cham.setChecked(True)
+
+        for cb in (
+            self.chk_imp_fp,
+            self.chk_imp_fp_data,
+            self.chk_imp_ai,
+            self.chk_imp_pwa,
+            self.chk_imp_pwa_prof,
+            self.chk_imp_nix,
+            self.chk_imp_snap,
+            self.chk_imp_native,
+            self.chk_imp_cfgs,
+            self.chk_imp_cham,
+        ):
+            il.addWidget(cb)
+
+        imp_btns = QHBoxLayout()
+        self.btn_dry_import = QPushButton("Verify & Dry-Run")
+        self.btn_dry_import.clicked.connect(lambda: self._start_import(dry_run=True))
+        imp_btns.addWidget(self.btn_dry_import)
+        imp_btns.addStretch()
+        self.btn_run_import = QPushButton("⬇ Import & Restore Selected")
+        self.btn_run_import.setProperty("primary", "true")
+        self.btn_run_import.clicked.connect(lambda: self._start_import(dry_run=False))
+        imp_btns.addWidget(self.btn_run_import)
+        il.addLayout(imp_btns)
+        self.tabs.addTab(imp_page, "Import / Restore Bundle")
+
+        # ---- Tab 2: Important Caveats & Tips ----
+        cav_page = QWidget()
+        cl = QVBoxLayout(cav_page)
+        cav_scroll = QScrollArea()
+        cav_scroll.setWidgetResizable(True)
+        cav_inner = QWidget()
+        cil = QVBoxLayout(cav_inner)
+        cil.setSpacing(8)
+        for title, desc in MIGRATION_CAVEATS:
+            card = QFrame()
+            card.setStyleSheet("QFrame { background: #1e1c30; border: 1px solid #363052; border-radius: 8px; }")
+            cdl = QVBoxLayout(card)
+            cdl.setContentsMargins(10, 8, 10, 8)
+            tl = QLabel(f"⚠ {title}")
+            tl.setStyleSheet("color: #f5d0fe; font-weight: 700; font-size: 9.5pt; border: none;")
+            dl = QLabel(desc)
+            dl.setWordWrap(True)
+            dl.setStyleSheet("color: #cbd5e1; font-size: 8.7pt; border: none;")
+            cdl.addWidget(tl)
+            cdl.addWidget(dl)
+            cil.addWidget(card)
+        cil.addStretch()
+        cav_scroll.setWidget(cav_inner)
+        cl.addWidget(cav_scroll)
+        self.tabs.addTab(cav_page, "⚠ Caveats & Migration Tips")
+
+        # Shared progress bar + log output
+        self.prog = QProgressBar()
+        self.prog.setRange(0, 100)
+        self.prog.setValue(0)
+        root.addWidget(self.prog)
+
+        self.log_box = QPlainTextEdit()
+        self.log_box.setReadOnly(True)
+        self.log_box.setFixedHeight(105)
+        root.addWidget(self.log_box)
+
+        foot = QHBoxLayout()
+        foot.addStretch()
+        btn_close = QPushButton("Close")
+        btn_close.clicked.connect(self.accept)
+        foot.addWidget(btn_close)
+        root.addLayout(foot)
+
+        self.tabs.setCurrentIndex(initial_tab)
+        if import_path:
+            self._inspect_selected_bundle()
+        if os.environ.get("QT_QPA_PLATFORM") != "offscreen":
+            QTimer.singleShot(150, self._start_scan)
+
+    def _append(self, line: str):
+        self.log_box.appendPlainText(line)
+
+    def _browse_export_path(self):
+        p, _ = QFileDialog.getSaveFileName(self, "Save Chameleon Backup Bundle", self.ed_exp_path.text(), "Backup Bundles (*.tar.gz)")
+        if p:
+            if not p.endswith(".tar.gz"):
+                p += ".tar.gz"
+            self.ed_exp_path.setText(p)
+
+    def _browse_import_path(self):
+        p, _ = QFileDialog.getOpenFileName(self, "Open Chameleon Backup Bundle", str(Path.home()), "Backup Bundles (*.tar.gz)")
+        if p:
+            self.ed_imp_path.setText(p)
+            self._inspect_selected_bundle()
+
+    def _start_scan(self):
+        if self._worker is not None and self._worker.isRunning():
+            return
+        self.lbl_scan.setText("Scanning installed apps, Flatpaks, AppImages, PWAs, Nix & Snaps…")
+        w = _MigrationWorker("scan")
+        w.done_scan.connect(self._on_scan_done)
+        self._worker = w
+        w.start()
+
+    def _on_scan_done(self, inv: dict):
+        self._inventory = inv
+        fp_n = len(inv.get("flatpaks", []))
+        fp_mb = sum(x.get("data_bytes", 0) for x in inv.get("flatpaks", [])) / (1024 * 1024)
+        ai_n = len(inv.get("appimages", []))
+        ai_mb = sum(x.get("size_bytes", 0) for x in inv.get("appimages", [])) / (1024 * 1024)
+        pwa_n = len(inv.get("pwas", []))
+        pwa_mb = sum(x.get("profile_bytes", 0) for x in inv.get("pwas", [])) / (1024 * 1024)
+        nix_n = len(inv.get("nix_packages", []))
+        snap_n = len(inv.get("snaps", []))
+        nat_n = len(inv.get("native_packages", []))
+        com_n = len(inv.get("community_packages", []))
+        cfg_n = len(inv.get("app_configs", []))
+        cfg_mb = sum(x.get("size_bytes", 0) for x in inv.get("app_configs", [])) / (1024 * 1024)
+
+        self.lbl_scan.setText(
+            f"Detected on {inv.get('source_host')} ({inv.get('source_distro')} · {inv.get('source_arch')}): "
+            f"{fp_n} Flatpaks, {ai_n} AppImages, {pwa_n} PWAs, {nix_n} Nix, {snap_n} Snaps, {nat_n + com_n} Native/Community."
+        )
+        self.chk_exp_fp.setText(f"Flatpaks & remotes ({fp_n})")
+        self.chk_exp_fp_data.setText(f"Include Flatpak app data (~/.var/app · ~{fp_mb:.1f} MiB, caches excluded)")
+        self.chk_exp_ai.setText(f"Tracked AppImages & GitHub update URLs ({ai_n})")
+        self.chk_exp_ai_bin.setText(f"Bundle .AppImage binary files (~{ai_mb:.1f} MiB)")
+        self.chk_exp_pwa.setText(f"Chameleon Web Apps / PWAs ({pwa_n})")
+        self.chk_exp_pwa_prof.setText(f"Include isolated PWA profiles (~{pwa_mb:.1f} MiB)")
+        self.chk_exp_nix.setText(f"Nix packages ({nix_n}) & 3rd-party Nix sources ({len(inv.get('nix_sources', []))})")
+        self.chk_exp_snap.setText(f"Snap packages ({snap_n})")
+        self.chk_exp_native.setText(f"Native ({nat_n}) & Community ({com_n}) packages (hardware drivers auto-excluded)")
+        self.chk_exp_cfgs.setText(f"Include ~/.config/<app> user configs ({cfg_n} dirs · ~{cfg_mb:.1f} MiB)")
+
+    def _start_export(self):
+        if self._worker is not None and self._worker.isRunning():
+            return
+        out_p = Path(self.ed_exp_path.text().strip() or str(Path.home() / "chameleon-backup.tar.gz")).expanduser()
+        opts = BackupOptions(
+            include_flatpaks=self.chk_exp_fp.isChecked(),
+            include_flatpak_data=self.chk_exp_fp_data.isChecked(),
+            include_appimages=self.chk_exp_ai.isChecked(),
+            include_appimage_binaries=self.chk_exp_ai_bin.isChecked(),
+            include_pwas=self.chk_exp_pwa.isChecked(),
+            include_pwa_profiles=self.chk_exp_pwa_prof.isChecked(),
+            include_nix=self.chk_exp_nix.isChecked(),
+            include_snaps=self.chk_exp_snap.isChecked(),
+            include_native=self.chk_exp_native.isChecked(),
+            include_app_configs=self.chk_exp_cfgs.isChecked(),
+            include_chameleon_settings=self.chk_exp_cham.isChecked(),
+        )
+        self.btn_run_export.setEnabled(False)
+        self.prog.setValue(5)
+        self._append(f"[*] Exporting migration bundle to {out_p}…")
+        w = _MigrationWorker("export", output_path=out_p, inventory=self._inventory, options=opts)
+        w.log_line.connect(self._append)
+        w.progress.connect(self.prog.setValue)
+        w.done_export.connect(self._on_export_done)
+        self._worker = w
+        w.start()
+
+    def _on_export_done(self, ok: bool, msg: str, _meta: dict):
+        self.btn_run_export.setEnabled(True)
+        if ok:
+            QMessageBox.information(self, "Backup Bundle Created", f"{msg}\n\nCopy this bundle to your new computer and open Chameleon → Backup & Migrate → Import / Restore.")
+        else:
+            QMessageBox.warning(self, "Backup Failed", msg)
+
+    def _inspect_selected_bundle(self):
+        p = Path(self.ed_imp_path.text().strip()).expanduser()
+        ok, msg, info = inspect_migration_bundle(p)
+        if not ok:
+            self._bundle_info = None
+            self.lbl_bundle_summary.setText(f"⚠ {msg}")
+            self.lbl_bundle_warnings.hide()
+            return
+        self._bundle_info = info
+        m = info["manifest"]
+        self.lbl_bundle_summary.setText(
+            f"✓ Source: {m.get('source_host')} · {m.get('source_distro')} ({m.get('source_arch')}) · {m.get('created_at')}\n"
+            f"Contains: {len(m.get('flatpaks', []))} Flatpaks, {len(m.get('appimages', []))} AppImages, "
+            f"{len(m.get('pwas', []))} PWAs, {len(m.get('nix_packages', []))} Nix, "
+            f"{len(m.get('snaps', []))} Snaps, {len(m.get('native_packages', []))} Native."
+        )
+        warns = info.get("warnings") or []
+        if warns:
+            self.lbl_bundle_warnings.setText("⚠ Migration Notes:\n• " + "\n• ".join(warns))
+            self.lbl_bundle_warnings.show()
+        else:
+            self.lbl_bundle_warnings.hide()
+
+    def _start_import(self, dry_run: bool = False):
+        if self._worker is not None and self._worker.isRunning():
+            return
+        p = Path(self.ed_imp_path.text().strip()).expanduser()
+        if not p.is_file():
+            QMessageBox.warning(self, "Select Bundle", "Please select a valid chameleon-backup-*.tar.gz file first.")
+            return
+        opts = ImportOptions(
+            restore_flatpaks=self.chk_imp_fp.isChecked(),
+            restore_flatpak_data=self.chk_imp_fp_data.isChecked(),
+            restore_appimages=self.chk_imp_ai.isChecked(),
+            restore_pwas=self.chk_imp_pwa.isChecked(),
+            restore_pwa_profiles=self.chk_imp_pwa_prof.isChecked(),
+            restore_nix=self.chk_imp_nix.isChecked(),
+            restore_snaps=self.chk_imp_snap.isChecked(),
+            restore_native=self.chk_imp_native.isChecked(),
+            restore_app_configs=self.chk_imp_cfgs.isChecked(),
+            restore_chameleon_settings=self.chk_imp_cham.isChecked(),
+            dry_run=dry_run,
+        )
+        self.btn_run_import.setEnabled(False)
+        self.btn_dry_import.setEnabled(False)
+        self.prog.setValue(5)
+        self._append(f"[*] {'Verifying (dry-run)' if dry_run else 'Importing'} bundle: {p}…")
+        w = _MigrationWorker("import", bundle_path=p, options=opts)
+        w.log_line.connect(self._append)
+        w.progress.connect(self.prog.setValue)
+        w.done_import.connect(self._on_import_done)
+        self._worker = w
+        w.start()
+
+    def _on_import_done(self, report):
+        self.btn_run_import.setEnabled(True)
+        self.btn_dry_import.setEnabled(True)
+        extra = ""
+        if report.unmapped_native:
+            extra += f"\n\nUnmapped cross-distro native packages ({len(report.unmapped_native)}): " + ", ".join(report.unmapped_native[:12])
+        if report.skipped:
+            extra += "\n\nSkipped:\n• " + "\n• ".join(report.skipped[:6])
+        if report.failed:
+            extra += "\n\nFailed:\n• " + "\n• ".join(report.failed[:6])
+        QMessageBox.information(self, "Migration Import Summary", report.summary + extra)
+
+
+# ==============================================================================
 # Main Window (macOS App Store Architecture)
 # ==============================================================================
 class ChameleonMainWindow(QMainWindow):
@@ -2699,6 +3130,14 @@ class ChameleonMainWindow(QMainWindow):
         self.btn_self_upd_sb.clicked.connect(lambda: self._check_self_update(manual=True))
         qa_grid.addWidget(self.btn_self_upd_sb, 1, 1)
 
+        btn_backup_sb = QPushButton("💾 Backup & Migrate")
+        btn_backup_sb.setToolTip(
+            "Back up Flatpaks, AppImages, PWAs, Nix, Snaps, Native packages & app data into a portable "
+            "migration bundle, or import a bundle from another computer."
+        )
+        btn_backup_sb.setStyleSheet(qa_btn_style)
+        btn_backup_sb.clicked.connect(lambda: self._open_backup_migration(initial_tab=0))
+
         if self.distro.get("is_imagineos"):
             btn_su = QPushButton("↻ Updater")
             btn_su.setToolTip("Open Chameleon's integrated System Updater (RPMs, Flatpaks, AppImages, PWAs, Nix & Snap)")
@@ -2710,17 +3149,19 @@ class ChameleonMainWindow(QMainWindow):
             self.btn_cockpit_sb.setStyleSheet(qa_btn_style)
             self.btn_cockpit_sb.clicked.connect(self._open_cockpit)
             qa_grid.addWidget(self.btn_cockpit_sb, 2, 1)
+            qa_grid.addWidget(btn_backup_sb, 3, 0, 1, 2)
+            btn_tui_sb = QPushButton("⌘ Open Chameleon-TUI (Terminal)")
+            btn_tui_sb.setToolTip("Reminder: Chameleon-TUI is also available — opens chameleon-tui in your default terminal!")
+            btn_tui_sb.setStyleSheet(qa_btn_style)
+            btn_tui_sb.clicked.connect(self._open_tui_in_terminal)
+            qa_grid.addWidget(btn_tui_sb, 4, 0, 1, 2)
+        else:
+            qa_grid.addWidget(btn_backup_sb, 2, 0, 1, 2)
             btn_tui_sb = QPushButton("⌘ Open Chameleon-TUI (Terminal)")
             btn_tui_sb.setToolTip("Reminder: Chameleon-TUI is also available — opens chameleon-tui in your default terminal!")
             btn_tui_sb.setStyleSheet(qa_btn_style)
             btn_tui_sb.clicked.connect(self._open_tui_in_terminal)
             qa_grid.addWidget(btn_tui_sb, 3, 0, 1, 2)
-        else:
-            btn_tui_sb = QPushButton("⌘ Open Chameleon-TUI (Terminal)")
-            btn_tui_sb.setToolTip("Reminder: Chameleon-TUI is also available — opens chameleon-tui in your default terminal!")
-            btn_tui_sb.setStyleSheet(qa_btn_style)
-            btn_tui_sb.clicked.connect(self._open_tui_in_terminal)
-            qa_grid.addWidget(btn_tui_sb, 2, 0, 1, 2)
         scl.addLayout(qa_grid)
         slay.addWidget(sys_card)
         self._last_grid_cols = self._grid_columns()
@@ -4695,6 +5136,10 @@ class ChameleonMainWindow(QMainWindow):
             self.cfg["pwa_default_backend"] = self._pwa_backends[self.pwa_backend_combo.currentIndex()]
         save_config(self.cfg)
 
+    def _open_backup_migration(self, initial_tab: int = 0, import_path: str = ""):
+        dlg = BackupMigrationDialog(initial_tab=initial_tab, import_path=import_path, parent=self)
+        dlg.exec()
+
     def _open_cockpit(self):
         ok, msg = launch_imagineos_cockpit()
         self._set_status(msg)
@@ -5538,6 +5983,13 @@ class ChameleonMainWindow(QMainWindow):
         elif "--settings" in args:
             self._open_nav("settings")
 
+        if "--backup" in args:
+            QTimer.singleShot(250, lambda: self._open_backup_migration(initial_tab=0))
+        elif "--import" in args:
+            idx = args.index("--import")
+            bp = args[idx + 1] if idx + 1 < len(args) else ""
+            QTimer.singleShot(250, lambda p=bp: self._open_backup_migration(initial_tab=1, import_path=p))
+
         if "--auto-update" in args:
             QTimer.singleShot(300, self._prompt_update_all)
         elif "--self-update" in args:
@@ -6285,6 +6737,12 @@ def main(argv: list[str] | None = None) -> int:
         app.aboutToQuit.connect(instance_guard.release)
     if "--auto-update" in args:
         QTimer.singleShot(800, win._prompt_update_all)
+    if "--backup" in args:
+        QTimer.singleShot(400, lambda: win._open_backup_migration(initial_tab=0))
+    elif "--import" in args:
+        idx = args.index("--import")
+        bp = args[idx + 1] if idx + 1 < len(args) else ""
+        QTimer.singleShot(400, lambda p=bp: win._open_backup_migration(initial_tab=1, import_path=p))
     if "--search" in args:
         idx = args.index("--search")
         if idx + 1 < len(args):

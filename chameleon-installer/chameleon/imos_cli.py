@@ -35,6 +35,14 @@ from .backends import (
     list_installed_native,
     unified_search,
 )
+from .backup_migration import (
+    MIGRATION_CAVEATS,
+    BackupOptions,
+    ImportOptions,
+    export_migration_bundle,
+    import_migration_bundle,
+    inspect_migration_bundle,
+)
 from .default_manager import (
     get_default_manager_status,
     launch_tray_daemon,
@@ -107,6 +115,11 @@ def _print_help() -> None:
     print(f"  {CYAN}imos setup-nix [--native|--official|--single]{RESET}     Install Nix package manager on any distro")
     print(f"  {CYAN}imos setup-snap [--desktop|--custom-url <url>|--sideload]{RESET}  Set up snapd or 3rd-party Snap backend")
     print(f"  {CYAN}imos hide-snaps | imos show-snaps{RESET}     Completely hide or restore Snap visibility")
+    print(f"  {CYAN}imos backup [out.tar.gz] [--no-binaries] [--include-configs]{RESET}")
+    print("      Export Flatpaks, AppImages, PWAs, Nix, Snaps, Native apps & data for cross-PC migration")
+    print(f"  {CYAN}imos import <bundle.tar.gz> [--dry-run] [--no-native]{RESET}")
+    print("      Verify & import a Chameleon migration bundle onto this computer")
+    print(f"  {CYAN}imos inspect-backup <bundle.tar.gz>{RESET}   Inspect bundle inventory & migration caveats")
     print(f"  {CYAN}imos self-update [--force]{RESET}            Update Chameleon Installer, TUI & imos CLI")
 
 
@@ -302,6 +315,59 @@ def main(argv: list[str] | None = None) -> int:
         for adv in audit.installed_advisories[:20]:
             print(f"  [{adv.severity} {adv.max_cvss:.1f}] {adv.display_name} ({adv.source_type}): {', '.join(adv.cve_ids[:2])} — {adv.summary}")
         return 0
+    if cmd == "backup":
+        import platform as _plat
+        import time as _tm
+        from pathlib import Path as _Path
+
+        pos = [a for a in rest if not a.startswith("-")]
+        out_p = _Path(pos[0]).expanduser() if pos else (_Path.home() / f"chameleon-backup-{(_plat.node() or 'linux').split('.')[0]}-{_tm.strftime('%Y%m%d')}.tar.gz")
+        opts = BackupOptions(
+            include_appimage_binaries=("--no-binaries" not in rest),
+            include_app_configs=("--include-configs" in rest),
+        )
+        ok, msg, _ = export_migration_bundle(out_p, options=opts, log_cb=print)
+        print(f"{GREEN if ok else RED}[{'+' if ok else '!'}] {msg}{RESET}")
+        if ok:
+            print(f"\n{YELLOW}Migration Caveats to Keep in Mind:{RESET}")
+            for title, desc in MIGRATION_CAVEATS[:4]:
+                print(f"  • {title}: {desc}")
+        return 0 if ok else 1
+    if cmd == "inspect-backup":
+        from pathlib import Path as _Path
+
+        if not rest:
+            print(f"{RED}[!] Usage: imos inspect-backup <bundle.tar.gz>{RESET}", file=sys.stderr)
+            return 2
+        ok, msg, info = inspect_migration_bundle(_Path(rest[0]).expanduser())
+        if not ok:
+            print(f"{RED}[!] {msg}{RESET}", file=sys.stderr)
+            return 1
+        m = info["manifest"]
+        print(f"{PURPLE}=== Chameleon Backup Bundle ==={RESET}")
+        print(f"  Source   : {m.get('source_host')} — {m.get('source_distro')} ({m.get('source_family')} / {m.get('source_arch')})")
+        print(f"  Created  : {m.get('created_at')}")
+        print(f"  Contents : {len(m.get('flatpaks', []))} Flatpaks · {len(m.get('appimages', []))} AppImages · {len(m.get('pwas', []))} PWAs · {len(m.get('nix_packages', []))} Nix · {len(m.get('snaps', []))} Snaps · {len(m.get('native_packages', []))} Native")
+        for w in info.get("warnings", []):
+            print(f"  {YELLOW}⚠ {w}{RESET}")
+        return 0
+    if cmd == "import":
+        from pathlib import Path as _Path
+
+        pos = [a for a in rest if not a.startswith("-")]
+        if not pos:
+            print(f"{RED}[!] Usage: imos import <bundle.tar.gz> [--dry-run] [--no-native]{RESET}", file=sys.stderr)
+            return 2
+        opts = ImportOptions(
+            restore_native=("--no-native" not in rest),
+            restore_app_configs=("--include-configs" in rest),
+            dry_run=("--dry-run" in rest),
+        )
+        rep = import_migration_bundle(_Path(pos[0]).expanduser(), options=opts, log_cb=print)
+        print(f"{GREEN if rep.ok else RED}[{'+' if rep.ok else '!'}] {rep.summary}{RESET}")
+        for n in rep.notes:
+            print(f"  {YELLOW}⚠ {n}{RESET}")
+        return 0 if rep.ok else 1
     if cmd == "label-shortcuts":
         if "--restore" in rest:
             res = restore_shortcut_labels(log_cb=print)

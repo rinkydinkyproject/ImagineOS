@@ -745,6 +745,55 @@ def main(argv: list[str] | None = None) -> int:
         else:
             print("\nDry-run preview only. Re-run with '--label-shortcuts --apply' to relabel with your permission (or '--restore' to undo).")
         return 0
+    if "--backup" in args:
+        import platform as _plat
+        import time as _tm
+        from .backup_migration import BackupOptions, export_migration_bundle
+
+        idx = args.index("--backup")
+        out_arg = args[idx + 1] if (idx + 1 < len(args) and not args[idx + 1].startswith("-")) else ""
+        out_p = Path(out_arg).expanduser() if out_arg else (Path.home() / f"chameleon-backup-{(_plat.node() or 'linux').split('.')[0]}-{_tm.strftime('%Y%m%d')}.tar.gz")
+        opts = BackupOptions(
+            include_appimage_binaries=("--no-binaries" not in args),
+            include_app_configs=("--include-configs" in args),
+        )
+        ok, msg, _ = export_migration_bundle(out_p, options=opts, log_cb=print)
+        print(f"[{'+' if ok else '!'}] {msg}")
+        return 0 if ok else 1
+    if "--inspect-backup" in args:
+        from .backup_migration import inspect_migration_bundle
+
+        idx = args.index("--inspect-backup")
+        bp = args[idx + 1] if idx + 1 < len(args) else ""
+        if not bp:
+            print("Usage: chameleon-tui --inspect-backup <bundle.tar.gz>")
+            return 2
+        ok, msg, info = inspect_migration_bundle(Path(bp).expanduser())
+        if not ok:
+            print(f"[!] {msg}")
+            return 1
+        m = info["manifest"]
+        print(f"Source: {m.get('source_host')} ({m.get('source_distro')} / {m.get('source_arch')})")
+        print(f"Apps  : {len(m.get('flatpaks', []))} Flatpaks, {len(m.get('appimages', []))} AppImages, {len(m.get('pwas', []))} PWAs, {len(m.get('nix_packages', []))} Nix, {len(m.get('snaps', []))} Snaps, {len(m.get('native_packages', []))} Native")
+        for w in info.get("warnings", []):
+            print(f"  ⚠ {w}")
+        return 0
+    if "--import" in args:
+        from .backup_migration import ImportOptions, import_migration_bundle
+
+        idx = args.index("--import")
+        bp = args[idx + 1] if idx + 1 < len(args) else ""
+        if not bp:
+            print("Usage: chameleon-tui --import <bundle.tar.gz> [--dry-run] [--no-native]")
+            return 2
+        opts = ImportOptions(
+            restore_native=("--no-native" not in args),
+            restore_app_configs=("--include-configs" in args),
+            dry_run=("--dry-run" in args),
+        )
+        rep = import_migration_bundle(Path(bp).expanduser(), options=opts, log_cb=print)
+        print(f"[{'+' if rep.ok else '!'}] {rep.summary}")
+        return 0 if rep.ok else 1
     if "--check-self-update" in args:
         info = check_chameleon_self_update(force=True)
         if info.error:

@@ -1844,6 +1844,148 @@ class TestChameleonUIHeadless(unittest.TestCase):
         self.assertEqual(s2.get_secret_for_stdin(), "super-secret-session-pass")
         s2.lock()
 
+    def test_cross_machine_backup_migration_and_import(self):
+        from chameleon.backup_migration import (
+            MIGRATION_CAVEATS,
+            BackupOptions,
+            ImportOptions,
+            export_migration_bundle,
+            import_migration_bundle,
+            inspect_migration_bundle,
+            is_hardware_or_base_pkg,
+            map_native_package_for_target,
+            verify_bundle_checksums,
+        )
+
+        # 1. Hardware driver exclusion & cross-distro package mapping
+        self.assertTrue(is_hardware_or_base_pkg("nvidia-driver-G06"))
+        self.assertTrue(is_hardware_or_base_pkg("kernel-default"))
+        self.assertTrue(is_hardware_or_base_pkg("broadcom-wl-kmp-default"))
+        self.assertTrue(is_hardware_or_base_pkg("libssl3"))
+        self.assertFalse(is_hardware_or_base_pkg("blender"))
+        self.assertFalse(is_hardware_or_base_pkg("fastfetch"))
+
+        self.assertEqual(map_native_package_for_target("MozillaFirefox", "opensuse", "arch"), "firefox")
+        self.assertEqual(map_native_package_for_target("fd-find", "debian", "opensuse"), "fd")
+        self.assertEqual(map_native_package_for_target("libreoffice-fresh", "arch", "fedora"), "libreoffice")
+        self.assertGreaterEqual(len(MIGRATION_CAVEATS), 6)
+
+        # 2. Full round-trip export -> inspect -> SHA-256 verify -> safe non-destructive import
+        with tempfile.TemporaryDirectory() as tmp:
+            troot = Path(tmp)
+            src_home = troot / "src_home"
+            src_cfg = troot / "src_chameleon_cfg"
+            src_cfg.mkdir(parents=True)
+            (src_cfg / "config.json").write_text('{"theme_mode": "imagineos_purple"}\n', encoding="utf-8")
+
+            # Fake Flatpak data (including a Cache dir that MUST be excluded)
+            fp_data = src_home / ".var" / "app" / "org.mozilla.firefox" / "config"
+            fp_data.mkdir(parents=True)
+            (fp_data / "prefs.js").write_text("user_pref('test', true);\n", encoding="utf-8")
+            fp_cache = src_home / ".var" / "app" / "org.mozilla.firefox" / "Cache"
+            fp_cache.mkdir(parents=True)
+            (fp_cache / "junk.bin").write_bytes(b"0" * 1024)
+
+            # Fake AppImage binary
+            ai_file = src_home / "Applications" / "Obsidian.AppImage"
+            ai_file.parent.mkdir(parents=True)
+            ai_file.write_bytes(b"ELF-FAKE-APPIMAGE")
+
+            # Fake PWA profile
+            pwa_prof = src_home / ".local" / "share" / "chameleon-installer" / "pwas" / "profiles" / "helium" / "photopea"
+            pwa_prof.mkdir(parents=True)
+            (pwa_prof / "Preferences").write_text('{"theme":"dark"}', encoding="utf-8")
+
+            # Fake ~/.config/myapp
+            app_cfg = src_home / ".config" / "myapp"
+            app_cfg.mkdir(parents=True)
+            (app_cfg / "settings.ini").write_text("color=purple\n", encoding="utf-8")
+
+            inv = {
+                "source_host": "imagineos-23bc",
+                "source_distro": "ImagineOS Rolling",
+                "source_family": "opensuse",
+                "source_arch": "aarch64",  # Simulate cross-arch inspection warning on x86_64
+                "source_immutable": False,
+                "flatpak_remotes": [{"name": "flathub", "url": "https://flathub.org/repo/flathub.flatpakrepo", "scope": "user"}],
+                "flatpaks": [{"id": "org.mozilla.firefox", "name": "Firefox", "remote": "flathub", "scope": "user", "data_bytes": 32}],
+                "appimages": [{"name": "Obsidian", "path": str(ai_file), "filename": "Obsidian.AppImage", "repo": "obsidianmd/obsidian-releases", "size_bytes": 17}],
+                "pwas": [{"slug": "photopea", "name": "Photopea", "url": "https://www.photopea.com/", "backend": "helium", "category": "create", "profile_dir": str(pwa_prof), "profile_bytes": 16}],
+                "nix_sources": ["nur"],
+                "nix_packages": [{"name": "ripgrep", "install_ref": "nixpkgs#ripgrep"}],
+                "snaps": [{"name": "spotify", "classic": False}],
+                "native_packages": ["blender", "fastfetch"],
+                "community_packages": [],
+                "app_configs": [{"name": "myapp", "path": str(app_cfg), "size_bytes": 13}],
+            }
+
+            bundle = troot / "out" / "chameleon-backup-test.tar.gz"
+            ok_e, _, meta_e = export_migration_bundle(
+                bundle,
+                inventory=inv,
+                options=BackupOptions(include_app_configs=True),
+                home_dir=src_home,
+                config_dir=src_cfg,
+            )
+            self.assertTrue(ok_e)
+            self.assertTrue(bundle.is_file())
+            self.assertEqual(meta_e["bundled"]["appimage_binaries"], 1)
+            self.assertEqual(meta_e["bundled"]["flatpak_data_files"], 1)  # Cache/ excluded!
+
+            ok_i, _, info_i = inspect_migration_bundle(bundle)
+            self.assertTrue(ok_i)
+            self.assertTrue(info_i["has_checksums"])
+            self.assertTrue(info_i["has_appimage_binaries"])
+            self.assertTrue(info_i["has_pwa_profiles"])
+            self.assertTrue(info_i["has_app_configs"])
+            self.assertTrue(any("architecture differs" in w.lower() for w in info_i["warnings"]))
+
+            ok_cs, _ = verify_bundle_checksums(bundle)
+            self.assertTrue(ok_cs)
+
+            # Dry-run import verifies cleanly without mutating target
+            rep_dry = import_migration_bundle(bundle, options=ImportOptions(dry_run=True))
+            self.assertTrue(rep_dry.ok)
+            self.assertIn("Dry-run verified", rep_dry.summary)
+
+            # Safe non-destructive config + settings import on target home (backs up pre-existing file!)
+            dst_home = troot / "dst_home"
+            dst_cfg = troot / "dst_chameleon_cfg"
+            existing_app_cfg = dst_home / ".config" / "myapp"
+            existing_app_cfg.mkdir(parents=True)
+            (existing_app_cfg / "settings.ini").write_text("color=old\n", encoding="utf-8")
+
+            rep_cfg = import_migration_bundle(
+                bundle,
+                options=ImportOptions(
+                    restore_flatpaks=False,
+                    restore_appimages=False,
+                    restore_pwas=False,
+                    restore_nix=False,
+                    restore_snaps=False,
+                    restore_native=False,
+                    restore_app_configs=True,
+                    restore_chameleon_settings=True,
+                ),
+                home_dir=dst_home,
+                config_dir=dst_cfg,
+            )
+            self.assertTrue(rep_cfg.ok)
+            self.assertEqual(rep_cfg.installed["app_configs"], 1)
+            self.assertEqual((existing_app_cfg / "settings.ini").read_text(encoding="utf-8"), "color=purple\n")
+            self.assertTrue((dst_home / ".config" / "myapp.pre-chameleon-import.bak" / "settings.ini").is_file())
+            self.assertTrue((dst_cfg / "config.json").is_file())
+
+        # 3. Headless Qt6 BackupMigrationDialog renders all 3 tabs cleanly
+        os.environ["QT_QPA_PLATFORM"] = "offscreen"
+        from PyQt6.QtWidgets import QApplication
+        from chameleon.ui import BackupMigrationDialog
+
+        _app = QApplication.instance() or QApplication([])
+        bdlg = BackupMigrationDialog()
+        self.assertEqual(bdlg.tabs.count(), 3)
+        bdlg.close()
+
 
 if __name__ == "__main__":
     unittest.main()
