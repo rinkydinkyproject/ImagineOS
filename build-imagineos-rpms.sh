@@ -100,8 +100,9 @@ SPEC_EOF
 echo "[*] Building ImagineOS RPM packages (${RPM_VER})..."
 
 build_pkg "imagineos-updater" \
-    "ImagineOS Qt6 System Updater with Myrlyn-style repo refresh and conflict resolver" \
-    "Requires: python313-PyQt6, pkexec, polkit, zypper" \
+    "ImagineOS Chameleon System Updater & Taskbar Update Notifier" \
+    "Requires: python313-PyQt6, pkexec, polkit, zypper
+Recommends: imagineos-chameleon" \
     "" "" \
     "usr/bin/imagineos-updater" \
     "usr/bin/imagineos-update-notifier" \
@@ -109,6 +110,7 @@ build_pkg "imagineos-updater" \
     "usr/sbin/imagineos-apply-updates.sh" \
     "usr/share/applications/imagineos-updater.desktop" \
     "etc/xdg/autostart/imagineos-update-notifier.desktop" \
+    "etc/xdg/autostart/chameleon-tray.desktop" \
     "usr/share/polkit-1/actions/org.imagineos.updater.policy" \
     "usr/share/polkit-1/rules.d/49-imagineos-updater.rules"
 
@@ -288,6 +290,12 @@ fi
     "usr/share/konsole/ImagineOS.colorscheme" \
     "usr/share/konsole/ImagineOS.profile" \
     "etc/profile.d/imagineos-prompt.sh" \
+    "etc/profile.d/imagineos-fastfetch.sh" \
+    "etc/fastfetch/imagineos-logo.txt" \
+    "etc/fastfetch/config.jsonc" \
+    "etc/skel/.bashrc" \
+    "etc/skel/.zshrc" \
+    "etc/skel/.config/fish/config.fish" \
     "etc/motd.d/10-imagineos-opi.motd" \
     "etc/skel/.config/gtk-3.0" \
     "etc/skel/.config/gtk-4.0"

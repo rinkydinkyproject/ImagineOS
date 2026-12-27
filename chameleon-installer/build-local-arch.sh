@@ -8,7 +8,7 @@ set -euo pipefail
 
 APP_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 DIST_DIR="${APP_DIR}/dist"
-PKG_VER="0.9.4.20261226"
+PKG_VER="0.9.5.20261226"
 
 if ! command -v makepkg >/dev/null 2>&1; then
     echo "[!] makepkg not found — run this script on an Arch/CachyOS machine." >&2
@@ -48,6 +48,8 @@ package() {
     install -Dm 0755 "${WORK}/bin/chameleon-installer" "\${pkgdir}/usr/bin/chameleon-installer"
     install -Dm 0755 "${WORK}/bin/chameleon-tui" "\${pkgdir}/usr/bin/chameleon-tui"
     install -Dm 0755 "${WORK}/bin/chameleon-tray" "\${pkgdir}/usr/bin/chameleon-tray"
+    install -Dm 0755 "${WORK}/bin/imos-chameleon" "\${pkgdir}/usr/bin/imos-chameleon"
+    ln -sf /usr/bin/imos-chameleon "\${pkgdir}/usr/bin/imos"
     install -Dm 0755 "${WORK}/bin/chameleon-askpass" "\${pkgdir}/usr/bin/chameleon-askpass"
     install -Dm 0755 "${WORK}/bin/chameleon-pkg-helper" "\${pkgdir}/usr/lib/chameleon-installer/chameleon-pkg-helper"
 

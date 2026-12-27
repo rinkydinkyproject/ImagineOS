@@ -2586,10 +2586,22 @@ class ChameleonMainWindow(QMainWindow):
         qa_grid.addWidget(self.btn_self_upd_sb, 1, 1)
 
         if self.distro.get("is_imagineos"):
-            btn_su = QPushButton("System Updater")
+            btn_su = QPushButton("↻ System Updater")
+            btn_su.setToolTip("Open Chameleon's integrated System Updater (RPMs, Flatpaks, AppImages, Nix & Snap)")
             btn_su.setStyleSheet(qa_btn_style)
             btn_su.clicked.connect(self._launch_system_updater)
-            qa_grid.addWidget(btn_su, 2, 0, 1, 2)
+            qa_grid.addWidget(btn_su, 2, 0)
+            btn_tui_sb = QPushButton("⌘ Open TUI")
+            btn_tui_sb.setToolTip("Reminder: Chameleon-TUI is also available — opens chameleon-tui in your default terminal!")
+            btn_tui_sb.setStyleSheet(qa_btn_style)
+            btn_tui_sb.clicked.connect(self._open_tui_in_terminal)
+            qa_grid.addWidget(btn_tui_sb, 2, 1)
+        else:
+            btn_tui_sb = QPushButton("⌘ Open Chameleon-TUI (Terminal)")
+            btn_tui_sb.setToolTip("Reminder: Chameleon-TUI is also available — opens chameleon-tui in your default terminal!")
+            btn_tui_sb.setStyleSheet(qa_btn_style)
+            btn_tui_sb.clicked.connect(self._open_tui_in_terminal)
+            qa_grid.addWidget(btn_tui_sb, 2, 0, 1, 2)
         scl.addLayout(qa_grid)
         slay.addWidget(sys_card)
         self._last_grid_cols = self._grid_columns()
@@ -2691,8 +2703,8 @@ class ChameleonMainWindow(QMainWindow):
 
         self.btn_auth_lock = QPushButton("🔓 Session Unlocked · Lock")
         self.btn_auth_lock.setToolTip(
-            "Your single administrator password is active across System, AUR, Flatpak & Repo operations.\n"
-            "Click to lock immediately (also locks automatically after 20 min idle or on exit)."
+            "Your single administrator password is active across System, AUR, Flatpak, Snap & Repo operations.\n"
+            "Click to lock immediately (also locks automatically after 15 min AFK or on exit)."
         )
         self.btn_auth_lock.setStyleSheet(
             "QPushButton { background: #14362a; border: 1px solid #10b981; color: #a7f3d0; "
@@ -3569,8 +3581,28 @@ class ChameleonMainWindow(QMainWindow):
             self._start_icon_fetch(img_urls, screenshot_urls=shot_url_set)
 
     # ------------------------------------------------------------------
-    # Page 3: Unified Updates
+    # Page 3: Unified Integrated System Updater
     # ------------------------------------------------------------------
+    @staticmethod
+    def _detect_pkg_manager_lock() -> str:
+        """Inspect standard Linux package manager lock files for live lock visibility."""
+        for lock_p, label in (
+            (Path("/run/zypp.pid"), "zypper / transactional-update"),
+            (Path("/var/lib/pacman/db.lck"), "pacman"),
+            (Path("/var/lib/dpkg/lock-frontend"), "apt / dpkg"),
+            (Path("/var/cache/dnf/metadata_lock.pid"), "dnf"),
+        ):
+            try:
+                if lock_p.is_file():
+                    pid_txt = lock_p.read_text(encoding="utf-8", errors="ignore").strip()
+                    if pid_txt.isdigit() and Path(f"/proc/{pid_txt}").is_dir():
+                        return f"⚠ Package manager busy: {label} (PID {pid_txt})"
+                    if lock_p.name == "db.lck":
+                        return f"⚠ Pacman lock file present ({lock_p})"
+            except OSError:
+                continue
+        return "✓ Package manager ready"
+
     def _build_updates_page(self) -> QWidget:
         page = QWidget()
         lay = QVBoxLayout(page)
@@ -3580,14 +3612,53 @@ class ChameleonMainWindow(QMainWindow):
         self._page_layouts.append(lay)
 
         hdr_txt = (
-            f"Updates — {self.distro['pretty_name']} (Pacman + {self.distro['aur_helper']}), Flatpaks & AppImages"
+            f"System Updater — {self.distro['pretty_name']} (Pacman + {self.distro['aur_helper']}), Flatpaks & AppImages"
             if self.is_arch
-            else f"Updates — {self.distro['pretty_name']} ({self.distro['native_label']}), Flatpaks & AppImages"
+            else f"System Updater — {self.distro['pretty_name']} ({self.distro['native_label']}), Flatpaks & AppImages"
         )
         hdr = QLabel(hdr_txt)
         hdr.setWordWrap(True)
         hdr.setStyleSheet(f"font-size: {_sp(14.0, sc)}; font-weight: 800; color: #f5f3ff;")
         lay.addWidget(hdr)
+
+        # Integrated System Updater Health & Default-Updater Card (replaces standalone ImagineOS Updater!)
+        self.sys_upd_card = QFrame()
+        self.sys_upd_card.setObjectName("DetailCard")
+        su_lay = QHBoxLayout(self.sys_upd_card)
+        su_lay.setContentsMargins(_px(14, sc, lo=9), _px(10, sc, lo=7), _px(14, sc, lo=9), _px(10, sc, lo=7))
+        su_lay.setSpacing(_px(10, sc, lo=6))
+
+        mode_badge = (
+            "Atomic Btrfs Snapshot Mode (reboot to apply)"
+            if self.distro.get("immutable")
+            else f"{self.distro['native_label']} Unified Mode"
+        )
+        lock_msg = self._detect_pkg_manager_lock()
+        su_col = QVBoxLayout()
+        su_col.setSpacing(2)
+        self.sys_upd_mode_lbl = QLabel(f"Unified System Updater · {mode_badge}")
+        self.sys_upd_mode_lbl.setStyleSheet(f"color: #e9d5ff; font-size: {_sp(9.4, sc)}; font-weight: 700; border: none; background: transparent;")
+        su_col.addWidget(self.sys_upd_mode_lbl)
+        self.sys_upd_lock_lbl = QLabel(f"{lock_msg}  ·  Tip: prefer the terminal? Launch Chameleon-TUI anytime.")
+        self.sys_upd_lock_lbl.setWordWrap(True)
+        self.sys_upd_lock_lbl.setStyleSheet(f"color: #a7f3d0; font-size: {_sp(8.2, sc)}; border: none; background: transparent;")
+        su_col.addWidget(self.sys_upd_lock_lbl)
+        su_lay.addLayout(su_col, 1)
+
+        dm_st = get_default_manager_status()
+        if not self.distro.get("is_imagineos") and not (dm_st["is_default_pkgmgr"] and dm_st["native_updater_replaced"]):
+            self.btn_make_default_upd = QPushButton("★ Set as Default Updater & Pkg Manager")
+            self.btn_make_default_upd.setToolTip(
+                "Make Chameleon your default package manager & taskbar update notifier (reversibly replaces native system updater)."
+            )
+            self.btn_make_default_upd.clicked.connect(self._enable_default_updater_bundle)
+            su_lay.addWidget(self.btn_make_default_upd)
+
+        btn_open_tui_upd = QPushButton("⌘ Open Chameleon-TUI")
+        btn_open_tui_upd.setToolTip("Launch chameleon-tui in your default terminal application")
+        btn_open_tui_upd.clicked.connect(self._open_tui_in_terminal)
+        su_lay.addWidget(btn_open_tui_upd)
+        lay.addWidget(self.sys_upd_card)
 
         top = QHBoxLayout()
         top.setSpacing(_px(8, sc, lo=5))
@@ -5660,14 +5731,80 @@ class ChameleonMainWindow(QMainWindow):
         self._append_log(f"[+] {msg}")
 
     def _launch_system_updater(self):
-        if not self.is_arch:
-            upd = shutil.which("imagineos-updater") or "/usr/bin/imagineos-updater"
-            if Path(upd).is_file():
-                subprocess.Popen([upd], start_new_session=True)
-                self._set_status("Launched ImagineOS System Updater.")
-                return
+        """Open Chameleon's integrated Unified System Updater directly (default on ImagineOS & all distros)."""
         self._open_nav("updates")
+        if hasattr(self, "sys_upd_lock_lbl"):
+            self.sys_upd_lock_lbl.setText(
+                f"{self._detect_pkg_manager_lock()}  ·  Tip: prefer the terminal? Launch Chameleon-TUI anytime."
+            )
         self._check_updates()
+
+    def _enable_default_updater_bundle(self):
+        _, m1 = set_chameleon_as_default_package_manager(enable=True)
+        _, m2 = set_replace_native_updater(enable=True)
+        launch_tray_daemon()
+        self.cfg = load_config()
+        if hasattr(self, "chk_default_pkgmgr"):
+            self.chk_default_pkgmgr.blockSignals(True)
+            self.chk_default_pkgmgr.setChecked(True)
+            self.chk_default_pkgmgr.blockSignals(False)
+        if hasattr(self, "chk_tray_autostart"):
+            self.chk_tray_autostart.blockSignals(True)
+            self.chk_tray_autostart.setChecked(True)
+            self.chk_tray_autostart.blockSignals(False)
+        if hasattr(self, "chk_replace_native_upd"):
+            self.chk_replace_native_upd.blockSignals(True)
+            self.chk_replace_native_upd.setChecked(True)
+            self.chk_replace_native_upd.blockSignals(False)
+        if hasattr(self, "btn_make_default_upd"):
+            self.btn_make_default_upd.hide()
+        msg = f"{m1} {m2}"
+        self._set_status(msg)
+        self._append_log(f"[+] {msg}")
+        QMessageBox.information(self, __app_name__, f"Chameleon is now your default System Updater & Package Manager!\n\n{m1}\n{m2}")
+
+    @staticmethod
+    def _find_terminal_tui_cmd() -> list[str]:
+        tui_bin = shutil.which("chameleon-tui")
+        if not tui_bin:
+            local_tui = Path(__file__).resolve().parent.parent / "bin" / "chameleon-tui"
+            tui_bin = str(local_tui) if local_tui.is_file() else "chameleon-tui"
+        env_term = os.environ.get("TERMINAL", "").strip()
+        candidates: list[tuple[str, list[str]]] = []
+        if env_term:
+            candidates.append((env_term, [env_term, "-e", tui_bin]))
+        candidates.extend([
+            ("xdg-terminal-exec", ["xdg-terminal-exec", tui_bin]),
+            ("konsole", ["konsole", "-e", tui_bin]),
+            ("gnome-terminal", ["gnome-terminal", "--", tui_bin]),
+            ("ghostty", ["ghostty", "-e", tui_bin]),
+            ("kitty", ["kitty", tui_bin]),
+            ("alacritty", ["alacritty", "-e", tui_bin]),
+            ("xfce4-terminal", ["xfce4-terminal", "-e", tui_bin]),
+            ("foot", ["foot", tui_bin]),
+            ("tilix", ["tilix", "-e", tui_bin]),
+            ("mate-terminal", ["mate-terminal", "-e", tui_bin]),
+            ("xterm", ["xterm", "-e", tui_bin]),
+        ])
+        for binary, cmd in candidates:
+            if shutil.which(binary):
+                return cmd
+        return []
+
+    def _open_tui_in_terminal(self):
+        cmd = self._find_terminal_tui_cmd()
+        if not cmd:
+            QMessageBox.information(
+                self,
+                "Chameleon-TUI",
+                "Could not detect a default terminal emulator automatically.\n\nOpen your terminal and run:\n  chameleon-tui",
+            )
+            return
+        try:
+            subprocess.Popen(cmd, start_new_session=True)
+            self._set_status(f"Opened Chameleon-TUI in {cmd[0]}.")
+        except Exception as exc:
+            QMessageBox.warning(self, "Chameleon-TUI", f"Could not launch terminal ({exc}). Run 'chameleon-tui' in your terminal.")
 
     def _toggle_console(self):
         vis = not self.console.isVisible()
@@ -5837,6 +5974,8 @@ def main(argv: list[str] | None = None) -> int:
         initial_tab = 4
 
     win = ChameleonMainWindow(initial_tab=initial_tab)
+    if "--auto-update" in args:
+        QTimer.singleShot(800, win._prompt_update_all)
     if "--search" in args:
         idx = args.index("--search")
         if idx + 1 < len(args):

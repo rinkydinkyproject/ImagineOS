@@ -2290,9 +2290,9 @@ class ConflictResolutionDialog(QDialog):
         layout.addWidget(scroll, 1)
 
         btn_row = QHBoxLayout()
-        myrlyn_btn = QPushButton("Open in Myrlyn")
-        myrlyn_btn.clicked.connect(self._on_myrlyn)
-        btn_row.addWidget(myrlyn_btn)
+        chameleon_btn = QPushButton("Open in Chameleon")
+        chameleon_btn.clicked.connect(self._on_myrlyn)
+        btn_row.addWidget(chameleon_btn)
         btn_row.addStretch(1)
 
         cancel_btn = QPushButton("Cancel")
@@ -2808,13 +2808,9 @@ class ImagineOSUpdaterWindow(QMainWindow):
         self.details_btn.toggled.connect(self.toggle_details)
         btn_row.addWidget(self.details_btn)
 
-        self.myrlyn_btn = QPushButton("Myrlyn")
-        self.myrlyn_btn.clicked.connect(lambda _checked=False: self._launch_detached(["myrlyn-sudo"]))
-        btn_row.addWidget(self.myrlyn_btn)
-
-        self.bazaar_btn = QPushButton("Bazaar")
-        self.bazaar_btn.clicked.connect(lambda _checked=False: self._launch_detached(["/usr/bin/imagineos-bazaar"]))
-        btn_row.addWidget(self.bazaar_btn)
+        self.chameleon_btn = QPushButton("Chameleon Store")
+        self.chameleon_btn.clicked.connect(lambda _checked=False: self._launch_detached(["chameleon-installer"]))
+        btn_row.addWidget(self.chameleon_btn)
 
         btn_row.addStretch(1)
 
@@ -2949,7 +2945,7 @@ class ImagineOSUpdaterWindow(QMainWindow):
                 self.set_busy(False, "Update cancelled — resolve conflicts when ready.")
                 self.progress.setValue(0)
                 if dlg.open_myrlyn_requested:
-                    self._launch_detached(["myrlyn-sudo"])
+                    self._launch_detached(["chameleon-installer"])
                 return
         self.set_busy(True, "Authenticating and installing updates...")
         self.progress.setValue(15)
@@ -2998,6 +2994,11 @@ def _safe_excepthook(exc_type, exc_value, exc_tb):
 
 
 if __name__ == "__main__":
+    # Route ImagineOS System Updater directly into Chameleon Installer's integrated Updater UI by default
+    if "--legacy" not in sys.argv:
+        cham_bin = shutil.which("chameleon-installer") or "/usr/bin/chameleon-installer"
+        if os.path.isfile(cham_bin) and os.access(cham_bin, os.X_OK):
+            os.execv(cham_bin, [cham_bin, "--updates"])
     sys.excepthook = _safe_excepthook
     app = QApplication(sys.argv)
     win = ImagineOSUpdaterWindow()
@@ -7240,11 +7241,11 @@ chmod +x "${OVERLAY_DIR}/usr/sbin/imagineos-theme-euro-office.sh"
 cat <<'UPDATER_DESK_EOF' > "${OVERLAY_DIR}/usr/share/applications/imagineos-updater.desktop"
 [Desktop Entry]
 Type=Application
-Name=System Updater
+Name=System Updater (Chameleon)
 GenericName=Software Updates
-Comment=Check for and install ImagineOS system and Flatpak updates
-Exec=/usr/bin/imagineos-updater
-Icon=system-software-update
+Comment=Check for and install ImagineOS system, Flatpak, AppImage, Nix & Snap updates via Chameleon
+Exec=/usr/bin/chameleon-installer --updates
+Icon=chameleon-installer
 Terminal=false
 Categories=System;Settings;PackageManager;
 StartupNotify=true
@@ -7776,11 +7777,10 @@ kickoff.writeConfig("favorites", [
     "euro-office-euro-office.desktop",
     "bentopdf.desktop",
     "artcraft-launcher.desktop",
-    "myrlyn-sudo.desktop",
+    "chameleon-installer.desktop",
+    "chameleon-updater.desktop",
     "imagineos-cockpit.desktop",
-    "io.github.kolunmi.Bazaar.desktop",
     "io.github.prateekmedia.appimagepool.desktop",
-    "imagineos-updater.desktop",
     "imagineos-guide.desktop",
     "net.davidotek.pupgui2.desktop",
     "io.github.IllyaYalovyy.rttx.desktop",
@@ -7796,10 +7796,9 @@ icontasks.writeConfig("launchers", [
     "applications:helium.desktop",
     "applications:euro-office-euro-office.desktop",
     "applications:artcraft-launcher.desktop",
-    "applications:myrlyn-sudo.desktop",
-    "applications:io.github.kolunmi.Bazaar.desktop",
+    "applications:chameleon-installer.desktop",
+    "applications:chameleon-updater.desktop",
     "applications:io.github.prateekmedia.appimagepool.desktop",
-    "applications:imagineos-updater.desktop",
     "applications:systemsettings.desktop"
 ]);
 
@@ -10421,8 +10420,11 @@ case "$CMD" in
 
     search|se)
         if [[ $# -eq 0 ]]; then
-            echo -e "${RED}[!] Usage: imos search <query>${RESET}" >&2
+            echo -e "${RED}[!] Usage: imos search <query> [--source all|native|flatpak|appimage|nix|snap|community]${RESET}" >&2
             exit 2
+        fi
+        if [[ -x /usr/bin/imos-chameleon ]]; then
+            exec /usr/bin/imos-chameleon search "$@"
         fi
         echo -e "${PURPLE}=== RPM Packages ===${RESET}"
         zypper se "$@" || true
@@ -10444,7 +10446,7 @@ case "$CMD" in
 
     status)
         if command -v fastfetch >/dev/null 2>&1; then
-            fastfetch --logo-color-1 magenta --logo-color-2 blue 2>/dev/null || fastfetch
+            fastfetch 2>/dev/null || fastfetch --logo-color-1 cyan --logo-color-2 magenta --logo-color-3 yellow
             echo ""
         else
             PRETTY_OS="$(grep -E '^PRETTY_NAME=' /etc/os-release 2>/dev/null | head -n 1 | cut -d= -f2- | tr -d '"')"
@@ -10643,7 +10645,26 @@ PYCL_CLI
         ;;
 
     updater)
+        if [[ -x /usr/bin/chameleon-installer ]]; then
+            exec /usr/bin/chameleon-installer --updates "$@"
+        fi
         exec /usr/bin/imagineos-updater "$@"
+        ;;
+
+    tui)
+        if [[ -x /usr/bin/chameleon-tui ]]; then
+            exec /usr/bin/chameleon-tui "$@"
+        fi
+        echo -e "${YELLOW}[!] Chameleon-TUI (/usr/bin/chameleon-tui) is not installed yet.${RESET}" >&2
+        exit 1
+        ;;
+
+    tray|security|audit|cve|set-default|setup-nix|setup-snap|hide-snaps|show-snaps|self-update)
+        if [[ -x /usr/bin/imos-chameleon ]]; then
+            exec /usr/bin/imos-chameleon "$CMD" "$@"
+        fi
+        echo -e "${YELLOW}[!] Chameleon CLI (/usr/bin/imos-chameleon) is not installed yet.${RESET}" >&2
+        exit 1
         ;;
 
     store|chameleon|gui)
@@ -11169,7 +11190,38 @@ imos bench --quick     # Run standardized latency, CPU, memory &amp; NVMe benchm
 imos bench --compare   # Side-by-side % delta between your last two benchmark runs
 imos mok               # Queue UEFI Secure Boot MOK enrollment (password: imagineos)
 imos welcome           # Open ImagineOS Welcome &amp; Quick Setup GUI
-imos updater           # Open ImagineOS System Updater GUI</pre>
+imos gui               # Open Chameleon Installer (Unified App Store &amp; System Updater)
+imos updater           # Open Chameleon's Integrated System Updater directly
+imos tui               # Launch Chameleon-TUI interactive terminal App Store
+imos security          # Run installed-app CVE &amp; distro security advisory scan
+imos label-shortcuts   # Preview / apply FPAK, AIMG, NIX &amp; SNAP desktop shortcut labels</pre>
+  </section>
+
+  <section>
+    <h2>1b. Chameleon Installer &amp; <code>chameleon-tui</code> (GUI + Terminal App Store &amp; Updater)</h2>
+    <p><strong>Chameleon Installer</strong> is ImagineOS's unified App Store and integrated System Updater — managing native packages, Flatpaks, AppImages (with automatic repo discovery &amp; updates), Nixpkgs/Flakes, Snaps (optional / hideable), and community packages with a single login per session (15-minute AFK timeout) and taskbar update notifications (<code>chameleon-tray</code>). On non-ImagineOS Linux distros, installing Chameleon also installs the cross-distro <code>imos</code> CLI wrapper and <code>chameleon-tui</code> automatically.</p>
+    <pre># Launch interactive purple terminal App Store &amp; Updater
+chameleon-tui              # or: imos tui
+
+# Inside Chameleon-TUI keybindings:
+#   1-7  Switch tabs (Discover, Search, Updates, Installed, Sources, Security, Help)
+#   /    Search across native repos, Flatpak, AppImage, Nix, Snap &amp; community repos
+#   i/r  Install or remove selected application
+#   u/a  Update selected item or run unified Update All
+#   L    Label Flatpak (FPAK), AppImage (AIMG), Nix (NIX) &amp; Snap (SNAP) shortcuts
+#   U    Check &amp; apply Chameleon self-update
+#   q    Quit Chameleon-TUI
+
+# Direct CLI subcommands (work on ImagineOS &amp; every supported Linux distro):
+chameleon-tui --security-audit           # Scan installed apps &amp; distro for CVEs
+chameleon-tui --check-deps &lt;pkg&gt;         # YaST-style dependency &amp; conflict preflight
+chameleon-tui --cve &lt;pkg&gt; [version]      # Inspect CVSS v3.1 score &amp; advisories
+chameleon-tui --cleanup-appimages        # Preview / trash older duplicate AppImages
+chameleon-tui --label-shortcuts --apply  # Apply FPAK/AIMG/NIX/SNAP labels (--restore to undo)
+chameleon-tui --setup-nix                # Guided Nix setup on any distro
+chameleon-tui --setup-snap               # Guided snapd / 3rd-party Snap backend setup
+chameleon-tui --hide-snaps               # Completely hide Snap across GUI, TUI &amp; imos
+chameleon-tui --set-default-pkgmgr       # Register Chameleon as default package manager</pre>
   </section>
 
   <section>
@@ -11230,8 +11282,8 @@ imos updater           # Open ImagineOS System Updater GUI</pre>
         <p>Switch or install your Default Web Browser, connect Tailscale VPN, toggle VM Host SSH Access, install Extra Media Codecs, or check Secure Boot status.</p>
       </div>
       <div class="box">
-        <h3>System Updater</h3>
-        <p>Updates system RPMs (atomic snapshots on Immutable), Flatpaks, and tracked GitHub AppImages in one place — with live lock visibility and conflict resolution.</p>
+        <h3>Chameleon Installer, Updater &amp; TUI</h3>
+        <p>Unified App Store, integrated System Updater, CVE Security Center, and Taskbar Notifier (<code>chameleon-tray</code>) for RPMs (atomic snapshots on Immutable), Flatpaks, AppImages, Nix &amp; Snaps — plus <code>chameleon-tui</code> in the terminal.</p>
       </div>
       <div class="box">
         <h3>System Settings (Cockpit) &amp; YaST</h3>
@@ -11921,6 +11973,146 @@ if __name__ == "__main__":
     raise SystemExit(main())
 ZYPP_PLUGIN_EOF
 chmod +x "${OVERLAY_DIR}/usr/lib/zypp/plugins/commit/imagineos-branding-guard"
+
+# ==============================================================================
+# ImagineOS Refined ASCII Fastfetch Logo, Interactive Shell Startup & Chameleon Tray Autostart
+# ==============================================================================
+mkdir -p "${OVERLAY_DIR}/etc/fastfetch" \
+         "${OVERLAY_DIR}/etc/profile.d" \
+         "${OVERLAY_DIR}/etc/skel/.config/fish" \
+         "${OVERLAY_DIR}/etc/xdg/autostart"
+
+cat <<'FASTFETCH_LOGO_EOF' > "${OVERLAY_DIR}/etc/fastfetch/imagineos-logo.txt"
+            $1,.-~"""""~-.,          $2✦$1
+         $1.'       $3.$1       '.       $3+$1
+       $1/    $1,.-~$2~~~~$1~-.,    \     $1/^\
+      $1;   $1.' $2.---~~~---.$1 '.   ;   $1/ o \
+  $3.$1  $1|   $1/  $2/  $3,.-~-.,$2  \  $1\   | $1/_   _\
+     $1|  $1|  $2|  $3/  .---.  \$2  |  $1|  |$1 / | \
+ $1✦   $1|  $1|  $2| $3|  (  O  ) |$2 |  $1|  |/$1  $3+$1
+     $1|   $1\  $2\  $3'-----' /$2  /  $1/  /
+  $1,.-$1|    $1'. $2'---~~~---'$1 .'   $1/
+ $1/ $3+$1  \     $1'~-.,___,.-~'   $1.'    $3✦$1
+ $1\     '~-.,____________,.-'
+  $1'~-.,_____$1|       |$1_____
+        $1✦   |       |   $3.$1
+            $1'~-----~'
+            $1(~~~~~~~)
+            $1(~~~~~~~)
+             $1'~___~'
+FASTFETCH_LOGO_EOF
+
+cat <<'FASTFETCH_CFG_EOF' > "${OVERLAY_DIR}/etc/fastfetch/config.jsonc"
+{
+  "$schema": "https://github.com/fastfetch-cli/fastfetch/raw/dev/doc/json_schema.json",
+  "logo": {
+    "type": "file",
+    "source": "/etc/fastfetch/imagineos-logo.txt",
+    "color": {
+      "1": "cyan",
+      "2": "magenta",
+      "3": "yellow"
+    },
+    "padding": {
+      "top": 1,
+      "left": 1,
+      "right": 3
+    }
+  },
+  "display": {
+    "separator": "  ➜  ",
+    "color": {
+      "keys": "magenta",
+      "title": "cyan"
+    }
+  },
+  "modules": [
+    "title",
+    "separator",
+    "os",
+    "host",
+    "kernel",
+    "uptime",
+    "packages",
+    "shell",
+    "de",
+    "wm",
+    "terminal",
+    "cpu",
+    "gpu",
+    "memory",
+    "disk",
+    "break",
+    "colors"
+  ]
+}
+FASTFETCH_CFG_EOF
+
+# Interactive console startup: auto-run fastfetch (or neofetch fallback) cleanly on bash, zsh, and fish
+cat <<'FF_PROFILED_EOF' > "${OVERLAY_DIR}/etc/profile.d/imagineos-fastfetch.sh"
+# ImagineOS interactive terminal welcome banner (fastfetch / neofetch)
+case "$-" in
+    *i*)
+        if [ -t 1 ] && [ -z "${NO_FASTFETCH:-}" ] && [ -z "${IMAGINEOS_FF_SHOWN:-}" ] \
+           && [ -z "${VSCODE_INJECTION:-}" ] && [ "${TERM:-dumb}" != "dumb" ]; then
+            export IMAGINEOS_FF_SHOWN=1
+            if command -v fastfetch >/dev/null 2>&1; then
+                fastfetch --config /etc/fastfetch/config.jsonc 2>/dev/null || fastfetch
+            elif command -v neofetch >/dev/null 2>&1; then
+                neofetch
+            fi
+        fi
+        ;;
+esac
+FF_PROFILED_EOF
+chmod 0644 "${OVERLAY_DIR}/etc/profile.d/imagineos-fastfetch.sh"
+
+cat <<'SKEL_BASHRC_EOF' > "${OVERLAY_DIR}/etc/skel/.bashrc"
+# ImagineOS default ~/.bashrc
+[[ $- != *i* ]] && return
+[ -f /etc/profile.d/imagineos-fastfetch.sh ] && . /etc/profile.d/imagineos-fastfetch.sh
+SKEL_BASHRC_EOF
+
+cat <<'SKEL_ZSHRC_EOF' > "${OVERLAY_DIR}/etc/skel/.zshrc"
+# ImagineOS default ~/.zshrc
+[[ -o interactive ]] || return
+if [[ -t 1 && -z "${NO_FASTFETCH:-}" && -z "${IMAGINEOS_FF_SHOWN:-}" && -z "${VSCODE_INJECTION:-}" && "${TERM:-dumb}" != "dumb" ]]; then
+    export IMAGINEOS_FF_SHOWN=1
+    if command -v fastfetch >/dev/null 2>&1; then
+        fastfetch --config /etc/fastfetch/config.jsonc 2>/dev/null || fastfetch
+    elif command -v neofetch >/dev/null 2>&1; then
+        neofetch
+    fi
+fi
+SKEL_ZSHRC_EOF
+
+cat <<'SKEL_FISH_EOF' > "${OVERLAY_DIR}/etc/skel/.config/fish/config.fish"
+# ImagineOS default Fish config
+if status is-interactive; and test -t 1; and not set -q NO_FASTFETCH; and not set -q IMAGINEOS_FF_SHOWN; and not set -q VSCODE_INJECTION
+    set -gx IMAGINEOS_FF_SHOWN 1
+    if type -q fastfetch
+        fastfetch --config /etc/fastfetch/config.jsonc 2>/dev/null; or fastfetch
+    else if type -q neofetch
+        neofetch
+    end
+end
+SKEL_FISH_EOF
+
+# Enable Chameleon Taskbar Update & Security Notifier by default on ImagineOS desktops
+cat <<'CHAM_TRAY_AUTO_EOF' > "${OVERLAY_DIR}/etc/xdg/autostart/chameleon-tray.desktop"
+[Desktop Entry]
+Type=Application
+Version=1.0
+Name=Chameleon Update Notifier
+GenericName=Software Update Notifier
+Comment=Taskbar update & CVE security notifier for Chameleon Installer (launches Chameleon's integrated System Updater)
+Exec=/usr/bin/chameleon-tray
+Icon=chameleon-installer
+Terminal=false
+Categories=System;Settings;PackageManager;
+X-GNOME-Autostart-enabled=true
+X-KDE-autostart-phase=2
+CHAM_TRAY_AUTO_EOF
 
 # Repack branding-overlay.tar.gz so installed systems get the custom ImagineOS Plymouth boot logo
 tar --owner=0 --group=0 \

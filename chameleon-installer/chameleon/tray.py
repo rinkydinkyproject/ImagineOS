@@ -124,9 +124,13 @@ class ChameleonTrayController:
         self.menu.addAction(self.act_status)
         self.menu.addSeparator()
 
-        act_upd = QAction("Open Updates", self.menu)
+        act_upd = QAction("Open Integrated System Updater", self.menu)
         act_upd.triggered.connect(lambda: self._launch_gui("--updates"))
         self.menu.addAction(act_upd)
+
+        act_upd_now = QAction("Update System & Apps Now…", self.menu)
+        act_upd_now.triggered.connect(lambda: self._launch_gui("--updates", "--auto-update"))
+        self.menu.addAction(act_upd_now)
 
         act_sec = QAction("Security Advisories", self.menu)
         act_sec.triggered.connect(lambda: self._launch_gui("--security"))

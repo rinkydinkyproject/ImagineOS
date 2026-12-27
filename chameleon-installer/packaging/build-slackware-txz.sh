@@ -7,7 +7,7 @@ set -euo pipefail
 
 APP_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 DIST_DIR="${APP_DIR}/dist"
-SLACK_VER="0.9.4_beta20261226"
+SLACK_VER="0.9.5_beta20261226"
 OUT_TXZ="${DIST_DIR}/chameleon-installer-${SLACK_VER}-noarch-1_imos.txz"
 
 WORK="$(mktemp -d /tmp/chameleon-slack.XXXXXX)"
@@ -29,6 +29,8 @@ install -m 0644 "${APP_DIR}/assets/chameleon-installer.svg" "${PKG}/usr/lib/cham
 install -m 0755 "${APP_DIR}/bin/chameleon-installer" "${PKG}/usr/bin/chameleon-installer"
 install -m 0755 "${APP_DIR}/bin/chameleon-tui" "${PKG}/usr/bin/chameleon-tui"
 install -m 0755 "${APP_DIR}/bin/chameleon-tray" "${PKG}/usr/bin/chameleon-tray"
+install -m 0755 "${APP_DIR}/bin/imos-chameleon" "${PKG}/usr/bin/imos-chameleon"
+ln -sf /usr/bin/imos-chameleon "${PKG}/usr/bin/imos"
 install -m 0755 "${APP_DIR}/bin/chameleon-askpass" "${PKG}/usr/bin/chameleon-askpass"
 install -m 0755 "${APP_DIR}/bin/chameleon-pkg-helper" "${PKG}/usr/lib/chameleon-installer/chameleon-pkg-helper"
 install -m 0644 "${APP_DIR}/assets/chameleon-installer.desktop" "${PKG}/usr/share/applications/chameleon-installer.desktop"

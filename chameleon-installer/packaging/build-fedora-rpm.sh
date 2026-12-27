@@ -7,7 +7,7 @@ set -euo pipefail
 
 APP_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 DIST_DIR="${APP_DIR}/dist"
-RPM_VER="0.9.4.20261226"
+RPM_VER="0.9.5.20261226"
 
 if ! command -v rpmbuild >/dev/null 2>&1; then
     echo "[!] rpmbuild not found on this machine." >&2
@@ -34,6 +34,8 @@ cp -a "${APP_DIR}/assets/chameleon-installer.svg" "${STAGE}/usr/lib/chameleon-in
 install -m 0755 "${APP_DIR}/bin/chameleon-installer" "${STAGE}/usr/bin/chameleon-installer"
 install -m 0755 "${APP_DIR}/bin/chameleon-tui" "${STAGE}/usr/bin/chameleon-tui"
 install -m 0755 "${APP_DIR}/bin/chameleon-tray" "${STAGE}/usr/bin/chameleon-tray"
+install -m 0755 "${APP_DIR}/bin/imos-chameleon" "${STAGE}/usr/bin/imos-chameleon"
+ln -sf /usr/bin/imos-chameleon "${STAGE}/usr/bin/imos"
 install -m 0755 "${APP_DIR}/bin/chameleon-askpass" "${STAGE}/usr/bin/chameleon-askpass"
 install -m 0755 "${APP_DIR}/bin/chameleon-pkg-helper" "${STAGE}/usr/lib/chameleon-installer/chameleon-pkg-helper"
 install -m 0644 "${APP_DIR}/assets/chameleon-installer.desktop" "${STAGE}/usr/share/applications/chameleon-installer.desktop"
@@ -78,6 +80,8 @@ gtk-update-icon-cache -f /usr/share/icons/hicolor >/dev/null 2>&1 || true
 /usr/bin/chameleon-installer
 /usr/bin/chameleon-tui
 /usr/bin/chameleon-tray
+/usr/bin/imos-chameleon
+/usr/bin/imos
 /usr/bin/chameleon-askpass
 /usr/share/applications/chameleon-installer.desktop
 /usr/share/applications/chameleon-updater.desktop

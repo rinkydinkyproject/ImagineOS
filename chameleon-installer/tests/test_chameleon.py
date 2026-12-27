@@ -1532,6 +1532,64 @@ class TestChameleonUIHeadless(unittest.TestCase):
         self.assertTrue(win._auto_restart_scheduled)
         win.close()
 
+    def test_single_login_env_reset_auth_shim_imos_cli_and_integrated_updater(self):
+        import subprocess
+        import time as _time
+        from chameleon.auth_session import ChameleonAuthSession, SESSION_TTL_SECONDS
+        from chameleon import imos_cli
+
+        # 1. Single-session auth uses strict 15-minute AFK timeout & creates 0700 env_reset-proof askpass shim
+        self.assertEqual(SESSION_TTL_SECONDS, 15 * 60)
+        sess = ChameleonAuthSession()
+        with sess._lock:
+            sess._secret = "test-session-secret-only-in-ram"
+            sess._expires_at = _time.monotonic() + SESSION_TTL_SECONDS
+            sess._start_server_locked()
+        try:
+            self.assertTrue(sess.is_unlocked())
+            self.assertIsNotNone(sess._shim_path)
+            self.assertTrue(sess._shim_path.is_file())
+            # Verify the shim on disk NEVER contains the password (only socket path & token!)
+            shim_src = sess._shim_path.read_text(encoding="utf-8")
+            self.assertNotIn("test-session-secret-only-in-ram", shim_src)
+            self.assertIn("AF_UNIX", shim_src)
+            # Execute the shim with a COMPLETELY WIPED environment (simulating sudo env_reset!)
+            res = subprocess.run(
+                [str(sess._shim_path)],
+                env={"PATH": "/usr/bin:/bin"},
+                capture_output=True,
+                text=True,
+                timeout=5,
+            )
+            self.assertEqual(res.returncode, 0)
+            self.assertEqual(res.stdout.strip(), "test-session-secret-only-in-ram")
+            # build_env points SUDO_ASKPASS straight to the env_reset-proof shim
+            benv = sess.build_env("/usr/bin/chameleon-askpass")
+            self.assertEqual(benv["SUDO_ASKPASS"], str(sess._shim_path))
+        finally:
+            shim_p = sess._shim_path
+            sess.lock()
+            self.assertFalse(sess.is_unlocked())
+            if shim_p is not None:
+                self.assertFalse(shim_p.exists())
+
+        # 2. Cross-distro imos CLI wrapper help & active sources work cleanly on any distro
+        self.assertEqual(imos_cli.main(["--help"]), 0)
+        srcs = imos_cli._active_sources("all")
+        self.assertIn("flatpak", srcs)
+        self.assertIn("appimage", srcs)
+
+        # 3. Integrated System Updater UI card & TUI terminal launcher exist in ChameleonMainWindow
+        os.environ["QT_QPA_PLATFORM"] = "offscreen"
+        from PyQt6.QtWidgets import QApplication
+        from chameleon.ui import ChameleonMainWindow
+
+        _app = QApplication.instance() or QApplication([])
+        win = ChameleonMainWindow()
+        self.assertTrue(hasattr(win, "sys_upd_card"))
+        self.assertIn("Package manager", win._detect_pkg_manager_lock())
+        win.close()
+
 
 if __name__ == "__main__":
     unittest.main()

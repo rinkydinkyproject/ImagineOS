@@ -2,10 +2,16 @@
 
 Prompts for the user's administrator password ONCE per session (never stored on disk),
 verifies it immediately with `sudo -S -v`, and serves it to Chameleon's own child
-subprocesses (system package helper, yay/paru AUR, Flatpak --system, and repo edits)
+subprocesses (system package helper, yay/paru AUR, Flatpak --system, Snap, and repo edits)
 over a private 0600 Unix domain socket protected by kernel SO_PEERCRED UID verification
-and a 256-bit per-session token. Automatically expires after 20 minutes of inactivity
-or immediately when locked / when Chameleon exits.
+and a 256-bit per-session token.
+
+Crucially, creates a private 0700 per-session `askpass` shim in `$XDG_RUNTIME_DIR` that
+contains ONLY the socket path & token (never the password), so even when `sudo` runs with
+`env_reset` (stripping custom environment variables) or inside a detached `setsid` session,
+`SUDO_ASKPASS` still retrieves the RAM-only credential seamlessly with ZERO duplicate prompts!
+
+Automatically expires after 15 minutes of AFK inactivity or immediately when locked / exited.
 """
 from __future__ import annotations
 
@@ -16,13 +22,14 @@ import shutil
 import socket
 import struct
 import subprocess
+import sys
 import tempfile
 import threading
 import time
 from pathlib import Path
 from typing import Callable
 
-SESSION_TTL_SECONDS = 20 * 60  # 20 minutes of inactivity
+SESSION_TTL_SECONDS = 15 * 60  # 15 minutes of AFK inactivity
 
 
 class ChameleonAuthSession:
@@ -33,7 +40,9 @@ class ChameleonAuthSession:
         self._secret: str = ""
         self._expires_at: float = 0.0
         self._token: str = ""
+        self._run_dir: Path | None = None
         self._sock_path: Path | None = None
+        self._shim_path: Path | None = None
         self._server_sock: socket.socket | None = None
         self._thread: threading.Thread | None = None
         self._stop_evt = threading.Event()
@@ -48,45 +57,103 @@ class ChameleonAuthSession:
                 return True
             return False
 
+    def remaining_seconds(self) -> int:
+        with self._lock:
+            if self._passwordless_sudo:
+                return SESSION_TTL_SECONDS
+            if not self._secret:
+                return 0
+            return max(0, int(self._expires_at - time.monotonic()))
+
+    def touch(self) -> None:
+        """Refresh the 15-minute AFK timeout when the user performs an authenticated action."""
+        with self._lock:
+            if self._secret and time.monotonic() < self._expires_at:
+                self._expires_at = time.monotonic() + SESSION_TTL_SECONDS
+
     def sudo_available(self) -> bool:
         return bool(shutil.which("sudo")) and not self._sudo_unavailable
 
-    def _runtime_sock_path(self) -> Path:
+    def _create_runtime_dir(self) -> Path:
         base_str = os.environ.get("XDG_RUNTIME_DIR", "").strip()
         if base_str and os.path.isdir(base_str) and os.access(base_str, os.W_OK):
-            base = Path(base_str)
+            parent = Path(base_str)
         else:
-            base = Path(tempfile.gettempdir()) / f"chameleon-auth-{os.getuid()}"
-            base.mkdir(mode=0o700, parents=True, exist_ok=True)
-            try:
-                os.chmod(base, 0o700)
-            except Exception:
-                pass
-        return base / f"chameleon-auth-{os.getpid()}-{secrets.token_hex(6)}.sock"
+            parent = Path(tempfile.gettempdir())
+        run_dir = parent / f"chameleon-auth-{os.getuid()}-{os.getpid()}-{secrets.token_hex(6)}"
+        old_umask = os.umask(0o077)
+        try:
+            run_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
+            os.chmod(run_dir, 0o700)
+        finally:
+            os.umask(old_umask)
+        return run_dir
+
+    def _write_askpass_shim_locked(self, run_dir: Path, sock_path: Path, token: str) -> Path:
+        """Create a 0700 socket-client askpass shim (stores ONLY socket path + token, NEVER the password).
+
+        Survives `sudo`'s `env_reset` sanitization so nested `sudo -A` / `yay` / `paru` /
+        `flatpak --system` calls never lose access to the RAM-only credential agent!
+        """
+        shim = run_dir / "askpass"
+        py_exe = sys.executable or "/usr/bin/python3"
+        script = (
+            f"#!{py_exe}\n"
+            "import socket, sys\n"
+            f"SOCK = {str(sock_path)!r}\n"
+            f"TOK = {token!r}\n"
+            "try:\n"
+            "    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as s:\n"
+            "        s.settimeout(2.5)\n"
+            "        s.connect(SOCK)\n"
+            "        s.sendall(('GET ' + TOK + '\\n').encode('utf-8'))\n"
+            "        data = s.recv(4096).decode('utf-8', errors='ignore').rstrip('\\r\\n')\n"
+            "    if data:\n"
+            "        sys.stdout.write(data + '\\n')\n"
+            "        sys.stdout.flush()\n"
+            "        raise SystemExit(0)\n"
+            "except Exception:\n"
+            "    pass\n"
+            "raise SystemExit(1)\n"
+        )
+        old_umask = os.umask(0o077)
+        try:
+            shim.write_text(script, encoding="utf-8")
+            os.chmod(shim, 0o700)
+        finally:
+            os.umask(old_umask)
+        return shim
 
     def _start_server_locked(self) -> None:
-        if self._server_sock is not None and self._sock_path and self._sock_path.exists():
+        if (
+            self._server_sock is not None
+            and self._sock_path
+            and self._sock_path.exists()
+            and self._shim_path
+            and self._shim_path.is_file()
+        ):
             return
         self._stop_server_locked()
-        sock_path = self._runtime_sock_path()
-        try:
-            if sock_path.exists():
-                sock_path.unlink()
-        except Exception:
-            pass
+        run_dir = self._create_runtime_dir()
+        sock_path = run_dir / "agent.sock"
 
         srv = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
         old_umask = os.umask(0o177)
         try:
             srv.bind(str(sock_path))
             os.chmod(sock_path, 0o600)
-            srv.listen(8)
+            srv.listen(16)
             srv.settimeout(0.5)
         finally:
             os.umask(old_umask)
 
-        self._token = secrets.token_hex(32)
+        token = secrets.token_hex(32)
+        shim_path = self._write_askpass_shim_locked(run_dir, sock_path, token)
+
+        self._run_dir = run_dir
+        self._token = token
         self._sock_path = sock_path
+        self._shim_path = shim_path
         self._server_sock = srv
         self._stop_evt.clear()
         t = threading.Thread(target=self._serve_loop, name="chameleon-auth-agent", daemon=True)
@@ -101,6 +168,13 @@ class ChameleonAuthSession:
             except Exception:
                 pass
             self._server_sock = None
+        if self._shim_path is not None:
+            try:
+                if self._shim_path.exists():
+                    self._shim_path.unlink()
+            except Exception:
+                pass
+            self._shim_path = None
         if self._sock_path is not None:
             try:
                 if self._sock_path.exists():
@@ -108,6 +182,12 @@ class ChameleonAuthSession:
             except Exception:
                 pass
             self._sock_path = None
+        if self._run_dir is not None:
+            try:
+                shutil.rmtree(self._run_dir, ignore_errors=True)
+            except Exception:
+                pass
+            self._run_dir = None
         self._token = ""
 
     def _serve_loop(self) -> None:
@@ -144,6 +224,7 @@ class ChameleonAuthSession:
                         and self._secret
                         and now < self._expires_at
                     ):
+                        # Refresh 15-minute AFK window on every active credential fetch
                         self._expires_at = now + SESSION_TTL_SECONDS
                         conn.sendall((self._secret + "\n").encode("utf-8"))
                     else:
@@ -155,6 +236,22 @@ class ChameleonAuthSession:
                     conn.close()
                 except Exception:
                     pass
+
+    def _has_true_nopasswd_sudo(self) -> bool:
+        """Only return True when sudoers truly grants NOPASSWD (never on a temporary 5-min tty cache!)."""
+        try:
+            r = subprocess.run(
+                ["sudo", "-n", "-l"],
+                stdin=subprocess.DEVNULL,
+                capture_output=True,
+                text=True,
+                timeout=4,
+            )
+            if r.returncode == 0 and "NOPASSWD:" in (r.stdout or ""):
+                return True
+        except Exception:
+            pass
+        return False
 
     def unlock_with_password(self, password: str) -> tuple[bool, str]:
         """Verify password via `sudo -S -v` and cache in-memory if valid."""
@@ -176,7 +273,7 @@ class ChameleonAuthSession:
                     self._secret = password
                     self._expires_at = time.monotonic() + SESSION_TTL_SECONDS
                     self._start_server_locked()
-                return True, "Administrator session unlocked."
+                return True, "Administrator session unlocked (15-minute inactivity timeout)."
             err = (res.stderr or res.stdout or "").strip()
             low = err.lower()
             if "not in the sudoers" in low or "no new privileges" in low:
@@ -189,43 +286,29 @@ class ChameleonAuthSession:
     def ensure_authenticated(
         self,
         askpass_bin: str,
-        prompt_text: str = "Enter your password once to unlock Chameleon Installer for this session:",
+        prompt_text: str = "Enter your password once to unlock Chameleon Installer for this session (15-min AFK timeout):",
         log_cb: Callable[[str], None] | None = None,
     ) -> tuple[bool, str]:
-        """Ensure an active single-session sudo credential exists (prompts ONCE)."""
+        """Ensure an active single-session sudo credential exists (prompts ONCE per session)."""
         if not self.sudo_available():
             return False, "sudo unavailable"
         if self.is_unlocked():
-            with self._lock:
-                self._expires_at = time.monotonic() + SESSION_TTL_SECONDS
+            self.touch()
             return True, "Using active authentication session."
 
-        # Check passwordless sudo (NOPASSWD)
-        try:
-            chk = subprocess.run(
-                ["sudo", "-n", "-v"],
-                stdin=subprocess.DEVNULL,
-                stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL,
-                timeout=4,
-            )
-            if chk.returncode == 0:
-                # Only treat as passwordless if a clean check succeeds without our socket
-                # Still start agent if we ever need password later; for now mark unlocked
-                with self._lock:
-                    self._passwordless_sudo = True
-                return True, "Using active sudo session."
-        except Exception:
-            pass
+        # Only bypass prompt when sudoers genuinely grants NOPASSWD (not a short tty cache!)
+        if self._has_true_nopasswd_sudo():
+            with self._lock:
+                self._passwordless_sudo = True
+            return True, "Using passwordless sudo session."
 
         if log_cb:
-            log_cb("[*] Requesting one-time session authentication (carries across System, AUR, Flatpak & Repos)…")
+            log_cb("[*] Requesting one-time session login (carries across all System, AUR, Flatpak, Snap & Repo actions · 15-min AFK timeout)…")
 
         cur_prompt = prompt_text
         for attempt in range(3):
             try:
                 env = os.environ.copy()
-                # Force interactive prompt (do NOT read from our own socket)
                 env.pop("CHAMELEON_AUTH_SOCK", None)
                 env.pop("CHAMELEON_AUTH_TOKEN", None)
                 env["CHAMELEON_FORCE_PROMPT"] = "1"
@@ -249,7 +332,7 @@ class ChameleonAuthSession:
             ok, msg = self.unlock_with_password(pwd)
             if ok:
                 if log_cb:
-                    log_cb("[+] Session authenticated — password will carry across System, AUR, Flatpak & Repo operations.")
+                    log_cb("[+] Session authenticated once — carries across System, AUR, Flatpak, Snap & Repo operations (15-min AFK timeout).")
                 return True, msg
             if self._sudo_unavailable:
                 return False, msg
@@ -258,22 +341,32 @@ class ChameleonAuthSession:
         return False, "Authentication failed after 3 attempts."
 
     def build_env(self, askpass_bin: str, base_env: dict[str, str] | None = None) -> dict[str, str]:
+        """Return subprocess env with `SUDO_ASKPASS` pointing to the `env_reset`-proof session shim."""
         env = dict(base_env) if base_env is not None else os.environ.copy()
-        if askpass_bin and Path(askpass_bin).is_file():
-            env["SUDO_ASKPASS"] = askpass_bin
         env["GIT_TERMINAL_PROMPT"] = "0"
         env.setdefault("QT_LOGGING_RULES", "qt.qpa.services=false")
         with self._lock:
-            if self._secret and self._sock_path and self._sock_path.exists() and time.monotonic() < self._expires_at:
+            unlocked = bool(
+                self._secret
+                and self._sock_path
+                and self._sock_path.exists()
+                and self._shim_path
+                and self._shim_path.is_file()
+                and time.monotonic() < self._expires_at
+            )
+            if unlocked:
+                env["SUDO_ASKPASS"] = str(self._shim_path)
                 env["CHAMELEON_AUTH_SOCK"] = str(self._sock_path)
                 env["CHAMELEON_AUTH_TOKEN"] = self._token
             else:
+                if askpass_bin and Path(askpass_bin).is_file():
+                    env["SUDO_ASKPASS"] = askpass_bin
                 env.pop("CHAMELEON_AUTH_SOCK", None)
                 env.pop("CHAMELEON_AUTH_TOKEN", None)
         return env
 
     def lock(self) -> None:
-        """Immediately wipe cached in-memory credential, remove socket, and run `sudo -k`."""
+        """Immediately wipe cached in-memory credential, remove socket/shim, and run `sudo -k`."""
         with self._lock:
             self._secret = ""
             self._expires_at = 0.0

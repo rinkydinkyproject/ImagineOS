@@ -13,7 +13,7 @@ let
 in
 stdenvNoCC.mkDerivation rec {
   pname = if withGui then "chameleon-installer" else "chameleon-tui";
-  version = "0.9.4-BETA-20261226";
+  version = "0.9.5-BETA-20261226";
 
   src = ./.;
 
@@ -43,6 +43,10 @@ stdenvNoCC.mkDerivation rec {
     install -m 0755 bin/chameleon-tui $out/bin/chameleon-tui
     substituteInPlace $out/bin/chameleon-tui \
       --replace-fail "#!/usr/bin/env python3" "#!${pyEnv}/bin/python3"
+    install -m 0755 bin/imos-chameleon $out/bin/imos-chameleon
+    substituteInPlace $out/bin/imos-chameleon \
+      --replace-fail "#!/usr/bin/env python3" "#!${pyEnv}/bin/python3"
+    ln -sf $out/bin/imos-chameleon $out/bin/imos
 
     ${lib.optionalString withGui ''
       install -m 0755 bin/chameleon-installer $out/bin/chameleon-installer
@@ -65,6 +69,8 @@ stdenvNoCC.mkDerivation rec {
 
   postFixup = ''
     wrapProgram $out/bin/chameleon-tui \
+      --prefix PYTHONPATH : "$out/lib/chameleon-installer"
+    wrapProgram $out/bin/imos-chameleon \
       --prefix PYTHONPATH : "$out/lib/chameleon-installer"
     ${lib.optionalString withGui ''
       wrapQtApp $out/bin/chameleon-installer \
