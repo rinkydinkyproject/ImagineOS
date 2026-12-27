@@ -25,6 +25,7 @@ import urllib.request
 from pathlib import Path
 from typing import Any, Callable
 
+from .metadata import resolve_origin_icon_url
 from .models import AppItem, UpdateItem, detect_distro_family, get_distro_info, get_system_arch
 
 NIX_SEARCH_API_URLS = [
@@ -193,6 +194,31 @@ def _installed_nix_map() -> dict[str, dict[str, str]]:
     return out
 
 
+def _find_local_nix_desktop_icon(store_path: str, attr: str) -> str:
+    """Extract the real `Icon=` name or path from an installed Nix package's .desktop file."""
+    cand_dirs: list[Path] = []
+    if store_path:
+        sp_apps = Path(store_path) / "share" / "applications"
+        if sp_apps.is_dir():
+            cand_dirs.append(sp_apps)
+    cand_dirs.extend(d for d in NIX_DESKTOP_EXPORT_DIRS if d.is_dir())
+    alow = attr.lower().replace("_", "-")
+    for d in cand_dirs:
+        try:
+            for fp in sorted(d.glob("*.desktop")):
+                stem = fp.stem.lower().replace("_", "-")
+                if d.parent.parent == Path(store_path) or alow in stem or stem in alow:
+                    txt = fp.read_text(encoding="utf-8", errors="ignore")
+                    m = re.search(r"^\s*Icon\s*=\s*(.+?)\s*$", txt, re.M)
+                    if m:
+                        ico = m.group(1).strip()
+                        if ico:
+                            return ico
+        except OSError:
+            continue
+    return attr.lower()
+
+
 def list_installed_nix(filter_q: str = "", limit: int = 250) -> list[AppItem]:
     """List installed Nix packages across NixOS and non-NixOS systems."""
     installed = _installed_nix_map()
@@ -209,21 +235,32 @@ def list_installed_nix(filter_q: str = "", limit: int = 250) -> list[AppItem]:
         seen.add(attr.lower())
         if qlow and qlow not in attr.lower():
             continue
+        sp = entry.get("store_path", "")
+        curated = _curated_nix_meta(attr)
+        hp = curated["homepage"] if curated else ""
+        fh_id = curated["flathub_id"] if curated else ""
+        icon_name = _find_local_nix_desktop_icon(sp, attr)
+        icon_url = resolve_origin_icon_url(homepage_url=hp, flathub_id=fh_id) if (hp or fh_id) else ""
+        extra = {"profile_key": entry.get("profile_key", attr), "store_path": sp}
+        if fh_id:
+            extra["flathub_app_id"] = fh_id
         items.append(
             AppItem(
                 id=f"nix:{attr}",
-                name=attr,
-                summary=f"Installed Nix package ({attr})",
+                name=curated["name"] if curated else attr,
+                summary=curated["summary"] if curated else f"Installed Nix package ({attr})",
                 version=entry.get("version") or "Nix",
                 source_type="nix",
                 source_label=lbl,
                 repo_or_remote="nixpkgs",
                 install_ref=attr,
                 installed=True,
-                icon_name=attr,
+                homepage_url=hp,
+                icon_url=icon_url,
+                icon_name=icon_name,
                 verified=True,
                 arch=get_system_arch(),
-                extra={"profile_key": entry.get("profile_key", attr), "store_path": entry.get("store_path", "")},
+                extra=extra,
             )
         )
     items.sort(key=lambda x: x.name.lower())
@@ -343,11 +380,19 @@ def search_nix(query: str, limit: int = 25, online_override: list[dict[str, Any]
         desc = str(h.get("package_description") or f"Nixpkgs package ({attr})").strip()
         hp_list = h.get("package_homepage") or []
         hp = str(hp_list[0]) if isinstance(hp_list, list) and hp_list else (str(hp_list) if isinstance(hp_list, str) else "")
+        curated = _curated_nix_meta(attr) or _curated_nix_meta(pname)
+        if not hp and curated:
+            hp = curated["homepage"]
+        fh_id = curated["flathub_id"] if curated else ""
         lic_list = h.get("package_license_set") or []
         lic = ", ".join(str(x) for x in lic_list[:2]) if isinstance(lic_list, list) else ""
         maint_list = h.get("package_maintainers_set") or []
         maint = str(maint_list[0]) if isinstance(maint_list, list) and maint_list else ""
         is_inst = attr.lower() in installed or pname.lower() in installed
+        icon_url = resolve_origin_icon_url(homepage_url=hp, flathub_id=fh_id)
+        extra: dict[str, Any] = {}
+        if fh_id:
+            extra["flathub_app_id"] = fh_id
 
         items.append(
             AppItem(
@@ -361,12 +406,14 @@ def search_nix(query: str, limit: int = 25, online_override: list[dict[str, Any]
                 install_ref=attr,
                 installed=is_inst,
                 homepage_url=hp,
+                icon_url=icon_url,
                 icon_name=pname.lower(),
                 downloads_label="Nixpkgs · Reproducible",
                 verified=True,
                 license_name=lic,
                 repo_maintainer=maint,
                 arch=get_system_arch(),
+                extra=extra,
             )
         )
     return items
@@ -446,64 +493,108 @@ def get_nix_install_options(distro_family: str | None = None) -> list[dict[str, 
     return opts
 
 
-CURATED_NIX_STOREFRONT: dict[str, list[tuple[str, str, str, str, str]]] = {
-    # section: [(attr, display_name, summary, flathub_id_for_icon, category)]
+CURATED_NIX_STOREFRONT: dict[str, list[tuple[str, str, str, str, str, str]]] = {
+    # section: [(attr, display_name, summary, flathub_id_for_icon, category, origin_homepage)]
     "discover": [
-        ("blender", "Blender", "Free and open-source 3D creation, modeling & VFX suite", "org.blender.Blender", "Graphics"),
-        ("obs-studio", "OBS Studio", "Live streaming and screen recording studio", "com.obsproject.Studio", "AudioVideo"),
-        ("vscodium", "VSCodium", "Telemetry-free open-source build of Visual Studio Code", "com.vscodium.codium", "Development"),
-        ("gimp", "GIMP", "GNU Image Manipulation Program for photo retouching", "org.gimp.GIMP", "Graphics"),
-        ("krita", "Krita", "Professional digital painting & illustration studio", "org.kde.krita", "Graphics"),
-        ("vlc", "VLC Media Player", "Universal open-source multimedia player", "org.videolan.VLC", "AudioVideo"),
-        ("neovim", "Neovim", "Hyperextensible modern Vim-based text editor", "io.neovim.nvim", "Development"),
-        ("godot_4", "Godot Engine", "Feature-packed open-source 2D and 3D game engine", "org.godotengine.Godot", "Development"),
+        ("blender", "Blender", "Free and open-source 3D creation, modeling & VFX suite", "org.blender.Blender", "Graphics", "https://www.blender.org"),
+        ("obs-studio", "OBS Studio", "Live streaming and screen recording studio", "com.obsproject.Studio", "AudioVideo", "https://obsproject.com"),
+        ("vscodium", "VSCodium", "Telemetry-free open-source build of Visual Studio Code", "com.vscodium.codium", "Development", "https://vscodium.com"),
+        ("gimp", "GIMP", "GNU Image Manipulation Program for photo retouching", "org.gimp.GIMP", "Graphics", "https://www.gimp.org"),
+        ("krita", "Krita", "Professional digital painting & illustration studio", "org.kde.krita", "Graphics", "https://krita.org"),
+        ("vlc", "VLC Media Player", "Universal open-source multimedia player", "org.videolan.VLC", "AudioVideo", "https://www.videolan.org/vlc/"),
+        ("neovim", "Neovim", "Hyperextensible modern Vim-based text editor", "io.neovim.nvim", "Development", "https://neovim.io"),
+        ("godot_4", "Godot Engine", "Feature-packed open-source 2D and 3D game engine", "org.godotengine.Godot", "Development", "https://godotengine.org"),
     ],
     "create": [
-        ("blender", "Blender", "Free and open-source 3D creation suite", "org.blender.Blender", "Graphics"),
-        ("krita", "Krita", "Digital painting and illustration studio", "org.kde.krita", "Graphics"),
-        ("inkscape", "Inkscape", "Vector graphics editor (SVG)", "org.inkscape.Inkscape", "Graphics"),
-        ("kdenlive", "Kdenlive", "Non-linear video editor by KDE", "org.kde.kdenlive", "AudioVideo"),
-        ("audacity", "Audacity", "Multi-track audio editor and recorder", "org.audacityteam.Audacity", "AudioVideo"),
-        ("darktable", "darktable", "Photography workflow & RAW developer", "org.darktable.Darktable", "Graphics"),
+        ("blender", "Blender", "Free and open-source 3D creation suite", "org.blender.Blender", "Graphics", "https://www.blender.org"),
+        ("krita", "Krita", "Digital painting and illustration studio", "org.kde.krita", "Graphics", "https://krita.org"),
+        ("inkscape", "Inkscape", "Vector graphics editor (SVG)", "org.inkscape.Inkscape", "Graphics", "https://inkscape.org"),
+        ("kdenlive", "Kdenlive", "Non-linear video editor by KDE", "org.kde.kdenlive", "AudioVideo", "https://kdenlive.org"),
+        ("audacity", "Audacity", "Multi-track audio editor and recorder", "org.audacityteam.Audacity", "AudioVideo", "https://www.audacityteam.org"),
+        ("darktable", "darktable", "Photography workflow & RAW developer", "org.darktable.Darktable", "Graphics", "https://www.darktable.org"),
     ],
     "play": [
-        ("lutris", "Lutris", "Open gaming platform for Linux", "net.lutris.Lutris", "Game"),
-        ("heroic", "Heroic Games Launcher", "Epic Games, GOG & Amazon Games launcher", "com.heroicgameslauncher.hgl", "Game"),
-        ("prismlauncher", "Prism Launcher", "Custom Minecraft launcher with mod support", "org.prismlauncher.PrismLauncher", "Game"),
-        ("retroarch", "RetroArch", "Multi-system retro game emulator frontend", "org.libretro.RetroArch", "Game"),
-        ("mangohud", "MangoHud", "Vulkan/OpenGL performance monitoring overlay", "", "Game"),
-        ("protonup-qt", "ProtonUp-Qt", "Manage Proton-GE & Wine-GE compatibility tools", "net.davidotek.pupgui2", "Game"),
+        ("lutris", "Lutris", "Open gaming platform for Linux", "net.lutris.Lutris", "Game", "https://lutris.net"),
+        ("heroic", "Heroic Games Launcher", "Epic Games, GOG & Amazon Games launcher", "com.heroicgameslauncher.hgl", "Game", "https://heroicgameslauncher.com"),
+        ("prismlauncher", "Prism Launcher", "Custom Minecraft launcher with mod support", "org.prismlauncher.PrismLauncher", "Game", "https://prismlauncher.org"),
+        ("retroarch", "RetroArch", "Multi-system retro game emulator frontend", "org.libretro.RetroArch", "Game", "https://www.retroarch.com"),
+        ("mangohud", "MangoHud", "Vulkan/OpenGL performance monitoring overlay", "", "Game", "https://github.com/flightlessmango/MangoHud"),
+        ("protonup-qt", "ProtonUp-Qt", "Manage Proton-GE & Wine-GE compatibility tools", "net.davidotek.pupgui2", "Game", "https://davidotek.github.io/protonup-qt/"),
     ],
     "work": [
-        ("libreoffice-qt6", "LibreOffice", "Full open-source office suite (Writer, Calc, Impress)", "org.libreoffice.LibreOffice", "Office"),
-        ("obsidian", "Obsidian", "Private Markdown knowledge base & note-taking", "md.obsidian.Obsidian", "Office"),
-        ("thunderbird", "Thunderbird", "Open-source email, calendar & contacts client", "org.mozilla.Thunderbird", "Network"),
-        ("bitwarden-desktop", "Bitwarden", "Open-source password manager", "com.bitwarden.desktop", "Utility"),
-        ("firefox", "Firefox", "Fast, private open-source web browser", "org.mozilla.firefox", "Network"),
-        ("signal-desktop", "Signal Desktop", "Private end-to-end encrypted messenger", "org.signal.Signal", "Network"),
+        ("libreoffice-qt6", "LibreOffice", "Full open-source office suite (Writer, Calc, Impress)", "org.libreoffice.LibreOffice", "Office", "https://www.libreoffice.org"),
+        ("obsidian", "Obsidian", "Private Markdown knowledge base & note-taking", "md.obsidian.Obsidian", "Office", "https://obsidian.md"),
+        ("thunderbird", "Thunderbird", "Open-source email, calendar & contacts client", "org.mozilla.Thunderbird", "Network", "https://www.thunderbird.net"),
+        ("bitwarden-desktop", "Bitwarden", "Open-source password manager", "com.bitwarden.desktop", "Utility", "https://bitwarden.com"),
+        ("firefox", "Firefox", "Fast, private open-source web browser", "org.mozilla.firefox", "Network", "https://www.mozilla.org/firefox/"),
+        ("signal-desktop", "Signal Desktop", "Private end-to-end encrypted messenger", "org.signal.Signal", "Network", "https://signal.org"),
     ],
     "develop": [
-        ("vscodium", "VSCodium", "Open-source VS Code without telemetry", "com.vscodium.codium", "Development"),
-        ("zed-editor", "Zed Editor", "High-performance multiplayer code editor in Rust", "dev.zed.Zed", "Development"),
-        ("neovim", "Neovim", "Hyperextensible modern Vim-based editor", "io.neovim.nvim", "Development"),
-        ("ghostty", "Ghostty", "GPU-accelerated cross-platform terminal emulator", "", "System"),
-        ("lazygit", "Lazygit", "Simple terminal UI for Git workflows", "", "Development"),
-        ("devenv", "devenv", "Fast, declarative developer environments powered by Nix", "", "Development"),
+        ("vscodium", "VSCodium", "Open-source VS Code without telemetry", "com.vscodium.codium", "Development", "https://vscodium.com"),
+        ("zed-editor", "Zed Editor", "High-performance multiplayer code editor in Rust", "dev.zed.Zed", "Development", "https://zed.dev"),
+        ("neovim", "Neovim", "Hyperextensible modern Vim-based editor", "io.neovim.nvim", "Development", "https://neovim.io"),
+        ("ghostty", "Ghostty", "GPU-accelerated cross-platform terminal emulator", "", "System", "https://ghostty.org"),
+        ("lazygit", "Lazygit", "Simple terminal UI for Git workflows", "", "Development", "https://github.com/jesseduffield/lazygit"),
+        ("devenv", "devenv", "Fast, declarative developer environments powered by Nix", "", "Development", "https://devenv.sh"),
     ],
 }
 
+_FLAKE_PKG_ORIGIN_HINTS: dict[str, tuple[str, str]] = {
+    # pkg_lower: (homepage_url, flathub_id)
+    "hyprland": ("https://hyprland.org", ""),
+    "waybar": ("https://github.com/Alexays/Waybar", ""),
+    "sway": ("https://swaywm.org", ""),
+    "osu-lazer-bin": ("https://osu.ppy.sh", "sh.ppy.osu"),
+    "wine-ge": ("https://github.com/GloriousEggroll/wine-ge-custom", ""),
+    "proton-ge": ("https://github.com/GloriousEggroll/proton-ge-custom", ""),
+    "firefox-addons": ("https://www.mozilla.org/firefox/", "org.mozilla.firefox"),
+    "home-manager": ("https://github.com/nix-community/home-manager", ""),
+    "nixvim": ("https://github.com/nix-community/nixvim", ""),
+    "nix-alien": ("https://github.com/thiagokokada/nix-alien", ""),
+    "mesa_git": ("https://www.mesa3d.org", ""),
+    "gamescope_git": ("https://github.com/ValveSoftware/gamescope", ""),
+    "scx": ("https://github.com/sched-ext/scx", ""),
+}
 
-def build_nix_storefront_shelf(section: str = "discover") -> list[AppItem]:
+
+def _curated_nix_meta(attr_or_name: str) -> dict[str, str] | None:
+    key = (attr_or_name or "").strip().lower()
+    if not key:
+        return None
+    for rows in CURATED_NIX_STOREFRONT.values():
+        for attr, name, summary, fh_id, cat, hp in rows:
+            if key in (attr.lower(), name.lower()):
+                return {
+                    "attr": attr,
+                    "name": name,
+                    "summary": summary,
+                    "flathub_id": fh_id,
+                    "category": cat,
+                    "homepage": hp,
+                }
+    return None
+
+
+def build_nix_storefront_shelf(
+    section: str = "discover",
+    flathub_icon_map: dict[str, str] | None = None,
+) -> list[AppItem]:
     """Build curated Nixpkgs AppItem cards for the graphical Storefront (works even before Nix is installed)."""
     installed = _installed_nix_map()
     nixos = is_nixos_host()
     lbl = "NixOS · Nixpkgs" if nixos else "Nix · Nixpkgs"
     rows = CURATED_NIX_STOREFRONT.get(section, CURATED_NIX_STOREFRONT["discover"])
+    fmap = flathub_icon_map or {}
     out: list[AppItem] = []
-    for attr, name, summary, fh_id, cat in rows:
+    for attr, name, summary, fh_id, cat, hp in rows:
         is_inst = attr.lower() in installed or name.lower() in installed
         ver = installed.get(attr.lower(), {}).get("version") or "nixpkgs"
-        icon_url = f"https://dl.flathub.org/media/{fh_id.replace('.', '/')}/icons/128x128/{fh_id}.png" if fh_id else ""
+        icon_url = (
+            (fmap.get(fh_id.lower()) if fh_id else "")
+            or fmap.get(name.lower())
+            or fmap.get(attr.lower())
+            or resolve_origin_icon_url(homepage_url=hp, flathub_id=fh_id)
+        )
         out.append(
             AppItem(
                 id=f"nix:{attr}",
@@ -515,6 +606,7 @@ def build_nix_storefront_shelf(section: str = "discover") -> list[AppItem]:
                 repo_or_remote="nixpkgs",
                 install_ref=attr,
                 installed=is_inst,
+                homepage_url=hp,
                 icon_url=icon_url,
                 icon_name=name.lower().replace(" ", "-"),
                 rating=4.7,
@@ -526,6 +618,17 @@ def build_nix_storefront_shelf(section: str = "discover") -> list[AppItem]:
             )
         )
     return out
+
+
+def _flake_url_to_homepage(flake_url: str) -> str:
+    fu = (flake_url or "").strip()
+    m = re.match(r"^github:([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)", fu, re.I)
+    if m:
+        return f"https://github.com/{m.group(1)}"
+    m2 = re.match(r"^gitlab:([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)", fu, re.I)
+    if m2:
+        return f"https://gitlab.com/{m2.group(1)}"
+    return fu if fu.startswith(("http://", "https://")) else ""
 
 
 def search_third_party_nix_sources(query: str, enabled_sources: dict[str, str] | None = None) -> list[AppItem]:
@@ -545,9 +648,14 @@ def search_third_party_nix_sources(query: str, enabled_sources: dict[str, str] |
             continue
         entry = by_id.get(alias)
         samples = entry.sample_packages if entry else []
+        flake_hp = _flake_url_to_homepage(flake_url)
         for pkg in samples:
             if qlow in pkg.lower() or qlow in alias.lower() or (entry and qlow in entry.summary.lower()):
                 ref = f"{flake_url}#{pkg}"
+                hint_hp, hint_fh = _FLAKE_PKG_ORIGIN_HINTS.get(pkg.lower(), ("", ""))
+                hp = hint_hp or flake_hp
+                icon_url = resolve_origin_icon_url(homepage_url=hp, repo_url=flake_url, flathub_id=hint_fh)
+                extra = {"flathub_app_id": hint_fh} if hint_fh else {}
                 items.append(
                     AppItem(
                         id=f"nix_flake:{alias}:{pkg}",
@@ -559,11 +667,14 @@ def search_third_party_nix_sources(query: str, enabled_sources: dict[str, str] |
                         repo_or_remote=flake_url,
                         install_ref=ref,
                         installed=False,
+                        homepage_url=hp,
+                        icon_url=icon_url,
                         icon_name=pkg.lower(),
                         downloads_label=f"Flake · {alias}",
                         verified=False,
                         repo_maintainer=alias,
                         arch=get_system_arch(),
+                        extra=extra,
                     )
                 )
     return items

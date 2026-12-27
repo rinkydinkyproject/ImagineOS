@@ -1301,6 +1301,90 @@ class TestChameleonUIHeadless(unittest.TestCase):
 
         win.close()
 
+    def test_nix_origin_site_repo_and_storefront_icon_resolution(self):
+        from chameleon import metadata as md
+        from chameleon import nix_backend as nb
+        from chameleon import backends as be
+
+        # 1. Origin icon URL derivation: Flathub AppStream CDN, GitHub repo owner PNG, and official website icon
+        self.assertEqual(
+            md.resolve_origin_icon_url(flathub_id="org.blender.Blender"),
+            "https://dl.flathub.org/repo/appstream/x86_64/icons/128x128/org.blender.Blender.png",
+        )
+        self.assertEqual(
+            md.resolve_origin_icon_url(homepage_url="https://github.com/jesseduffield/lazygit"),
+            "https://github.com/jesseduffield.png?size=128",
+        )
+        self.assertEqual(
+            md.resolve_origin_icon_url(repo_url="github:fufexan/nix-gaming"),
+            "https://github.com/fufexan.png?size=128",
+        )
+        ghostty_ico = md.resolve_origin_icon_url(homepage_url="https://ghostty.org")
+        self.assertIn("ghostty.org", ghostty_ico)
+        self.assertTrue(md.is_generic_fallback_icon(ghostty_ico))
+        # ICO magic header is accepted by image validator
+        self.assertEqual(md._detect_image_ext(b"\x00\x00\x01\x00" + b"\x00" * 20), ".ico")
+
+        # 2. Every single curated Nix storefront item across all 5 sections has BOTH icon_url & homepage_url
+        for sec in ("discover", "create", "play", "work", "develop"):
+            shelf = nb.build_nix_storefront_shelf(
+                sec,
+                flathub_icon_map={"org.blender.blender": "https://dl.flathub.org/media/real/blender.png"},
+            )
+            self.assertGreaterEqual(len(shelf), 6)
+            for it in shelf:
+                self.assertTrue(it.icon_url.startswith("https://"), f"Missing icon_url for {sec}/{it.install_ref}")
+                self.assertTrue(it.homepage_url.startswith("https://"), f"Missing homepage_url for {sec}/{it.install_ref}")
+                if it.install_ref == "blender":
+                    self.assertEqual(it.icon_url, "https://dl.flathub.org/media/real/blender.png")
+
+        # 3. search_nix derives origin icons from package_homepage (GitHub repos & official project websites)
+        hits = nb.search_nix(
+            "ghostty",
+            online_override=[
+                {
+                    "package_attr_name": "ghostty",
+                    "package_pname": "ghostty",
+                    "package_pversion": "1.1.0",
+                    "package_description": "Fast GPU-accelerated terminal emulator",
+                    "package_homepage": ["https://ghostty.org"],
+                },
+                {
+                    "package_attr_name": "lazygit",
+                    "package_pname": "lazygit",
+                    "package_pversion": "0.45.0",
+                    "package_description": "Simple terminal UI for git commands",
+                    "package_homepage": ["https://github.com/jesseduffield/lazygit"],
+                },
+                {
+                    "package_attr_name": "libreoffice-qt6",
+                    "package_pname": "libreoffice-qt6",
+                    "package_pversion": "25.2",
+                    "package_description": "Office suite",
+                    "package_homepage": ["https://www.libreoffice.org"],
+                },
+            ],
+        )
+        by_attr = {h.install_ref: h for h in hits}
+        self.assertIn("ghostty.org", by_attr["ghostty"].icon_url)
+        self.assertEqual(by_attr["lazygit"].icon_url, "https://github.com/jesseduffield.png?size=128")
+        # Flathub enrichment strips -qt6 suffix and upgrades Nix item to verified Flathub icon
+        be._enrich_items_with_flathub(
+            hits,
+            {"libreoffice": {"app_id": "org.libreoffice.LibreOffice", "icon": "https://dl.flathub.org/media/verified/lo.png", "installs_last_month": 50000}},
+        )
+        self.assertEqual(by_attr["libreoffice-qt6"].icon_url, "https://dl.flathub.org/media/verified/lo.png")
+
+        # 4. 3rd-party Nix flake search items also get origin repo/app icons & homepages
+        flake_hits = nb.search_third_party_nix_sources(
+            "wine",
+            enabled_sources={"nix-gaming": "github:fufexan/nix-gaming"},
+        )
+        self.assertTrue(flake_hits)
+        for fh in flake_hits:
+            self.assertTrue(fh.icon_url.startswith("https://"), f"Missing flake icon_url for {fh.name}")
+            self.assertTrue(fh.homepage_url.startswith("https://"), f"Missing flake homepage_url for {fh.name}")
+
 
 if __name__ == "__main__":
     unittest.main()

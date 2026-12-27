@@ -33,14 +33,18 @@
       ]
     },
     {
-      "version": "Chameleon Installer & TUI 0.9.2-BETA",
+      "version": "Chameleon Installer & TUI 0.9.3-BETA",
       "date": "2026-12-26",
       "status": "Latest Beta · 7 Distro Families + ImagineOS OTA",
       "badge": "beta",
-      "release_url": "https://github.com/rinkydinkyproject/ImagineOS/releases/tag/chameleon-v0.9.2-BETA-20261226",
+      "release_url": "https://github.com/rinkydinkyproject/ImagineOS/releases/tag/chameleon-v0.9.3-BETA-20261226",
       "archive_url": "",
-      "summary": "Unified cross-distro Linux App Store (Qt6 Desktop GUI + pure-curses purple Chameleon-TUI) with refined small-screen & MacBook Air responsive scaling, collapsible sidebar, native NixOS support, multi-method cross-distro Nix setup, graphical Nixpkgs browsing, checkbox repo & 3rd-party Nix source catalog, built-in self-updating, and universal FPAK / AIMG / NIX shortcut labeling.",
+      "summary": "Unified cross-distro Linux App Store (Qt6 Desktop GUI + pure-curses purple Chameleon-TUI) with full Nix origin site/repo & AppStream icon resolution, MacBook Air small-screen responsive scaling, collapsible sidebar, native NixOS support, multi-method cross-distro Nix setup, graphical Nixpkgs browsing, checkbox repo & 3rd-party Nix source catalog, built-in self-updating, and universal FPAK / AIMG / NIX shortcut labeling.",
       "highlights": [
+        {
+          "tag": "improved",
+          "text": "0.9.3-BETA — Full Nix Application Icons Everywhere (Discover, Search, 3rd-Party Flakes, Detail & My Apps): fixed static Flathub icon paths on Nix storefront cards and added a multi-tier origin icon resolver pulling high-res icons from live verified Flathub AppStream (with v2 self-healing), origin GitHub repos, official project websites (apple-touch-icon / <link rel=\"icon\"> PNG/SVG/ICO), cross-format search sharing, and local Nix .desktop files."
+        },
         {
           "tag": "improved",
           "text": "0.9.2-BETA — MacBook Air & Small-Screen Responsive Scaling Polish: refined auto-scaling curve for 11\" MacBook Air (1366x768), 13\" MacBook Air (1440x900), Steam Deck (1280x800), and ARM Chromebooks + new 75% Ultra Compact preset; proportional QSS pill/chip/margin/icon scaling; slimmer sidebar with compact 2x2 quick-action footer & collapsible toggle (☰ / Ctrl+B); content-width grid columns, elided tile titles, adaptive Hero Banner & 3x2 Detail Metrics strip, scrollable Sources & Settings page, and screen-clamped modal dialogs."

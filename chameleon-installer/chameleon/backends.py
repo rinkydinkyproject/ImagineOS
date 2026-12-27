@@ -89,8 +89,10 @@ from .metadata import (
     fetch_flathub_app_detail,
     fetch_flathub_collection,
     format_compact_number,
+    is_generic_fallback_icon,
     rating_from_aur_votes,
     rating_from_monthly_installs,
+    resolve_origin_icon_url,
     search_flathub_metadata,
 )
 from .models import (
@@ -1068,9 +1070,10 @@ def _enrich_items_with_flathub(items: list[AppItem], fh_meta: dict[str, dict]) -
             norm_meta[nk] = v
 
     for it in items:
-        clean_n = re.sub(r"-(git|bin|appimage|desktop|qt)$", "", it.name.lower())
+        clean_n = re.sub(r"([_-](?:git|bin|appimage|desktop|qt6|qt5|qt|unwrapped|wayland|gtk)|_[0-9]+)$", "", it.name.lower())
         hit = (
             fh_meta.get(it.install_ref.lower())
+            or fh_meta.get(str(it.extra.get("flathub_app_id") or "").lower())
             or fh_meta.get(it.name.lower())
             or fh_meta.get(clean_n)
             or norm_meta.get(re.sub(r"[^a-z0-9]+", "", clean_n))
@@ -1081,7 +1084,7 @@ def _enrich_items_with_flathub(items: list[AppItem], fh_meta: dict[str, dict]) -
             continue
         inst_m = int(hit.get("installs_last_month") or 0)
         verif = bool(hit.get("verification_verified"))
-        if not it.icon_url and hit.get("icon"):
+        if hit.get("icon") and (not it.icon_url or is_generic_fallback_icon(it.icon_url) or "dl.flathub.org/repo/appstream/" in it.icon_url):
             it.icon_url = str(hit["icon"])
         if not it.developer and hit.get("developer_name"):
             it.developer = str(hit["developer_name"])
@@ -1110,7 +1113,7 @@ def _enrich_items_with_flathub(items: list[AppItem], fh_meta: dict[str, dict]) -
                     it.repo_maintainer = "Flathub Community (Unverified)"
                 if not it.upstream_author:
                     it.upstream_author = it.developer
-        elif it.source_type in ("rpm", "pacman") and it.rating <= 0 and inst_m > 0:
+        elif it.source_type in ("rpm", "pacman", "nix") and it.rating <= 0 and inst_m > 0:
             it.rating = rating_from_monthly_installs(inst_m, verified=True)
             it.downloads = inst_m
             it.verified = True
@@ -1649,12 +1652,21 @@ def load_storefront_section(section: str) -> dict[str, list[AppItem]]:
             raw_shelves["System Utilities"] = f_u.result()
 
     shelves: dict[str, list[AppItem]] = {}
+    fh_icon_map: dict[str, str] = {}
     for title, items in raw_shelves.items():
+        for it in items:
+            if it.icon_url:
+                if it.install_ref:
+                    fh_icon_map.setdefault(it.install_ref.lower(), it.icon_url)
+                fh_icon_map.setdefault(it.name.lower(), it.icon_url)
         shelves[title] = _build_mixed_storefront_shelf(items, native_idx, ai_idx, aur_map)
+    for k, ai_meta in ai_idx.items():
+        if isinstance(ai_meta, dict) and ai_meta.get("icon"):
+            fh_icon_map.setdefault(k.lower(), str(ai_meta["icon"]))
 
     if section == "discover":
         ai_shelf = _build_curated_appimage_shelf(ai_idx, native_idx, aur_map)
-        nix_shelf = build_nix_storefront_shelf("discover") if (load_config().get("include_nix_search", True) or detect_distro_family() == "nixos") else []
+        nix_shelf = build_nix_storefront_shelf("discover", flathub_icon_map=fh_icon_map) if (load_config().get("include_nix_search", True) or detect_distro_family() == "nixos") else []
         ordered: dict[str, list[AppItem]] = {}
         for k, v in shelves.items():
             ordered[k] = v
@@ -1666,7 +1678,7 @@ def load_storefront_section(section: str) -> dict[str, list[AppItem]]:
         shelves = ordered
     else:
         if load_config().get("include_nix_search", True) or detect_distro_family() == "nixos":
-            nix_shelf = build_nix_storefront_shelf(section)
+            nix_shelf = build_nix_storefront_shelf(section, flathub_icon_map=fh_icon_map)
             if nix_shelf:
                 shelves["Featured Nixpkgs Picks"] = nix_shelf
     return shelves
@@ -1926,6 +1938,8 @@ def enrich_item_detail(item: AppItem) -> AppItem:
         if det:
             if det.get("description") and not item.description:
                 item.description = det["description"]
+            if det.get("icon") and (not item.icon_url or is_generic_fallback_icon(item.icon_url) or "dl.flathub.org/repo/appstream/" in item.icon_url):
+                item.icon_url = str(det["icon"])
             if det.get("screenshots"):
                 item.screenshots = det["screenshots"]
                 item.extra["screenshots_source"] = "Flathub AppStream"
@@ -1967,6 +1981,8 @@ def enrich_item_detail(item: AppItem) -> AppItem:
         _populate_native_provenance(item)
     except Exception:
         pass
+    if not item.icon_url and item.homepage_url:
+        item.icon_url = resolve_origin_icon_url(homepage_url=item.homepage_url)
 
     # Always populate package dependencies & runtime info!
     req_d, opt_d, rt = get_item_dependencies(item)
@@ -2192,6 +2208,20 @@ def unified_search(query: str, sources: set[str], cfg: dict) -> list[AppItem]:
             fh_meta = {}
 
     _enrich_items_with_flathub(results, fh_meta)
+    # Cross-format icon sharing: let Nix / native / community results reuse verified Flatpak/AppImage icons
+    # for the same app, and ensure any remaining item with an origin homepage gets its origin site/repo icon.
+    best_icons: dict[str, str] = {}
+    for it in results:
+        if it.icon_url and not is_generic_fallback_icon(it.icon_url) and "dl.flathub.org/repo/appstream/" not in it.icon_url:
+            nk = re.sub(r"[^a-z0-9]+", "", re.sub(r"([_-](?:git|bin|appimage|desktop|qt6|qt5|qt|unwrapped|wayland|gtk)|_[0-9]+)$", "", it.name.lower()))
+            if len(nk) >= 3:
+                best_icons.setdefault(nk, it.icon_url)
+    for it in results:
+        nk = re.sub(r"[^a-z0-9]+", "", re.sub(r"([_-](?:git|bin|appimage|desktop|qt6|qt5|qt|unwrapped|wayland|gtk)|_[0-9]+)$", "", it.name.lower()))
+        if nk in best_icons and (not it.icon_url or is_generic_fallback_icon(it.icon_url) or "dl.flathub.org/repo/appstream/" in it.icon_url):
+            it.icon_url = best_icons[nk]
+        elif not it.icon_url and it.homepage_url:
+            it.icon_url = resolve_origin_icon_url(homepage_url=it.homepage_url)
     _attach_cross_source_alternates(results)
 
     qlow = q.lower()

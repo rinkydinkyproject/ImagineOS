@@ -288,6 +288,159 @@ def fetch_flathub_app_detail(app_id: str) -> dict[str, Any]:
     return out
 
 
+_GENERIC_ICON_SKIP_HOSTS = {
+    "nixos.org",
+    "search.nixos.org",
+    "wiki.nixos.org",
+    "repology.org",
+    "pypi.org",
+    "crates.io",
+    "npmjs.com",
+    "www.npmjs.com",
+    "sourceforge.net",
+}
+
+
+def is_generic_fallback_icon(url: str) -> bool:
+    """Return True if `url` is a domain-favicon fallback that a dedicated app icon can upgrade."""
+    u = (url or "").lower()
+    return ("google.com/s2/favicons" in u) or ("icons.duckduckgo.com/ip3/" in u)
+
+
+def _extract_github_owner(url: str) -> str:
+    """Extract GitHub org/owner from `https://github.com/owner/repo` or `github:owner/repo`."""
+    raw = (url or "").strip()
+    if not raw:
+        return ""
+    m = re.match(r"^github:([A-Za-z0-9_.-]+)(?:/[A-Za-z0-9_.-]+)?", raw, re.I)
+    if m:
+        return m.group(1)
+    m = re.match(r"^https?://(?:www\.)?github\.com/([A-Za-z0-9_.-]+)(?:/|$)", raw, re.I)
+    if m and m.group(1).lower() not in ("topics", "explore", "search", "features", "orgs", "marketplace"):
+        return m.group(1)
+    return ""
+
+
+def resolve_origin_icon_url(
+    homepage_url: str = "",
+    repo_url: str = "",
+    flathub_id: str = "",
+) -> str:
+    """Derive a real application/origin icon URL from Flathub ID, origin repo, or official website.
+
+    Returns a fast `https://` URL immediately (no blocking HTTP call); `fetch_cached_image()`
+    then upgrades domain favicons to the origin site's own high-res apple-touch-icon/PNG and
+    auto-heals Flathub CDN icons via the Flathub v2 API in the background.
+    """
+    fh = (flathub_id or "").strip()
+    if fh:
+        return f"https://dl.flathub.org/repo/appstream/x86_64/icons/128x128/{fh}.png"
+
+    # Prefer official website origin icon over GitHub org avatar when homepage is a dedicated project domain
+    hp = (homepage_url or "").strip()
+    if hp.startswith(("http://", "https://")):
+        try:
+            parsed = urllib.parse.urlparse(hp)
+            host = (parsed.hostname or "").lower()
+            if host and host not in _GENERIC_ICON_SKIP_HOSTS:
+                gh_owner = _extract_github_owner(hp)
+                if gh_owner:
+                    return f"https://github.com/{gh_owner}.png?size=128"
+                if host in ("gitlab.com", "codeberg.org", "git.sr.ht"):
+                    # Fall through to repo_url or host favicon
+                    pass
+                else:
+                    return f"https://www.google.com/s2/favicons?domain={urllib.parse.quote(host)}&sz=128"
+        except Exception:
+            pass
+
+    for candidate in (repo_url, homepage_url):
+        gh_owner = _extract_github_owner(candidate)
+        if gh_owner:
+            return f"https://github.com/{gh_owner}.png?size=128"
+
+    if hp.startswith(("http://", "https://")):
+        try:
+            host = (urllib.parse.urlparse(hp).hostname or "").lower()
+            if host and host not in _GENERIC_ICON_SKIP_HOSTS:
+                return f"https://www.google.com/s2/favicons?domain={urllib.parse.quote(host)}&sz=128"
+        except Exception:
+            pass
+    return ""
+
+
+def fetch_origin_site_icon_url(homepage_url: str, timeout: int = 4) -> str:
+    """Discover the highest-resolution `<link rel="apple-touch-icon|icon">` directly from an origin site."""
+    hp = (homepage_url or "").strip()
+    if not hp.startswith(("http://", "https://")):
+        return ""
+    CACHE_DIR.mkdir(parents=True, exist_ok=True)
+    digest = hashlib.sha1(hp.lower().encode("utf-8")).hexdigest()[:16]
+    cache_file = CACHE_DIR / f"origin_icon_{digest}.json"
+    if _cache_fresh(cache_file, 168):  # 7 days
+        try:
+            data = json.loads(cache_file.read_text(encoding="utf-8"))
+            if isinstance(data, dict):
+                return str(data.get("icon_url") or "")
+        except Exception:
+            pass
+
+    best_url = ""
+    best_score = -1
+    try:
+        req = urllib.request.Request(
+            hp,
+            headers={
+                "User-Agent": BROWSER_UA,
+                "Accept": "text/html,application/xhtml+xml;q=0.9,*/*;q=0.8",
+            },
+        )
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            final_url = resp.geturl() or hp
+            html = resp.read(48_000).decode("utf-8", errors="ignore")
+        for tag in re.findall(r"<link\b[^>]*>", html, re.I):
+            rel_m = re.search(r"""\brel\s*=\s*['"]([^'"]+)['"]""", tag, re.I)
+            href_m = re.search(r"""\bhref\s*=\s*['"]([^'"]+)['"]""", tag, re.I)
+            if not rel_m or not href_m:
+                continue
+            rel = rel_m.group(1).lower()
+            if "icon" not in rel or "mask-icon" in rel:
+                continue
+            href = href_m.group(1).strip()
+            if not href or href.startswith("data:"):
+                continue
+            abs_u = urllib.parse.urljoin(final_url, href)
+            if not abs_u.startswith(("http://", "https://")):
+                continue
+            score = 10
+            if "apple-touch-icon" in rel:
+                score += 40
+            low_u = abs_u.lower().split("?", 1)[0]
+            if low_u.endswith(".png"):
+                score += 30
+            elif low_u.endswith(".svg"):
+                score += 28
+            elif low_u.endswith(".webp"):
+                score += 24
+            elif low_u.endswith(".ico"):
+                score += 8
+            sz_m = re.search(r"""\bsizes\s*=\s*['"](\d+)x\d+['"]""", tag, re.I)
+            if sz_m:
+                sz_v = int(sz_m.group(1))
+                score += min(45, sz_v // 4)
+            if score > best_score:
+                best_score = score
+                best_url = abs_u
+    except Exception:
+        pass
+
+    try:
+        cache_file.write_text(json.dumps({"icon_url": best_url}), encoding="utf-8")
+    except Exception:
+        pass
+    return best_url
+
+
 def _detect_image_ext(raw: bytes, url: str = "") -> str:
     """Validate raw image magic bytes and return the proper extension, or '' if not an image."""
     if not raw or len(raw) < 12:
@@ -303,6 +456,8 @@ def _detect_image_ext(raw: bytes, url: str = "") -> str:
         return ".gif"
     if head.startswith(b"BM"):
         return ".bmp"
+    if head[:4] == b"\x00\x00\x01\x00":
+        return ".ico"
     # SVG check (must NOT be an HTML error page)
     lead = raw[:512].lstrip().lower()
     if b"<svg" in lead and b"<html" not in lead and b"<!doctype html" not in lead:
@@ -310,25 +465,13 @@ def _detect_image_ext(raw: bytes, url: str = "") -> str:
     return ""
 
 
-def fetch_cached_image(url: str, timeout: int = 10, min_bytes: int = 64) -> Path | None:
-    """Download an icon or screenshot URL once into ~/.cache/imagineos/chameleon/images/.
-
-    Validates image magic bytes so HTML error pages / 403 stubs are never cached as images.
-    """
-    if not url or not url.startswith(("http://", "https://")):
-        return None
-    IMAGE_CACHE_DIR.mkdir(parents=True, exist_ok=True)
-    digest = hashlib.sha1(url.encode("utf-8")).hexdigest()
-    for ext in (".png", ".jpg", ".webp", ".gif", ".svg", ".bmp"):
-        cand = IMAGE_CACHE_DIR / f"{digest}{ext}"
-        if cand.is_file() and cand.stat().st_size >= min_bytes:
-            return cand
+def _download_image_bytes(url: str, timeout: int = 10, min_bytes: int = 64) -> tuple[bytes, str] | None:
     try:
         req = urllib.request.Request(
             url,
             headers={
                 "User-Agent": BROWSER_UA,
-                "Accept": "image/avif,image/webp,image/png,image/jpeg,image/gif,image/svg+xml,*/*;q=0.8",
+                "Accept": "image/avif,image/webp,image/png,image/jpeg,image/gif,image/svg+xml,image/x-icon,*/*;q=0.8",
             },
         )
         with urllib.request.urlopen(req, timeout=timeout) as resp:
@@ -338,6 +481,64 @@ def fetch_cached_image(url: str, timeout: int = 10, min_bytes: int = 64) -> Path
         ext = _detect_image_ext(raw, url)
         if not ext:
             return None
+        return raw, ext
+    except Exception:
+        return None
+
+
+def fetch_cached_image(url: str, timeout: int = 10, min_bytes: int = 64) -> Path | None:
+    """Download an icon or screenshot URL once into ~/.cache/imagineos/chameleon/images/.
+
+    Validates image magic bytes so HTML error pages / 403 stubs are never cached as images.
+    Automatically upgrades domain-favicon URLs to the origin site's own high-res PNG/SVG icon
+    when available, and self-heals Flathub AppStream CDN icons via the Flathub v2 API.
+    """
+    if not url or not url.startswith(("http://", "https://")):
+        return None
+    IMAGE_CACHE_DIR.mkdir(parents=True, exist_ok=True)
+    digest = hashlib.sha1(url.encode("utf-8")).hexdigest()
+    for ext in (".png", ".jpg", ".webp", ".gif", ".svg", ".bmp", ".ico"):
+        cand = IMAGE_CACHE_DIR / f"{digest}{ext}"
+        if cand.is_file() and cand.stat().st_size >= min_bytes:
+            return cand
+
+    got: tuple[bytes, str] | None = None
+
+    # 1. For domain-favicon fallback URLs, prefer the origin website's own high-res PNG/SVG icon first
+    if "google.com/s2/favicons" in url:
+        try:
+            qs = urllib.parse.parse_qs(urllib.parse.urlparse(url).query)
+            host = (qs.get("domain") or [""])[0].strip()
+            if host:
+                origin_icon = fetch_origin_site_icon_url(f"https://{host}", timeout=min(timeout, 4))
+                if origin_icon:
+                    got = _download_image_bytes(origin_icon, timeout=min(timeout, 6), min_bytes=min_bytes)
+                if got is None:
+                    got = _download_image_bytes(url, timeout=min(timeout, 6), min_bytes=min_bytes)
+                if got is None:
+                    got = _download_image_bytes(
+                        f"https://icons.duckduckgo.com/ip3/{urllib.parse.quote(host)}.ico",
+                        timeout=min(timeout, 6),
+                        min_bytes=min_bytes,
+                    )
+        except Exception:
+            got = None
+    else:
+        got = _download_image_bytes(url, timeout=timeout, min_bytes=min_bytes)
+        # 2. Self-heal Flathub CDN icon URLs via live Flathub v2 appstream metadata if a static path 404s
+        if got is None and "dl.flathub.org/" in url:
+            m = re.search(r"/icons/\d+x\d+/([A-Za-z0-9_.-]+)\.png$", url)
+            if m:
+                fh_id = m.group(1)
+                det = fetch_flathub_app_detail(fh_id)
+                alt_icon = str((det or {}).get("icon") or "").strip()
+                if alt_icon and alt_icon != url:
+                    got = _download_image_bytes(alt_icon, timeout=timeout, min_bytes=min_bytes)
+
+    if got is None:
+        return None
+    raw, ext = got
+    try:
         target = IMAGE_CACHE_DIR / f"{digest}{ext}"
         tmp = target.with_suffix(target.suffix + ".tmp")
         tmp.write_bytes(raw)
