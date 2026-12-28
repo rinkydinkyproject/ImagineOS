@@ -14,11 +14,13 @@ Supports two complementary modes:
 """
 from __future__ import annotations
 
+import base64
 import json
 import os
 import re
 import shutil
 import subprocess
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -28,14 +30,124 @@ from typing import Any, Callable
 from .metadata import resolve_origin_icon_url
 from .models import AppItem, UpdateItem, detect_distro_family, get_distro_info, get_system_arch
 
+NIX_SEARCH_DEFAULT_SCHEMA = 53
 NIX_SEARCH_API_URLS = [
-    "https://search.nixos.org/backend/latest-43-nixos-unstable/_search",
-    "https://search.nixos.org/backend/latest-42-nixos-unstable/_search",
-    "https://search.nixos.org/backend/latest-43-nixos-24.11/_search",
+    f"https://search.nixos.org/backend/latest-{NIX_SEARCH_DEFAULT_SCHEMA}-nixos-unstable/_search",
+    f"https://search.nixos.org/backend/latest-{NIX_SEARCH_DEFAULT_SCHEMA}-nixos-26.11/_search",
+    f"https://search.nixos.org/backend/latest-{NIX_SEARCH_DEFAULT_SCHEMA}-nixos-26.05/_search",
 ]
 # Public read-only Elasticsearch credentials published by search.nixos.org frontend JS
 NIX_SEARCH_AUTH = "Basic YVdWU0FMWHBadjpYOGdQSG56TDUyd0ZFZWt1eHNmUTljU2g="
 NIX_USER_AGENT = "ChameleonInstaller/0.9 (+https://imagineos.net)"
+NIX_SCHEMA_CACHE_FILE = Path(os.path.expanduser("~/.cache/chameleon/nix_search_schema.json"))
+NIX_SCHEMA_CACHE_TTL = 86400  # 24 hours
+_NIX_SEARCH_CFG_MEM: dict[str, Any] | None = None
+
+
+def _discover_nix_search_schema(force: bool = False) -> tuple[list[str], str]:
+    """Return live (urls, auth_header) for search.nixos.org, auto-discovering schema bumps on 404."""
+    global _NIX_SEARCH_CFG_MEM
+    now = time.time()
+    if not force and _NIX_SEARCH_CFG_MEM and (now - float(_NIX_SEARCH_CFG_MEM.get("ts", 0))) < NIX_SCHEMA_CACHE_TTL:
+        return list(_NIX_SEARCH_CFG_MEM["urls"]), str(_NIX_SEARCH_CFG_MEM["auth"])
+
+    if not force and NIX_SCHEMA_CACHE_FILE.is_file():
+        try:
+            cached = json.loads(NIX_SCHEMA_CACHE_FILE.read_text(encoding="utf-8"))
+            if (
+                isinstance(cached, dict)
+                and cached.get("urls")
+                and cached.get("auth")
+                and (now - float(cached.get("ts", 0))) < NIX_SCHEMA_CACHE_TTL
+            ):
+                _NIX_SEARCH_CFG_MEM = cached
+                return list(cached["urls"]), str(cached["auth"])
+        except Exception:
+            pass
+
+    if not force:
+        return list(NIX_SEARCH_API_URLS), NIX_SEARCH_AUTH
+
+    # Live auto-discovery from search.nixos.org frontend bundle
+    try:
+        req = urllib.request.Request("https://search.nixos.org/packages", headers={"User-Agent": NIX_USER_AGENT})
+        with urllib.request.urlopen(req, timeout=8) as resp:
+            html = resp.read().decode("utf-8", errors="ignore")
+        js_urls = re.findall(r'src="([^"]*index\.[^"]+\.js[^"]*)"', html) or re.findall(r'src="([^"]+\.js[^"]*)"', html)
+        schema_ver: int | None = None
+        auth_hdr = NIX_SEARCH_AUTH
+        branches: list[str] = ["nixos-unstable"]
+        for u in js_urls[:4]:
+            full = u if u.startswith("http") else "https://search.nixos.org" + (u if u.startswith("/") else "/" + u)
+            try:
+                jreq = urllib.request.Request(full, headers={"User-Agent": NIX_USER_AGENT})
+                with urllib.request.urlopen(jreq, timeout=8) as jr:
+                    js = jr.read().decode("utf-8", errors="ignore")
+                m_ver = re.search(r'elasticsearchMappingSchemaVersion\s*:\s*parseInt\(\s*["\'](\d+)["\']\s*\)', js)
+                if m_ver:
+                    schema_ver = int(m_ver.group(1))
+                m_u = re.search(r'elasticsearchUsername\s*:\s*["\']([^"\']+)["\']', js)
+                m_p = re.search(r'elasticsearchPassword\s*:\s*["\']([^"\']+)["\']', js)
+                if m_u and m_p:
+                    tok = base64.b64encode(f"{m_u.group(1)}:{m_p.group(1)}".encode("utf-8")).decode("ascii")
+                    auth_hdr = f"Basic {tok}"
+                found_br = re.findall(r'"branch"\s*:\s*"(nixos-[0-9.]+)"', js)
+                for b in reversed(found_br):
+                    if b not in branches:
+                        branches.append(b)
+                if schema_ver is not None:
+                    break
+            except Exception:
+                continue
+        if schema_ver is not None:
+            urls = [f"https://search.nixos.org/backend/latest-{schema_ver}-{b}/_search" for b in branches[:3]]
+            payload = {"ts": now, "schema": schema_ver, "urls": urls, "auth": auth_hdr}
+            _NIX_SEARCH_CFG_MEM = payload
+            try:
+                NIX_SCHEMA_CACHE_FILE.parent.mkdir(parents=True, exist_ok=True)
+                NIX_SCHEMA_CACHE_FILE.write_text(json.dumps(payload), encoding="utf-8")
+            except OSError:
+                pass
+            return urls, auth_hdr
+    except Exception:
+        pass
+    return list(NIX_SEARCH_API_URLS), NIX_SEARCH_AUTH
+
+
+def _post_nix_search(body: dict[str, Any], timeout: int = 8) -> list[dict[str, Any]]:
+    """POST a query to search.nixos.org, auto-refreshing the schema index on 404/401/403."""
+    raw_body = json.dumps(body).encode("utf-8")
+    urls, auth_hdr = _discover_nix_search_schema(force=False)
+    for attempt in range(2):
+        need_rediscover = False
+        for url in urls:
+            try:
+                req = urllib.request.Request(
+                    url,
+                    data=raw_body,
+                    headers={
+                        "Content-Type": "application/json",
+                        "Authorization": auth_hdr,
+                        "User-Agent": NIX_USER_AGENT,
+                    },
+                )
+                with urllib.request.urlopen(req, timeout=timeout) as resp:
+                    data = json.loads(resp.read().decode("utf-8"))
+                hits = (data.get("hits") or {}).get("hits") or []
+                return [h.get("_source") or {} for h in hits if isinstance(h, dict)]
+            except urllib.error.HTTPError as he:
+                if he.code in (401, 403, 404):
+                    need_rediscover = True
+                continue
+            except Exception:
+                continue
+        if need_rediscover and attempt == 0:
+            new_urls, new_auth = _discover_nix_search_schema(force=True)
+            if new_urls != urls or new_auth != auth_hdr:
+                urls, auth_hdr = new_urls, new_auth
+                continue
+        break
+    return []
 
 NIX_EXTRA_BIN_DIRS = [
     Path("/run/current-system/sw/bin"),
@@ -169,6 +281,9 @@ def _installed_nix_map() -> dict[str, dict[str, str]]:
                         "profile_key": key_name,
                         "version": ver or "Nix Profile",
                         "store_path": sp,
+                        "original_url": str(el.get("originalUrl") or ""),
+                        "flake_url": str(el.get("url") or ""),
+                        "source_kind": "profile",
                     }
                     out[(attr or key_name).lower()] = entry
                     if key_name:
@@ -188,10 +303,33 @@ def _installed_nix_map() -> dict[str, dict[str, str]]:
                     m = re.match(r"^(.+?)-([0-9][A-Za-z0-9._+-]*)$", ln)
                     nm = m.group(1) if m else ln
                     ver = m.group(2) if m else "installed"
-                    out[nm.lower()] = {"name": nm, "attr": nm, "profile_key": nm, "version": ver, "store_path": ""}
+                    out[nm.lower()] = {
+                        "name": nm,
+                        "attr": nm,
+                        "profile_key": nm,
+                        "version": ver,
+                        "store_path": "",
+                        "original_url": "",
+                        "flake_url": "",
+                        "source_kind": "nix-env",
+                    }
         except Exception:
             pass
     return out
+
+
+def _unique_installed_nix(installed_map: dict[str, dict[str, str]] | None = None) -> list[dict[str, str]]:
+    """Return deduplicated installed Nix package entries keyed by profile_key."""
+    imap = installed_map if installed_map is not None else _installed_nix_map()
+    seen: set[str] = set()
+    entries: list[dict[str, str]] = []
+    for e in imap.values():
+        k = (e.get("profile_key") or e.get("attr") or e.get("name") or "").lower()
+        if not k or k in seen:
+            continue
+        seen.add(k)
+        entries.append(e)
+    return entries
 
 
 def _find_local_nix_desktop_icon(store_path: str, attr: str) -> str:
@@ -301,26 +439,7 @@ def _search_nix_online(query: str, limit: int = 25) -> list[dict[str, Any]]:
             "package_maintainers_set",
         ],
     }
-    raw_body = json.dumps(body).encode("utf-8")
-    for url in NIX_SEARCH_API_URLS:
-        try:
-            req = urllib.request.Request(
-                url,
-                data=raw_body,
-                headers={
-                    "Content-Type": "application/json",
-                    "Authorization": NIX_SEARCH_AUTH,
-                    "User-Agent": NIX_USER_AGENT,
-                },
-            )
-            with urllib.request.urlopen(req, timeout=8) as resp:
-                data = json.loads(resp.read().decode("utf-8"))
-            hits = ((data.get("hits") or {}).get("hits") or [])
-            if hits:
-                return [h.get("_source") or {} for h in hits if isinstance(h, dict)]
-        except Exception:
-            continue
-    return []
+    return _post_nix_search(body, timeout=8)
 
 
 def _search_nix_local(query: str, limit: int = 25) -> list[dict[str, Any]]:
@@ -419,27 +538,168 @@ def search_nix(query: str, limit: int = 25, online_override: list[dict[str, Any]
     return items
 
 
+def _ver_tuple(ver: str) -> tuple[int, ...]:
+    nums = re.findall(r"\d+", ver or "")
+    return tuple(int(n) for n in nums[:6])
+
+
+def _nix_versions_differ_newer(current: str, upstream: str) -> bool:
+    """Return True when `upstream` represents a genuinely newer version than `current`."""
+    c = (current or "").strip().lstrip("vV")
+    u = (upstream or "").strip().lstrip("vV")
+    if not u or u.lower() in ("nixpkgs", "latest", "installed", "nix profile"):
+        return False
+    if not c or c.lower() in ("nixpkgs", "installed", "nix profile"):
+        return True
+    if c == u:
+        return False
+    ct, ut = _ver_tuple(c), _ver_tuple(u)
+    if ct and ut:
+        if ut != ct:
+            return ut > ct
+        return False
+    return c != u
+
+
+def _batch_lookup_nixpkgs_versions(attrs: list[str]) -> dict[str, str]:
+    """Batch-query search.nixos.org for the latest nixpkgs-unstable versions of installed attrs."""
+    clean = sorted({a.strip() for a in attrs if a and a.strip()})
+    if not clean:
+        return {}
+    body = {
+        "from": 0,
+        "size": max(len(clean) * 2, 20),
+        "query": {
+            "bool": {
+                "filter": [
+                    {"term": {"type": "package"}},
+                    {"terms": {"package_attr_name": clean}},
+                ]
+            }
+        },
+        "_source": ["package_attr_name", "package_pname", "package_pversion"],
+    }
+    hits = _post_nix_search(body, timeout=8)
+    out: dict[str, str] = {}
+    for h in hits:
+        attr = str(h.get("package_attr_name") or "").strip()
+        ver = str(h.get("package_pversion") or "").strip()
+        if attr and ver:
+            out[attr.lower()] = ver
+    return out
+
+
+def _probe_nix_profile_dry_run(nix_bin: str) -> tuple[bool, list[str]]:
+    """Run `nix profile upgrade --all --dry-run` and return (ok, lines_indicating_changes)."""
+    try:
+        r = subprocess.run(
+            [nix_bin, "--extra-experimental-features", "nix-command flakes", "profile", "upgrade", "--all", "--dry-run"],
+            capture_output=True,
+            text=True,
+            timeout=20,
+            env=_nix_env_dict(),
+        )
+        combined = "\n".join(filter(None, [r.stdout, r.stderr]))
+        if r.returncode != 0:
+            return False, []
+        change_lines = [
+            ln.strip()
+            for ln in combined.splitlines()
+            if re.search(
+                r"(upgrading\s+'|these\s+\d+\s+path|will be fetched|will be built|updating\s+element)",
+                ln,
+                re.I,
+            )
+        ]
+        return True, change_lines
+    except Exception:
+        return False, []
+
+
 def check_nix_updates() -> list[UpdateItem]:
-    """Check if Nix profile packages are present (Nix profile upgrades atomically on Update All)."""
+    """Check installed Nix profile packages against latest Nixpkgs versions (no phantom updates)."""
     st = detect_nix_status()
     if not st["installed"]:
         return []
-    installed = _installed_nix_map()
-    if not installed:
+    entries = _unique_installed_nix(_installed_nix_map())
+    if not entries:
         return []
-    # Nix profile does not expose a fast dry-run version diff without evaluating full nixpkgs;
-    # surface a single clean Nixpkgs profile sync item when user has Nix profile packages installed.
-    return [
-        UpdateItem(
-            id="nix:profile-all",
-            name=f"Nixpkgs Profile ({len(installed)} package(s))",
-            source_type="nix",
-            source_label="NixOS · Nixpkgs" if st["is_nixos"] else "Nix · Nixpkgs",
-            current_version="installed",
-            new_version="latest nixpkgs",
-            install_ref="--all",
-        )
+
+    lbl = "NixOS · Nixpkgs" if st["is_nixos"] else "Nix · Nixpkgs"
+    updates: list[UpdateItem] = []
+
+    nixpkgs_entries = [
+        e for e in entries
+        if not e.get("original_url") or "nixpkgs" in e.get("original_url", "").lower()
     ]
+    third_party_entries = [e for e in entries if e not in nixpkgs_entries]
+
+    # Fast single-request online version check for nixpkgs-installed packages
+    online_versions = _batch_lookup_nixpkgs_versions([e["attr"] for e in nixpkgs_entries])
+    unresolved_any = False
+
+    for e in nixpkgs_entries:
+        attr = e["attr"]
+        pkey = e.get("profile_key") or attr
+        cur_ver = e.get("version") or "installed"
+        up_ver = online_versions.get(attr.lower(), "")
+        if not up_ver:
+            unresolved_any = True
+            continue
+        if _nix_versions_differ_newer(cur_ver, up_ver):
+            curated = _curated_nix_meta(attr)
+            updates.append(
+                UpdateItem(
+                    id=f"nix:{pkey}",
+                    name=curated["name"] if curated else attr,
+                    source_type="nix",
+                    source_label=lbl,
+                    current_version=cur_ver,
+                    new_version=up_ver,
+                    install_ref=pkey,
+                    extra={"attr": attr, "original_url": e.get("original_url", "")},
+                )
+            )
+
+    # If any packages come from 3rd-party flakes or couldn't be looked up online,
+    # probe `nix profile upgrade --all --dry-run` so we only report real pending upgrades.
+    nix_bin = st.get("nix_bin") or ""
+    if (third_party_entries or (unresolved_any and not online_versions)) and nix_bin:
+        ok_dry, change_lines = _probe_nix_profile_dry_run(nix_bin)
+        if ok_dry and change_lines:
+            # Parse explicit `upgrading 'pkg' from ... to ...` lines when Nix prints them
+            matched_specific = False
+            for ln in change_lines:
+                m = re.search(r"upgrading\s+'([^']+)'", ln, re.I)
+                if m:
+                    pk = m.group(1)
+                    if not any(u.install_ref == pk for u in updates):
+                        updates.append(
+                            UpdateItem(
+                                id=f"nix:{pk}",
+                                name=pk,
+                                source_type="nix",
+                                source_label=lbl,
+                                current_version="installed",
+                                new_version="latest flake",
+                                install_ref=pk,
+                            )
+                        )
+                        matched_specific = True
+            if not matched_specific and not updates:
+                updates.append(
+                    UpdateItem(
+                        id="nix:profile-all",
+                        name=f"Nixpkgs Profile ({len(entries)} package(s))",
+                        source_type="nix",
+                        source_label=lbl,
+                        current_version="installed",
+                        new_version="latest nixpkgs",
+                        install_ref="--all",
+                    )
+                )
+
+    return updates
 
 
 def get_nix_install_options(distro_family: str | None = None) -> list[dict[str, Any]]:
@@ -841,30 +1101,91 @@ def remove_nix_package(
 
 
 def upgrade_nix_packages(
+    target_ref: str = "",
     log_cb: Callable[[str], None] | None = None,
     pct_cb: Callable[[int], None] | None = None,
     proc_cb: Callable[[subprocess.Popen], None] | None = None,
     cfg: dict | None = None,
 ) -> tuple[bool, str]:
-    """Upgrade all user Nix profile packages (and re-sync NIX shortcut labels on non-NixOS)."""
+    """Upgrade Nix profile packages (all or single) with `--refresh`, legacy `nix-env` fallback, and before/after diff."""
     nix_bin = find_nix_binary("nix")
     nix_env = find_nix_binary("nix-env")
+    nix_chan = find_nix_binary("nix-channel")
     if not nix_bin and not nix_env:
         return True, "Nix not installed (skipped)."
-    if nix_bin:
-        cmd = [nix_bin, "--extra-experimental-features", "nix-command flakes", "profile", "upgrade", "--all"]
+
+    before_entries = {e["profile_key"].lower(): e for e in _unique_installed_nix(_installed_nix_map())}
+    if not before_entries:
+        if log_cb:
+            log_cb("[*] No Nix user profile packages installed yet (nothing to upgrade).")
+        if pct_cb:
+            pct_cb(100)
+        return True, "No Nix profile packages installed."
+
+    clean_target = (target_ref or "").strip()
+    is_all = (not clean_target) or clean_target == "--all"
+    has_legacy_only = all(e.get("source_kind") == "nix-env" for e in before_entries.values())
+
+    def _run_stream(cmd: list[str]) -> tuple[int, list[str]]:
+        if log_cb:
+            log_cb(f"$ {' '.join(cmd)}")
+        proc = subprocess.Popen(
+            cmd,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            text=True,
+            bufsize=1,
+            env=_nix_env_dict(),
+        )
+        if proc_cb:
+            proc_cb(proc)
+        lines: list[str] = []
+        assert proc.stdout is not None
+        for raw in proc.stdout:
+            s = raw.rstrip()
+            if s:
+                lines.append(s)
+                if log_cb:
+                    log_cb(s)
+        return proc.wait(), lines
+
+    if pct_cb:
+        pct_cb(15)
+
+    rc = 0
+    out_lines: list[str] = []
+    if nix_bin and not has_legacy_only:
+        profile_arg = "--all" if is_all else clean_target
+        cmd = [
+            nix_bin,
+            "--extra-experimental-features",
+            "nix-command flakes",
+            "profile",
+            "upgrade",
+            "--refresh",
+            profile_arg,
+        ]
+        rc, out_lines = _run_stream(cmd)
+
+        joined = "\n".join(out_lines).lower()
+        # Fallback cleanly if user has a legacy nix-env manifest incompatible with `nix profile`
+        if rc != 0 and nix_env and ("incompatible with 'nix profile'" in joined or "manifest" in joined):
+            if log_cb:
+                log_cb("[*] Detected legacy nix-env profile — updating channels and upgrading via nix-env...")
+            if nix_chan:
+                _run_stream([nix_chan, "--update"])
+            rc, out_lines = _run_stream([nix_env, "-u", "*" if is_all else clean_target])
+        elif "was not installed from an unlocked flake" in joined or "does not have an originalurl" in joined:
+            if log_cb:
+                log_cb("[!] Note: One or more Nix packages were installed from a locked flake reference and must be reinstalled from an unlocked ref (e.g. nixpkgs#<pkg>) to auto-upgrade.")
     else:
-        cmd = [nix_env, "-u", "*"]
-    if log_cb:
-        log_cb(f"$ {' '.join(cmd)}")
-    proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, bufsize=1, env=_nix_env_dict())
-    if proc_cb:
-        proc_cb(proc)
-    assert proc.stdout is not None
-    for raw in proc.stdout:
-        if log_cb and raw.strip():
-            log_cb(raw.rstrip())
-    rc = proc.wait()
+        if nix_chan:
+            _run_stream([nix_chan, "--update"])
+        rc, out_lines = _run_stream([nix_env, "-u", "*" if is_all else clean_target])
+
+    if pct_cb:
+        pct_cb(85 if rc == 0 else 0)
+
     if rc == 0 and not is_nixos_host():
         try:
             from .shortcut_labels import label_installed_nix_apps, prune_orphaned_shortcut_overrides
@@ -872,6 +1193,31 @@ def upgrade_nix_packages(
             label_installed_nix_apps(cfg=cfg, log_cb=log_cb)
         except Exception:
             pass
+
+    if rc != 0:
+        if pct_cb:
+            pct_cb(0)
+        return False, f"Nix upgrade exited with code {rc}."
+
+    after_entries = {e["profile_key"].lower(): e for e in _unique_installed_nix(_installed_nix_map())}
+    upgraded: list[str] = []
+    for k, a_entry in after_entries.items():
+        b_entry = before_entries.get(k)
+        if not b_entry:
+            continue
+        if (
+            a_entry.get("store_path") != b_entry.get("store_path")
+            or a_entry.get("version") != b_entry.get("version")
+        ):
+            upgraded.append(f"{a_entry['name']} ({b_entry.get('version', '?')} -> {a_entry.get('version', '?')})")
+
     if pct_cb:
-        pct_cb(100 if rc == 0 else 0)
-    return rc == 0, ("Nix packages updated!" if rc == 0 else f"Nix upgrade exited with code {rc}.")
+        pct_cb(100)
+
+    if upgraded:
+        summary = f"Updated {len(upgraded)} Nix package(s): {', '.join(upgraded[:4])}" + ("…" if len(upgraded) > 4 else ".")
+    else:
+        summary = f"All {len(after_entries)} Nix package(s) are already at the latest nixpkgs revision."
+    if log_cb:
+        log_cb(f"[+] {summary}")
+    return True, summary

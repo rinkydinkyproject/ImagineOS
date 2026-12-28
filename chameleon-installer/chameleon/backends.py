@@ -3099,8 +3099,16 @@ def apply_selected_updates(
         return False, f"Nix setup ({method}) failed (exit {rc}).", reboot_flag[0]
 
     if mode == "nix_only":
-        ok_n, msg_n = upgrade_nix_packages(log_cb=log_cb, pct_cb=pct_cb, proc_cb=proc_cb)
+        ok_n, msg_n = upgrade_nix_packages(target_ref="--all", log_cb=log_cb, pct_cb=pct_cb, proc_cb=proc_cb)
         return ok_n, msg_n, False
+
+    if mode == "single_nix":
+        ok_n, msg_n = upgrade_nix_packages(target_ref=target_ref or "--all", log_cb=log_cb, pct_cb=pct_cb, proc_cb=proc_cb)
+        return ok_n, msg_n, False
+
+    if mode == "snap_only":
+        ok_s, msg_s = upgrade_snap_packages(log_cb=log_cb, pct_cb=pct_cb, proc_cb=proc_cb, run_priv_cb=_run_privileged)
+        return ok_s, msg_s, False
 
     if mode == "self_update":
         return perform_chameleon_self_update(
@@ -3239,6 +3247,16 @@ def apply_selected_updates(
                 reboot_flag[0],
             )
         aur_note = f"{aur_upd} AUR" if include_aur else "AUR skipped"
+        nix_note = ""
+        if detect_nix_status()["installed"]:
+            if log_cb:
+                log_cb("[*] Step 4b: Upgrading cross-distro Nix profile packages & syncing NIX labels...")
+            ok_nx, msg_nx = upgrade_nix_packages(log_cb=log_cb, proc_cb=proc_cb)
+            nix_note = " · Nix synced" if ok_nx else f" · Nix warning: {msg_nx}"
+        if should_show_snaps() and detect_snap_status()["installed"]:
+            if log_cb:
+                log_cb("[*] Step 4c: Refreshing Snap packages & syncing SNAP labels...")
+            upgrade_snap_packages(log_cb=log_cb, proc_cb=proc_cb, run_priv_cb=_run_privileged)
         self_note = ""
         try:
             su_info = check_chameleon_self_update(force=False)
@@ -3256,7 +3274,7 @@ def apply_selected_updates(
                 self_note = f" · Chameleon -> v{su_info.latest_version}" if su_ok else f" · Chameleon self-update note: {su_msg}"
         except Exception:
             pass
-        return True, f"All Arch/CachyOS updates complete! ({ai_summary} + pacman/Flatpak synced · {aur_note}{self_note}).", reboot_flag[0]
+        return True, f"All Arch/CachyOS updates complete! ({ai_summary} + pacman/Flatpak synced · {aur_note}{nix_note}{self_note}).", reboot_flag[0]
 
     if family in ("debian", "fedora", "gentoo", "slackware"):
         upg_action = {
@@ -3283,7 +3301,9 @@ def apply_selected_updates(
         if detect_nix_status()["installed"]:
             if log_cb:
                 log_cb("[*] Step 4b: Upgrading cross-distro Nix profile packages & syncing NIX labels...")
-            upgrade_nix_packages(log_cb=log_cb, proc_cb=proc_cb)
+            ok_nx, msg_nx = upgrade_nix_packages(log_cb=log_cb, proc_cb=proc_cb)
+            if not ok_nx and log_cb:
+                log_cb(f"[!] Nix upgrade note: {msg_nx}")
         if should_show_snaps() and detect_snap_status()["installed"]:
             if log_cb:
                 log_cb("[*] Step 4c: Refreshing Snap packages & syncing SNAP labels...")
@@ -3326,7 +3346,9 @@ def apply_selected_updates(
     if detect_nix_status()["installed"]:
         if log_cb:
             log_cb("[*] Step 2b: Upgrading cross-distro Nix profile packages & syncing NIX labels...")
-        upgrade_nix_packages(log_cb=log_cb, proc_cb=proc_cb)
+        ok_nx, msg_nx = upgrade_nix_packages(log_cb=log_cb, proc_cb=proc_cb)
+        if not ok_nx and log_cb:
+            log_cb(f"[!] Nix upgrade note: {msg_nx}")
     if should_show_snaps() and detect_snap_status()["installed"]:
         if log_cb:
             log_cb("[*] Step 2c: Refreshing Snap packages & syncing SNAP labels...")

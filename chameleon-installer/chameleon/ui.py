@@ -4254,6 +4254,12 @@ class ChameleonMainWindow(QMainWindow):
             self.btn_upd_aur.clicked.connect(lambda: self._apply_updates("aur_only"))
             top.addWidget(self.btn_upd_aur)
 
+        if detect_nix_status()["installed"]:
+            self.btn_upd_nix = QPushButton("Update Nix")
+            self.btn_upd_nix.setToolTip("Refresh Nixpkgs and upgrade all Nix profile packages (--refresh)")
+            self.btn_upd_nix.clicked.connect(lambda: self._apply_updates("nix_only"))
+            top.addWidget(self.btn_upd_nix)
+
         self.btn_upd_all = QPushButton("Update All…")
         self.btn_upd_all.setProperty("primary", "true")
         self.btn_upd_all.setToolTip("Update System, Flatpaks, and optionally AppImages together")
@@ -5008,6 +5014,11 @@ class ChameleonMainWindow(QMainWindow):
             self._apply_updates("single_appimage", adv.install_ref)
         elif adv.source_type == "aur":
             self._apply_updates("single_aur", adv.install_ref)
+        elif adv.source_type == "nix":
+            ref = adv.install_ref or "--all"
+            self._apply_updates("nix_only" if ref == "--all" else "single_nix", ref)
+        elif adv.source_type == "snap":
+            self._apply_updates("snap_only")
         elif adv.source_type == "flatpak":
             self._apply_updates("flatpaks_only")
         else:
@@ -5769,6 +5780,21 @@ class ChameleonMainWindow(QMainWindow):
                 btn.setToolTip("Build & update this individual AUR package now")
                 btn.clicked.connect(lambda _c=False, r=upd.install_ref or upd.name: self._apply_updates("single_aur", r))
                 self.updates_table.setCellWidget(row_idx, 5, btn)
+            elif upd.source_type == "nix":
+                btn = QPushButton("UPDATE")
+                btn.setProperty("pill", "get")
+                ref = upd.install_ref or "--all"
+                btn.setToolTip("Refresh Nixpkgs and upgrade this Nix package now")
+                btn.clicked.connect(
+                    lambda _c=False, r=ref: self._apply_updates("nix_only" if r == "--all" else "single_nix", r)
+                )
+                self.updates_table.setCellWidget(row_idx, 5, btn)
+            elif upd.source_type == "snap":
+                btn = QPushButton("UPDATE")
+                btn.setProperty("pill", "get")
+                btn.setToolTip("Refresh Snap packages now")
+                btn.clicked.connect(lambda _c=False: self._apply_updates("snap_only"))
+                self.updates_table.setCellWidget(row_idx, 5, btn)
             else:
                 self.updates_table.setItem(row_idx, 5, QTableWidgetItem("Included in Update All"))
 
@@ -5829,7 +5855,19 @@ class ChameleonMainWindow(QMainWindow):
             else (
                 "Chameleon Installer Self-Update"
                 if mode == "self_update"
-                else (f"AUR: {target_ref}" if mode == "single_aur" else mode)
+                else (
+                    f"AUR: {target_ref}"
+                    if mode == "single_aur"
+                    else (
+                        "Nixpkgs Profile Upgrade"
+                        if mode == "nix_only"
+                        else (
+                            f"Nix: {target_ref}"
+                            if mode == "single_nix"
+                            else ("Snap Refresh" if mode == "snap_only" else mode)
+                        )
+                    )
+                )
             )
         )
         self._set_status(f"Applying updates ({mode_desc})…")
