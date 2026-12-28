@@ -48,6 +48,14 @@ if [[ -f "${PROJECT_DIR}/tools/storage-wizard/imagineos_storage_wizard.py" ]]; t
     install -Dm 0644 "${PROJECT_DIR}/tools/storage-wizard/imagineos-storage-wizard.desktop" "${OVERLAY}/usr/share/applications/imagineos-storage-wizard.desktop"
 fi
 
+# Stage ImagineOS Sound Configurator (Experimental) — PipeWire Stereo / 2.1 / 5.1 / 7.1 Upmix Profiles
+if [[ -f "${PROJECT_DIR}/tools/sound-configurator/imagineos_sound_config.py" ]]; then
+    install -Dm 0644 "${PROJECT_DIR}/tools/sound-configurator/imagineos_sound_config.py" "${OVERLAY}/usr/lib/imagineos-sound-config/imagineos_sound_config.py"
+    install -Dm 0755 "${PROJECT_DIR}/tools/sound-configurator/imagineos-sound-config" "${OVERLAY}/usr/bin/imagineos-sound-config"
+    install -Dm 0644 "${PROJECT_DIR}/tools/sound-configurator/imagineos-sound-config.desktop" "${OVERLAY}/usr/share/applications/imagineos-sound-config.desktop"
+    python3 "${PROJECT_DIR}/tools/sound-configurator/imagineos_sound_config.py" --export-presets "${OVERLAY}/usr/share/imagineos/sound-profiles" >/dev/null
+fi
+
 build_pkg() {
     local name="$1" summary="$2" requires="$3" post="$4" triggers="$5"
     shift 5
@@ -238,7 +246,11 @@ fi
     "usr/share/applications/imagineos-migrate.desktop" \
     "usr/lib/imagineos-storage-wizard" \
     "usr/bin/imagineos-storage-wizard" \
-    "usr/share/applications/imagineos-storage-wizard.desktop"
+    "usr/share/applications/imagineos-storage-wizard.desktop" \
+    "usr/lib/imagineos-sound-config" \
+    "usr/bin/imagineos-sound-config" \
+    "usr/share/applications/imagineos-sound-config.desktop" \
+    "usr/share/imagineos/sound-profiles"
 
 build_pkg "imagineos-branding-themes" \
     "ImagineOS Purple Dark System Themes & Permanent Branding Guard (OS Identity, SDDM, Plymouth, GRUB, YaST2, Cockpit, Browsers, Euro-Office)" \

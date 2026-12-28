@@ -10245,6 +10245,7 @@ print_help() {
     echo -e "${CYAN}Performance & Benchmarks:${RESET}"
     echo "  imos sched [status|lavd|bpfland|cosmos|flash|default]  Show or switch live sched_ext CPU scheduler"
     echo "  imos bench [--quick|--compare [a.json b.json]]         Run standardized latency/CPU/RAM/NVMe benchmark"
+    echo "  imos sound [gui|list|detect|stereo|2.1|5.1|7.1|7.1-dual-sub|reset]  PipeWire Sound Configurator (Experimental)"
     echo ""
     echo -e "${CYAN}Community OBS Installer (Unsupported — AUR-style):${RESET}"
     echo "  imos opi <query>                      Search/install community OBS packages via OPI (UNSUPPORTED; use at own risk)"
@@ -10717,6 +10718,24 @@ PYCL_CLI
 
     bench|benchmark)
         exec /usr/bin/imos-bench "$@"
+        ;;
+
+    sound|audio)
+        if [[ ! -x /usr/bin/imagineos-sound-config ]]; then
+            echo -e "${RED}[!] ImagineOS Sound Configurator is not installed. Run 'imos update' first.${RESET}" >&2
+            exit 1
+        fi
+        SUB="${1:-gui}"
+        shift || true
+        case "$SUB" in
+            gui|--gui) exec /usr/bin/imagineos-sound-config --gui "$@" ;;
+            list|--list) exec /usr/bin/imagineos-sound-config --list ;;
+            detect|status|--detect|--status) exec /usr/bin/imagineos-sound-config --detect ;;
+            reset|--reset) exec /usr/bin/imagineos-sound-config --reset "$@" ;;
+            stereo|2.1|5.1|5.1-direct|7.1|7.1-dual-sub)
+                exec /usr/bin/imagineos-sound-config --apply "$SUB" "$@" ;;
+            *) exec /usr/bin/imagineos-sound-config "$SUB" "$@" ;;
+        esac
         ;;
 
     opi)
@@ -12404,6 +12423,15 @@ NoDisplay=true
 Terminal=false
 X-KDE-autostart-phase=2
 PANEL_MIG_AUTO_EOF
+
+# Stage ImagineOS Sound Configurator (Experimental) into ISO overlay & post-install archive
+if [[ -f "${SCRIPT_DIR:-$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)}/tools/sound-configurator/imagineos_sound_config.py" ]]; then
+    _SC_DIR="${SCRIPT_DIR:-$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)}/tools/sound-configurator"
+    install -Dm 0644 "${_SC_DIR}/imagineos_sound_config.py" "${OVERLAY_DIR}/usr/lib/imagineos-sound-config/imagineos_sound_config.py"
+    install -Dm 0755 "${_SC_DIR}/imagineos-sound-config" "${OVERLAY_DIR}/usr/bin/imagineos-sound-config"
+    install -Dm 0644 "${_SC_DIR}/imagineos-sound-config.desktop" "${OVERLAY_DIR}/usr/share/applications/imagineos-sound-config.desktop"
+    python3 "${_SC_DIR}/imagineos_sound_config.py" --export-presets "${OVERLAY_DIR}/usr/share/imagineos/sound-profiles" >/dev/null
+fi
 
 # Repack branding-overlay.tar.gz so installed systems get the custom ImagineOS Plymouth boot logo
 tar --owner=0 --group=0 \

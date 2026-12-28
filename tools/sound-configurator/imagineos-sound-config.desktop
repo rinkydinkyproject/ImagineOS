@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=ImagineOS Sound Configurator (Experimental)
+GenericName=Surround & PipeWire Upmix Setup (Experimental)
+Comment=Configure Stereo, 2.1, 5.1, and 7.1 / 7.2 PipeWire surround upmixing profiles with hardware detection and speaker testing (Experimental)
+Exec=/usr/bin/imagineos-sound-config --gui
+Icon=audio-speakers
+Terminal=false
+Categories=AudioVideo;Audio;Settings;HardwareSettings;
+Keywords=sound;audio;pipewire;surround;upmix;stereo;2.1;5.1;7.1;7.2;subwoofer;lfe;speakers;experimental;
