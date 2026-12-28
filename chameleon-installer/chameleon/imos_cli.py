@@ -447,6 +447,22 @@ def main(argv: list[str] | None = None) -> int:
         ok, msg, _ = apply_selected_updates("snap_setup", target_ref=ref, log_cb=print)
         print(f"[{'+' if ok else '!'}] {msg}")
         return 0 if ok else 1
+    if cmd in ("auto-update", "autoupdate"):
+        cfg = load_config()
+        sub = (rest[0].lower() if rest else "status")
+        if sub in ("on", "enable", "true", "1"):
+            cfg["auto_self_update_force"] = True
+            save_config(cfg)
+            print("[+] Silent automatic Chameleon self-updates ENABLED (zero-password background updates).")
+        elif sub in ("off", "disable", "false", "0"):
+            cfg["auto_self_update_force"] = False
+            save_config(cfg)
+            print("[+] Silent automatic Chameleon self-updates DISABLED (manual updates only).")
+        else:
+            st = bool(cfg.get("auto_self_update_force", True))
+            print(f"Chameleon Silent Auto-Update: {'ENABLED (default)' if st else 'DISABLED'}")
+            print("  Toggle with: imos auto-update on | off")
+        return 0
     if cmd in ("hide-snaps", "show-snaps"):
         cfg = load_config()
         cfg["hide_snaps"] = cmd == "hide-snaps"

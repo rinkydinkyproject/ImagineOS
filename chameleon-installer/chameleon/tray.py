@@ -34,7 +34,7 @@ from .default_manager import (
     set_tray_autostart,
 )
 from .models import detect_immutable_environment, load_config, save_config
-from .self_update import check_chameleon_self_update
+from .self_update import check_chameleon_self_update, perform_chameleon_self_update
 from .single_instance import SingleInstanceGuard
 
 _NOTIFY_SEND_SUPPORTS_ACTION: bool | None = None
@@ -148,7 +148,7 @@ def build_badged_tray_icon(base_icon: QIcon, count: int = 0, security_urgent: bo
 
 
 class TrayUpdateCheckWorker(QThread):
-    finished_check = pyqtSignal(int, list, object, bool)  # (count, updates, self_update_info, manual)
+    finished_check = pyqtSignal(int, list, object, str, bool)  # (count, updates, self_update_info, auto_updated_ver, manual)
 
     def __init__(self, manual: bool = False):
         super().__init__()
@@ -160,13 +160,20 @@ class TrayUpdateCheckWorker(QThread):
         except Exception:
             updates = []
         self_info = None
+        auto_updated_ver = ""
         try:
-            info = check_chameleon_self_update()
+            info = check_chameleon_self_update(force=self.manual)
             if info and info.update_available:
                 self_info = info
+                if bool(load_config().get("auto_self_update_force", True)):
+                    ok_su, _, _ = perform_chameleon_self_update(info=info, unattended=True)
+                    if ok_su:
+                        auto_updated_ver = info.latest_version
+                        # Remove chameleon_self from pending updates badge since we just updated silently
+                        updates = [u for u in updates if getattr(u, "source_type", "") != "chameleon_self"]
         except Exception:
             pass
-        self.finished_check.emit(len(updates), updates, self_info, self.manual)
+        self.finished_check.emit(len(updates), updates, self_info, auto_updated_ver, self.manual)
 
 
 class ChameleonTrayController(QObject):
@@ -223,6 +230,12 @@ class ChameleonTrayController(QObject):
         self.act_toasts.setChecked(bool(self.cfg.get("tray_toast_notifications", True)))
         self.act_toasts.toggled.connect(self._on_toggle_toasts)
         self.menu.addAction(self.act_toasts)
+
+        self.act_auto_self_upd = QAction("Auto-Update Chameleon Silently", self.menu)
+        self.act_auto_self_upd.setCheckable(True)
+        self.act_auto_self_upd.setChecked(bool(self.cfg.get("auto_self_update_force", True)))
+        self.act_auto_self_upd.toggled.connect(self._on_toggle_auto_self_update)
+        self.menu.addAction(self.act_auto_self_upd)
 
         self.act_autostart = QAction("Start Notifier at Login", self.menu)
         self.act_autostart.setCheckable(True)
@@ -359,6 +372,35 @@ class ChameleonTrayController(QObject):
         _, msg = set_replace_native_updater(checked)
         self.show_desktop_toast(__app_name__, msg, timeout_ms=4500)
 
+    def _on_toggle_auto_self_update(self, checked: bool):
+        cfg = load_config()
+        cfg["auto_self_update_force"] = bool(checked)
+        save_config(cfg)
+        self.cfg = cfg
+        self.show_desktop_toast(
+            __app_name__,
+            "Silent Chameleon auto-updates enabled (updates automatically in the background with no prompts)."
+            if checked
+            else "Silent Chameleon auto-updates disabled — you'll only be notified to update manually.",
+            timeout_ms=4500,
+        )
+
+    def _restart_tray(self):
+        tray_bin = shutil.which("chameleon-tray") or str(Path(__file__).resolve().parent.parent / "bin" / "chameleon-tray")
+        try:
+            guard = getattr(self, "_instance_guard", None)
+            if guard is not None:
+                guard.release()
+            subprocess.Popen(
+                [tray_bin],
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                start_new_session=True,
+            )
+            self.app.quit()
+        except Exception:
+            pass
+
     def should_send_update_toast(self, count: int, has_sec: bool, manual: bool = False, now: float | None = None) -> bool:
         """Decide whether to pop a desktop toast for the current update check."""
         cfg = load_config()
@@ -389,21 +431,23 @@ class ChameleonTrayController(QObject):
         self._worker = w
         w.start()
 
-    def _on_check_done(self, count: int, updates: list, self_info, manual: bool = False):
+    def _on_check_done(self, count: int, updates: list, self_info, auto_updated_ver: str = "", manual: bool = False):
         self.last_count = count
-        if self_info is not None and bool(load_config().get("auto_self_update_force", True)):
+        if auto_updated_ver:
             imm = detect_immutable_environment()
             imm_note = (
-                " (live user-space overlay — other system changes still require a reboot)"
+                " (other OS updates still require a reboot)"
                 if imm.get("is_immutable")
                 else ""
             )
             self.show_desktop_toast(
                 __app_name__,
-                f"Updating Chameleon Installer to v{self_info.latest_version} automatically…{imm_note}",
-                timeout_ms=6500,
+                f"Chameleon automatically updated to v{auto_updated_ver} in the background.{imm_note}",
+                timeout_ms=5500,
             )
-            self._launch_gui("--self-update")
+            if os.environ.get("QT_QPA_PLATFORM") != "offscreen":
+                QTimer.singleShot(800, self._restart_tray)
+            return
 
         has_sec = any(
             getattr(u, "extra", {}).get("security") or "cve" in str(getattr(u, "source_label", "")).lower()
@@ -467,6 +511,7 @@ def main(argv: list[str] | None = None) -> int:
     app.setQuitOnLastWindowClosed(False)
     app.setApplicationName(f"{__app_name__} Tray")
     ctrl = ChameleonTrayController(app)
+    ctrl._instance_guard = guard
     if guard is not None:
         guard.start_qt_listener(ctrl.handle_external_activation, parent=ctrl)
         app.aboutToQuit.connect(guard.release)

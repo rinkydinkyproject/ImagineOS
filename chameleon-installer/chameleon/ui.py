@@ -103,6 +103,7 @@ from .self_update import (
     SelfUpdateInfo,
     check_chameleon_self_update,
     consume_immutable_update_notice,
+    consume_silent_update_notice,
     perform_chameleon_self_update,
     prune_superseded_user_overlay,
 )
@@ -3485,7 +3486,7 @@ class ChameleonMainWindow(QMainWindow):
             n_ver = str(imm_notice.get("version") or __version__)
             n_lbl = str(imm_notice.get("immutable_label") or self.distro.get("immutable_label") or "Immutable Linux")
             self.self_update_lbl.setText(
-                f"✓ Chameleon Installer updated live to v{n_ver} via immutable user-space overlay "
+                f"✓ Chameleon updated automatically to v{n_ver} via live user-space overlay "
                 f"({n_lbl}). Note: any other OS/system package changes still require a reboot to activate."
             )
             self.btn_self_upd_now.hide()
@@ -3494,6 +3495,12 @@ class ChameleonMainWindow(QMainWindow):
             self._set_status(
                 f"Chameleon v{n_ver} active live (immutable overlay) — reboot still required for other system updates."
             )
+        else:
+            sil_notice = consume_silent_update_notice()
+            if sil_notice:
+                n_ver = str(sil_notice.get("version") or __version__)
+                self._set_status(f"✓ Chameleon automatically updated to v{n_ver}!")
+                self.btn_self_upd_sb.setText(f"✓ v{n_ver.split('-')[0]}")
 
         # Quietly auto-discover any existing AppImages on the system & attach repos in the background
         QTimer.singleShot(2500, self._background_appimage_discover)
@@ -4657,7 +4664,7 @@ class ChameleonMainWindow(QMainWindow):
         pl.addWidget(self.chk_nix_search)
 
         self.chk_force_self_upd = QCheckBox(
-            "Force automatic Chameleon Installer self-updates & auto-restart (always keep Chameleon up to date without prompting)"
+            "Automatically update Chameleon in the background without prompting (zero-password silent self-update; uncheck to disable)"
         )
         self.chk_force_self_upd.setChecked(bool(self.cfg.get("auto_self_update_force", True)))
         self.chk_force_self_upd.toggled.connect(self._save_prefs)
@@ -6071,14 +6078,17 @@ class ChameleonMainWindow(QMainWindow):
         if mode in ("aur_only", "single_aur") and not self._ensure_community_acknowledged():
             return
         if self._active_worker is not None and self._active_worker.isRunning():
-            QMessageBox.information(self, __app_name__, "Another operation is already running.")
+            if mode != "self_update_silent":
+                QMessageBox.information(self, __app_name__, "Another operation is already running.")
             return
-        self.console.show()
-        self.btn_toggle_log.setText("Hide Console")
+        silent_mode = mode == "self_update_silent"
+        if not silent_mode:
+            self.console.show()
+            self.btn_toggle_log.setText("Hide Console")
+            self.btn_cancel.show()
         self.progress_bar.setRange(0, 100)
         self.progress_bar.setValue(5)
         self.progress_bar.show()
-        self.btn_cancel.show()
         self._last_update_mode = mode
         mode_desc = (
             "System + Flatpaks"
@@ -6086,18 +6096,22 @@ class ChameleonMainWindow(QMainWindow):
             + (" + AUR" if self.is_arch and include_aur else "")
             if mode in ("all", "all_no_appimages")
             else (
-                "Chameleon Installer Self-Update"
-                if mode == "self_update"
+                "Chameleon Silent Auto-Update"
+                if mode == "self_update_silent"
                 else (
-                    f"AUR: {target_ref}"
-                    if mode == "single_aur"
+                    "Chameleon Installer Self-Update"
+                    if mode == "self_update"
                     else (
-                        "Nixpkgs Profile Upgrade"
-                        if mode == "nix_only"
+                        f"AUR: {target_ref}"
+                        if mode == "single_aur"
                         else (
-                            f"Nix: {target_ref}"
-                            if mode == "single_nix"
-                            else ("Snap Refresh" if mode == "snap_only" else mode)
+                            "Nixpkgs Profile Upgrade"
+                            if mode == "nix_only"
+                            else (
+                                f"Nix: {target_ref}"
+                                if mode == "single_nix"
+                                else ("Snap Refresh" if mode == "snap_only" else mode)
+                            )
                         )
                     )
                 )
@@ -6127,14 +6141,14 @@ class ChameleonMainWindow(QMainWindow):
         self._set_status(msg)
         self._append_log(f"[{'+' if ok else '!'}] {msg}")
         self._refresh_auth_indicator()
-        if self._last_update_mode == "self_update" and ok:
+        if self._last_update_mode in ("self_update", "self_update_silent") and ok:
             self.self_update_banner.hide()
             self.btn_self_upd_sb.setText("✓ Chameleon Updated")
-            if bool(self.cfg.get("auto_self_update_force", True)):
+            if self._last_update_mode == "self_update_silent" or bool(self.cfg.get("auto_self_update_force", True)):
                 self._set_status(f"✓ {msg} — restarting Chameleon automatically…")
                 self._auto_restart_scheduled = True
                 if os.environ.get("QT_QPA_PLATFORM") != "offscreen":
-                    QTimer.singleShot(450, self._restart_chameleon)
+                    QTimer.singleShot(350, self._restart_chameleon)
                 return
             ans = QMessageBox.question(
                 self,
@@ -6146,6 +6160,11 @@ class ChameleonMainWindow(QMainWindow):
             if ans == QMessageBox.StandardButton.Yes:
                 self._restart_chameleon()
                 return
+        elif self._last_update_mode == "self_update_silent" and not ok:
+            # Never interrupt the user with a modal dialog if a background silent check/update hit a network hiccup
+            self.self_update_lbl.setText(f"Chameleon update available — click 'Update Chameleon Now' to retry ({msg})")
+            self.self_update_banner.show()
+            return
         elif needs_reboot:
             QMessageBox.information(
                 self,
@@ -6186,19 +6205,20 @@ class ChameleonMainWindow(QMainWindow):
             )
             self.self_update_banner.show()
             self.btn_self_upd_sb.setText(f"⬆ Update to v{info.latest_version}")
-            # Force-update Chameleon automatically & restart without asking whenever a newer release is found
+            # Silently auto-update Chameleon without password prompts or user clicks when enabled (default ON)
             if (
                 bool(self.cfg.get("auto_self_update_force", True))
                 and self._auto_self_upd_attempted_ver != info.latest_version
                 and (self._active_worker is None or not self._active_worker.isRunning())
             ):
                 self._auto_self_upd_attempted_ver = info.latest_version
+                self.btn_self_upd_now.hide()
                 self.self_update_lbl.setText(
-                    f"⬆ Automatically updating Chameleon Installer to v{info.latest_version} ({info.asset_kind_label}) — will restart when complete…"
+                    f"⬆ Silently updating Chameleon to v{info.latest_version} in the background (no password needed)…"
                 )
                 self._set_status(f"Auto-updating Chameleon to v{info.latest_version}…")
                 if os.environ.get("QT_QPA_PLATFORM") != "offscreen":
-                    self._apply_updates("self_update")
+                    self._apply_updates("self_update_silent")
             elif manual:
                 self._set_status(f"Chameleon v{info.latest_version} is available — click 'Update Chameleon Now' to install.")
         else:
@@ -6973,8 +6993,11 @@ def main(argv: list[str] | None = None) -> int:
         print("[+] Chameleon Installer & TUI is up to date.")
         return 0
     if "--self-update" in args:
+        use_sys = "--system" in args or os.geteuid() == 0
         ok, msg, _ = perform_chameleon_self_update(
             force_reinstall=("--force" in args),
+            unattended=(not use_sys),
+            prefer_system_pkg=("--system" in args),
             log_cb=print,
         )
         print(f"[{'+' if ok else '!'}] {msg}")

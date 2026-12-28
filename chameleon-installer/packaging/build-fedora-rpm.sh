@@ -7,7 +7,7 @@ set -euo pipefail
 
 APP_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 DIST_DIR="${APP_DIR}/dist"
-RPM_VER="0.9.12.20261228"
+RPM_VER="0.9.13.20261228"
 
 if ! command -v rpmbuild >/dev/null 2>&1; then
     echo "[!] rpmbuild not found on this machine." >&2

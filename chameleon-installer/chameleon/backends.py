@@ -3110,9 +3110,11 @@ def apply_selected_updates(
         ok_s, msg_s = upgrade_snap_packages(log_cb=log_cb, pct_cb=pct_cb, proc_cb=proc_cb, run_priv_cb=_run_privileged)
         return ok_s, msg_s, False
 
-    if mode == "self_update":
+    if mode in ("self_update", "self_update_silent"):
         return perform_chameleon_self_update(
             force_reinstall=(target_ref == "force"),
+            unattended=(mode == "self_update_silent" or target_ref == "silent"),
+            prefer_system_pkg=(target_ref == "system"),
             log_cb=log_cb,
             pct_cb=pct_cb,
             proc_cb=proc_cb,

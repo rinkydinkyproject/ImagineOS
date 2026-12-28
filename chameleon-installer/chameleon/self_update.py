@@ -50,6 +50,7 @@ RELEASE_EXPANDED_ASSETS_URL = f"https://github.com/{GITHUB_REPO}/releases/expand
 RELEASE_TAG_PREFIX = "chameleon-v"
 SELF_UPDATE_CACHE_FILE = CACHE_DIR / "chameleon_self_update.json"
 IMMUTABLE_NOTICE_FILE = CACHE_DIR / "immutable_update_notice.json"
+SILENT_UPDATE_NOTICE_FILE = CACHE_DIR / "silent_update_notice.json"
 SELF_UPDATE_CACHE_TTL = 15 * 60  # 15 minutes
 USER_AGENT = f"ChameleonInstaller/{__version__} (+https://imagineos.net)"
 
@@ -60,7 +61,7 @@ ASSET_KIND_LABELS = {
     "opensuse_rpm": "openSUSE / ImagineOS (.rpm)",
     "slackware_txz": "Slackware (.txz)",
     "nixos_flake": "NixOS Flake (.tar.gz)",
-    "user_overlay": "Immutable User-Space Overlay (.tar.gz · zero-reboot live update)",
+    "user_overlay": "Zero-Password Live Overlay (.tar.gz · automatic silent update)",
     "tarball": "Universal Linux (.tar.gz)",
 }
 
@@ -103,6 +104,41 @@ def consume_immutable_update_notice() -> dict[str, Any] | None:
     finally:
         try:
             IMMUTABLE_NOTICE_FILE.unlink(missing_ok=True)
+        except OSError:
+            pass
+    return data if isinstance(data, dict) else None
+
+
+def save_silent_update_notice(version: str, immutable_label: str = "") -> None:
+    """Persist a lightweight post-restart notice after an unattended silent self-update."""
+    try:
+        CACHE_DIR.mkdir(parents=True, exist_ok=True)
+        SILENT_UPDATE_NOTICE_FILE.write_text(
+            json.dumps(
+                {
+                    "version": version,
+                    "immutable_label": immutable_label,
+                    "timestamp": time.time(),
+                },
+                indent=2,
+            ),
+            encoding="utf-8",
+        )
+    except OSError:
+        pass
+
+
+def consume_silent_update_notice() -> dict[str, Any] | None:
+    """Read and clear any pending silent self-update completion notice."""
+    if not SILENT_UPDATE_NOTICE_FILE.is_file():
+        return None
+    try:
+        data = json.loads(SILENT_UPDATE_NOTICE_FILE.read_text(encoding="utf-8"))
+    except Exception:
+        data = None
+    finally:
+        try:
+            SILENT_UPDATE_NOTICE_FILE.unlink(missing_ok=True)
         except OSError:
             pass
     return data if isinstance(data, dict) else None
@@ -206,6 +242,8 @@ class SelfUpdateInfo:
     asset_name: str = ""
     asset_url: str = ""
     asset_kind: str = "tarball"
+    tarball_name: str = ""
+    tarball_url: str = ""
     sha256_url: str = ""
     distro_family: str = ""
     release_notes: str = ""
@@ -226,6 +264,8 @@ class SelfUpdateInfo:
             "asset_name": self.asset_name,
             "asset_url": self.asset_url,
             "asset_kind": self.asset_kind,
+            "tarball_name": self.tarball_name,
+            "tarball_url": self.tarball_url,
             "sha256_url": self.sha256_url,
             "distro_family": self.distro_family,
             "release_notes": self.release_notes,
@@ -244,6 +284,8 @@ class SelfUpdateInfo:
             asset_name=str(d.get("asset_name") or ""),
             asset_url=str(d.get("asset_url") or ""),
             asset_kind=str(d.get("asset_kind") or "tarball"),
+            tarball_name=str(d.get("tarball_name") or ""),
+            tarball_url=str(d.get("tarball_url") or ""),
             sha256_url=str(d.get("sha256_url") or ""),
             distro_family=str(d.get("distro_family") or ""),
             release_notes=str(d.get("release_notes") or ""),
@@ -523,6 +565,13 @@ def check_chameleon_self_update(
         asset, kind, sha_url = select_release_asset_for_distro(
             assets, fam, immutable=bool(imm_env["is_immutable"])
         )
+        # Always locate the universal tarball too so unattended zero-password overlay self-updates work on ANY distro
+        tarball_asset = None
+        for a in assets:
+            an = str(a.get("name") or "").lower()
+            if an.startswith("chameleon-installer-") and an.endswith(".tar.gz") and "nixos-flake" not in an:
+                tarball_asset = a
+                break
         upd_avail = is_newer_version(latest_ver, current_version)
         info = SelfUpdateInfo(
             current_version=current_version,
@@ -533,6 +582,8 @@ def check_chameleon_self_update(
             asset_name=asset["name"] if asset else "",
             asset_url=asset["url"] if asset else "",
             asset_kind=kind,
+            tarball_name=tarball_asset["name"] if tarball_asset else "",
+            tarball_url=tarball_asset["url"] if tarball_asset else "",
             sha256_url=sha_url,
             distro_family=fam,
             release_notes=notes,
@@ -619,6 +670,8 @@ def _download_file(
 def perform_chameleon_self_update(
     info: SelfUpdateInfo | None = None,
     force_reinstall: bool = False,
+    unattended: bool = False,
+    prefer_system_pkg: bool = False,
     log_cb: Callable[[str], None] | None = None,
     pct_cb: Callable[[int], None] | None = None,
     proc_cb: Callable[[subprocess.Popen], None] | None = None,
@@ -626,6 +679,11 @@ def perform_chameleon_self_update(
     pkg_helper_path: str | None = None,
 ) -> tuple[bool, str, bool]:
     """Download, SHA-256 verify, and install the latest Chameleon Installer & TUI release.
+
+    When `unattended=True` (or when no root/sudo session is active and `prefer_system_pkg=False`),
+    installs silently into `~/.local/lib/chameleon-installer/overlay/` using the SHA-256-verified
+    universal tarball with ZERO password prompts or user interaction on ANY Linux distro!
+    Once the system package later catches up (e.g. during `Update All`), the overlay is pruned automatically.
 
     Returns: (ok, message, needs_restart)
     """
@@ -644,7 +702,48 @@ def perform_chameleon_self_update(
         return False, info.error, False
     if not info.update_available and not force_reinstall:
         return True, f"Chameleon Installer is already up to date (v{info.current_version}).", False
-    if not info.asset_url or not info.asset_name:
+
+    imm_env = detect_immutable_environment()
+    is_imm = bool(imm_env["is_immutable"])
+
+    # Determine whether an active passwordless/unlocked privileged session is already available
+    already_authed = os.geteuid() == 0
+    if not already_authed and not unattended:
+        try:
+            from .auth_session import AUTH_SESSION
+            already_authed = bool(AUTH_SESSION.is_authenticated())
+        except Exception:
+            already_authed = False
+
+    has_tarball = bool(info.tarball_url and info.tarball_name) or (
+        bool(info.asset_url and info.asset_name) and info.asset_name.lower().endswith(".tar.gz") and "nixos-flake" not in info.asset_name.lower()
+    )
+
+    # Use zero-password user-space overlay whenever:
+    #   1. Unattended/automatic self-update (NEVER pop up a password prompt!), OR
+    #   2. Immutable OS (cannot mutate /usr without reboot), OR
+    #   3. Interactive click without an already-unlocked sudo session (unless caller explicitly requested --system).
+    use_user_overlay = (
+        has_tarball
+        and info.distro_family != "nixos"
+        and (
+            unattended
+            or is_imm
+            or info.asset_kind == "user_overlay"
+            or (not prefer_system_pkg and not already_authed)
+        )
+    )
+
+    if use_user_overlay:
+        dl_name = info.tarball_name or info.asset_name
+        dl_url = info.tarball_url or info.asset_url
+        dl_kind_lbl = ASSET_KIND_LABELS["user_overlay"]
+    else:
+        dl_name = info.asset_name
+        dl_url = info.asset_url
+        dl_kind_lbl = info.asset_kind_label
+
+    if not dl_url or not dl_name:
         return (
             False,
             f"Release {info.latest_tag} was found, but no downloadable package asset matched '{info.distro_family}'. "
@@ -655,12 +754,12 @@ def perform_chameleon_self_update(
     # Create clean staging directory in /tmp matching chameleon-pkg-helper's strict path guard
     stage_dir = Path(f"/tmp/chameleon-self-update-{os.getpid()}-{secrets.token_hex(4)}")
     stage_dir.mkdir(mode=0o755, parents=True, exist_ok=True)
-    safe_name = os.path.basename(info.asset_name)
+    safe_name = os.path.basename(dl_name)
     dl_path = stage_dir / safe_name
 
     try:
-        _log(f"[*] Downloading {safe_name} ({info.asset_kind_label}) from GitHub Release {info.latest_tag}…")
-        _download_file(info.asset_url, dl_path, pct_cb=pct_cb, pct_start=12, pct_end=55)
+        _log(f"[*] Downloading {safe_name} ({dl_kind_lbl}) from GitHub Release {info.latest_tag}…")
+        _download_file(dl_url, dl_path, pct_cb=pct_cb, pct_start=12, pct_end=55)
         os.chmod(dl_path, 0o644)
 
         # Verify SHA-256 against release SHA256SUMS.txt
@@ -679,31 +778,38 @@ def perform_chameleon_self_update(
 
         if pct_cb:
             pct_cb(68)
-        imm_env = detect_immutable_environment()
-        use_user_overlay = (
-            info.asset_kind == "user_overlay"
-            or (bool(imm_env["is_immutable"]) and info.asset_kind == "tarball")
-        )
         if use_user_overlay and safe_name.endswith(".tar.gz"):
-            imm_label = imm_env.get("label") or f"{info.distro_family.title()} Immutable"
-            _log(
-                f"[*] Immutable system detected ({imm_label}) — installing Chameleon v{info.latest_version} "
-                "into user-space overlay (zero root changes & zero reboot needed for Chameleon itself)…"
-            )
+            imm_label = (imm_env.get("label") or f"{info.distro_family.title()} Immutable") if is_imm else ""
+            if is_imm:
+                _log(
+                    f"[*] Immutable system detected ({imm_label}) — installing Chameleon v{info.latest_version} "
+                    "into user-space overlay (zero root changes & zero reboot needed for Chameleon itself)…"
+                )
+            else:
+                _log(
+                    f"[*] Installing Chameleon v{info.latest_version} silently into user-space live overlay "
+                    "(zero password prompt; automatically cleaned when system package catches up)…"
+                )
             ok_ov, msg_ov = install_user_overlay_from_tarball(dl_path, log_cb=_log)
             if not ok_ov:
                 return False, msg_ov, False
-            save_immutable_update_notice(info.latest_version, imm_label)
+            if is_imm:
+                save_immutable_update_notice(info.latest_version, imm_label)
+            else:
+                save_silent_update_notice(info.latest_version)
             try:
                 SELF_UPDATE_CACHE_FILE.unlink(missing_ok=True)
             except OSError:
                 pass
             if pct_cb:
                 pct_cb(100)
-            msg = (
-                f"Chameleon Installer & TUI updated live to v{info.latest_version} via immutable user-space overlay! "
-                f"Note: any other OS/system package updates on {imm_label} will still require a reboot to activate."
-            )
+            if is_imm:
+                msg = (
+                    f"Chameleon updated live to v{info.latest_version} via user-space overlay! "
+                    f"Note: any other OS/system package updates on {imm_label} will still require a reboot to activate."
+                )
+            else:
+                msg = f"Chameleon updated automatically to v{info.latest_version}!"
             _log(f"[+] {msg}")
             return True, msg, True
 
@@ -784,11 +890,12 @@ def perform_chameleon_self_update(
         if rc != 0:
             return False, f"Chameleon self-update install failed (exit {rc}).", False
 
-        # Invalidate cache so next check sees the new version cleanly
+        # Invalidate cache and prune any older user-space overlay now that system package caught up
         try:
             SELF_UPDATE_CACHE_FILE.unlink(missing_ok=True)
         except OSError:
             pass
+        prune_superseded_user_overlay()
 
         if pct_cb:
             pct_cb(100)
