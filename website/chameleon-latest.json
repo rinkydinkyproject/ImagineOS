@@ -1,57 +1,67 @@
 {
-  "version": "0.9.11-BETA-20261228",
-  "short_version": "0.9.11-BETA",
+  "version": "0.9.12-BETA-20261228",
+  "short_version": "0.9.12-BETA",
   "date": "2026-12-28",
-  "tag": "chameleon-v0.9.11-BETA-20261228",
-  "release_url": "https://github.com/rinkydinkyproject/ImagineOS/releases/tag/chameleon-v0.9.11-BETA-20261228",
+  "tag": "chameleon-v0.9.12-BETA-20261228",
+  "release_url": "https://github.com/rinkydinkyproject/ImagineOS/releases/tag/chameleon-v0.9.12-BETA-20261228",
   "assets": {
     "opensuse_rpm": {
-      "filename": "imagineos-chameleon-0.9.11.20261228-1.noarch.rpm",
-      "url": "https://github.com/rinkydinkyproject/ImagineOS/releases/download/chameleon-v0.9.11-BETA-20261228/imagineos-chameleon-0.9.11.20261228-1.noarch.rpm",
-      "size": "241 KB"
+      "filename": "imagineos-chameleon-0.9.12.20261228-1.noarch.rpm",
+      "url": "https://github.com/rinkydinkyproject/ImagineOS/releases/download/chameleon-v0.9.12-BETA-20261228/imagineos-chameleon-0.9.12.20261228-1.noarch.rpm",
+      "size": "244 KB"
     },
     "fedora_rpm": {
-      "filename": "chameleon-installer-fedora-0.9.11.20261228-1.noarch.rpm",
-      "url": "https://github.com/rinkydinkyproject/ImagineOS/releases/download/chameleon-v0.9.11-BETA-20261228/chameleon-installer-fedora-0.9.11.20261228-1.noarch.rpm",
-      "size": "241 KB"
+      "filename": "chameleon-installer-fedora-0.9.12.20261228-1.noarch.rpm",
+      "url": "https://github.com/rinkydinkyproject/ImagineOS/releases/download/chameleon-v0.9.12-BETA-20261228/chameleon-installer-fedora-0.9.12.20261228-1.noarch.rpm",
+      "size": "244 KB"
     },
     "arch_pkg": {
-      "filename": "chameleon-installer-0.9.11.20261228-1-any.pkg.tar.zst",
-      "url": "https://github.com/rinkydinkyproject/ImagineOS/releases/download/chameleon-v0.9.11-BETA-20261228/chameleon-installer-0.9.11.20261228-1-any.pkg.tar.zst",
-      "size": "281 KB"
+      "filename": "chameleon-installer-0.9.12.20261228-1-any.pkg.tar.zst",
+      "url": "https://github.com/rinkydinkyproject/ImagineOS/releases/download/chameleon-v0.9.12-BETA-20261228/chameleon-installer-0.9.12.20261228-1-any.pkg.tar.zst",
+      "size": "284 KB"
     },
     "debian_deb": {
-      "filename": "chameleon-installer_0.9.11.beta.20261228-1_all.deb",
-      "url": "https://github.com/rinkydinkyproject/ImagineOS/releases/download/chameleon-v0.9.11-BETA-20261228/chameleon-installer_0.9.11.beta.20261228-1_all.deb",
-      "size": "227 KB"
+      "filename": "chameleon-installer_0.9.12.beta.20261228-1_all.deb",
+      "url": "https://github.com/rinkydinkyproject/ImagineOS/releases/download/chameleon-v0.9.12-BETA-20261228/chameleon-installer_0.9.12.beta.20261228-1_all.deb",
+      "size": "230 KB"
     },
     "slackware_txz": {
-      "filename": "chameleon-installer-0.9.11_beta20261228-noarch-1_imos.txz",
-      "url": "https://github.com/rinkydinkyproject/ImagineOS/releases/download/chameleon-v0.9.11-BETA-20261228/chameleon-installer-0.9.11_beta20261228-noarch-1_imos.txz",
-      "size": "227 KB"
+      "filename": "chameleon-installer-0.9.12_beta20261228-noarch-1_imos.txz",
+      "url": "https://github.com/rinkydinkyproject/ImagineOS/releases/download/chameleon-v0.9.12-BETA-20261228/chameleon-installer-0.9.12_beta20261228-noarch-1_imos.txz",
+      "size": "230 KB"
     },
     "gentoo_ebuild": {
-      "filename": "chameleon-installer-0.9.11_beta20261228.ebuild",
-      "url": "https://github.com/rinkydinkyproject/ImagineOS/releases/download/chameleon-v0.9.11-BETA-20261228/chameleon-installer-0.9.11_beta20261228.ebuild",
+      "filename": "chameleon-installer-0.9.12_beta20261228.ebuild",
+      "url": "https://github.com/rinkydinkyproject/ImagineOS/releases/download/chameleon-v0.9.12-BETA-20261228/chameleon-installer-0.9.12_beta20261228.ebuild",
       "size": "1 KB"
     },
     "nixos_flake": {
-      "filename": "chameleon-installer-nixos-flake-0.9.11-BETA-20261228.tar.gz",
-      "url": "https://github.com/rinkydinkyproject/ImagineOS/releases/download/chameleon-v0.9.11-BETA-20261228/chameleon-installer-nixos-flake-0.9.11-BETA-20261228.tar.gz",
-      "size": "303 KB"
+      "filename": "chameleon-installer-nixos-flake-0.9.12-BETA-20261228.tar.gz",
+      "url": "https://github.com/rinkydinkyproject/ImagineOS/releases/download/chameleon-v0.9.12-BETA-20261228/chameleon-installer-nixos-flake-0.9.12-BETA-20261228.tar.gz",
+      "size": "308 KB"
     },
     "universal_tar": {
-      "filename": "chameleon-installer-0.9.11_beta20261228.tar.gz",
-      "url": "https://github.com/rinkydinkyproject/ImagineOS/releases/download/chameleon-v0.9.11-BETA-20261228/chameleon-installer-0.9.11_beta20261228.tar.gz",
-      "size": "304 KB"
+      "filename": "chameleon-installer-0.9.12_beta20261228.tar.gz",
+      "url": "https://github.com/rinkydinkyproject/ImagineOS/releases/download/chameleon-v0.9.12-BETA-20261228/chameleon-installer-0.9.12_beta20261228.tar.gz",
+      "size": "309 KB"
     },
     "sha256sums": {
       "filename": "SHA256SUMS.txt",
-      "url": "https://github.com/rinkydinkyproject/ImagineOS/releases/download/chameleon-v0.9.11-BETA-20261228/SHA256SUMS.txt",
+      "url": "https://github.com/rinkydinkyproject/ImagineOS/releases/download/chameleon-v0.9.12-BETA-20261228/SHA256SUMS.txt",
       "size": "1 KB"
     }
   },
   "changelog": [
+    {
+      "version": "0.9.12-BETA",
+      "date": "2026-12-28",
+      "items": [
+        "Chameleon 0.9.12-BETA-20261228: Smarter union-find duplicate shortcut detection (version/arch/-2 & same-target), broken-shortcut cleaner, and Flatpak/Nix classifier fix",
+        "Chameleon 0.9.11-BETA-20261228: Universal Duplicate Shortcut Cleaner (keeps most recent working launcher) + full FPAK/AIMG/PWA/NIX/SNAP type labeling",
+        "Chameleon 0.9.10-BETA-20261227: Fix Nixpkgs update detection, Arch Update All Nix/Snap sync, and search.nixos.org schema auto-discovery",
+        "Suppress SponsorBlock in Helium & LibreWolf PWAs (restrict to main browser first run only)"
+      ]
+    },
     {
       "version": "0.9.11-BETA",
       "date": "2026-12-28",
