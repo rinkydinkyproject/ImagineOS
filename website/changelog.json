@@ -1,11 +1,54 @@
 {
-  "updated_at": "2026-12-27",
+  "updated_at": "2026-12-28",
   "releases": [
+    {
+      "version": "0.9-2026.12.27-2256",
+      "date": "2026-12-28",
+      "status": "Latest Published Release",
+      "badge": "latest",
+      "release_url": "https://github.com/rinkydinkyproject/ImagineOS/releases/tag/v0.9-2026.12.27-2256",
+      "archive_url": "",
+      "summary": "Verified ImagineOS 0.9-2026.12.27-2256 DVD-USB and Live + Calamares release.",
+      "highlights": [
+        {
+          "tag": "new",
+          "text": "Add ImagineOS Sound Configurator (Experimental) with Stereo, 2.1, 5.1, and 7.1/7.2 PipeWire upmix profiles + imos sound CLI (`e18894b`)"
+        },
+        {
+          "tag": "improved",
+          "text": "Sync website/chameleon-latest.json for Chameleon 0.9.10-BETA-20261227 (`1674fdd`)"
+        },
+        {
+          "tag": "fixed",
+          "text": "Chameleon 0.9.10-BETA-20261227: Fix Nixpkgs update detection, Arch Update All Nix/Snap sync, and search.nixos.org schema auto-discovery (`c51f753`)"
+        },
+        {
+          "tag": "new",
+          "text": "Add unified search & Nix flakes note to About Chameleon App Store section (`3e9e64a`)"
+        },
+        {
+          "tag": "improved",
+          "text": "Publish ImagineOS ARM64 (immutable) 0.9-2026.12.26-arm64 to website (`35a2688`)"
+        },
+        {
+          "tag": "improved",
+          "text": "Publish ImagineOS ARM64 (rolling) 0.9-2026.12.26-arm64 to website (`e1dc2dd`)"
+        }
+      ],
+      "details": [
+        "Add ImagineOS Sound Configurator (Experimental) with Stereo, 2.1, 5.1, and 7.1/7.2 PipeWire upmix profiles + imos sound CLI (`e18894b`)",
+        "Sync website/chameleon-latest.json for Chameleon 0.9.10-BETA-20261227 (`1674fdd`)",
+        "Chameleon 0.9.10-BETA-20261227: Fix Nixpkgs update detection, Arch Update All Nix/Snap sync, and search.nixos.org schema auto-discovery (`c51f753`)",
+        "Add unified search & Nix flakes note to About Chameleon App Store section (`3e9e64a`)",
+        "Publish ImagineOS ARM64 (immutable) 0.9-2026.12.26-arm64 to website (`35a2688`)",
+        "Publish ImagineOS ARM64 (rolling) 0.9-2026.12.26-arm64 to website (`e1dc2dd`)"
+      ]
+    },
     {
       "version": "0.9-2026.12.26-2126",
       "date": "2026-12-27",
-      "status": "Latest Published Release",
-      "badge": "latest",
+      "status": "Published Release",
+      "badge": "archive",
       "release_url": "https://github.com/rinkydinkyproject/ImagineOS/releases/tag/v0.9-2026.12.26-2126",
       "archive_url": "",
       "summary": "Verified ImagineOS 0.9-2026.12.26-2126 DVD-USB and Live + Calamares release.",
