@@ -43,8 +43,10 @@ from .security_cve import fetch_security_report, scan_installed_security_advisor
 from .self_update import check_chameleon_self_update, perform_chameleon_self_update
 from .shortcut_labels import (
     apply_shortcut_labels,
+    cleanup_duplicate_shortcuts,
     prune_orphaned_flatpak_overrides,
     restore_shortcut_labels,
+    scan_duplicate_shortcuts,
     scan_shortcuts_for_labeling,
 )
 
@@ -588,18 +590,28 @@ class ChameleonTUI:
             elif ch in (ord("L"), ord("l")):
                 def _tui_label_shortcuts():
                     prune_orphaned_flatpak_overrides()
+                    dupes = scan_duplicate_shortcuts(cfg=self.cfg)
+                    if dupes:
+                        tot = sum(len(g.duplicates) for g in dupes)
+                        print(f"[*] Found {tot} duplicate shortcut(s) across {len(dupes)} app(s):")
+                        for g in dupes:
+                            print(f"  [{g.kind.upper():8s}] {g.base_name}: KEEP {g.keep.path.name} -> {g.labeled_keep_name} (remove {len(g.duplicates)} older)")
+                        d_ans = input(f"\nMove {tot} older duplicate shortcut(s) to Trash and label kept ones by type? [Y/n]: ").strip().lower()
+                        if d_ans not in ("n", "no"):
+                            dres = cleanup_duplicate_shortcuts(dupes, label_kept=True, cfg=self.cfg, log_cb=print)
+                            print(f"[+] Removed {dres['removed']} duplicate shortcut(s), labeled {dres['labeled']} kept shortcut(s).")
                     cands = scan_shortcuts_for_labeling(cfg=self.cfg)
                     if not cands:
-                        print("[+] All detected Flatpak & AppImage shortcuts are already labeled (FPAK / AIMG).")
+                        print("[+] All detected Flatpak, AppImage, PWA, Nix & Snap shortcuts are already labeled.")
                         ans = input("Restore all previously labeled shortcuts back to original names? [y/N]: ").strip().lower()
                         if ans in ("y", "yes"):
                             res = restore_shortcut_labels(log_cb=print)
                             print(f"[+] Restored {res['restored']} shortcut(s).")
                         return
-                    print(f"[*] Found {len(cands)} unlabeled Flatpak / AppImage shortcut(s):")
+                    print(f"[*] Found {len(cands)} unlabeled shortcut(s):")
                     for c in cands:
                         print(f"  [{c.kind.upper():8s}] {c.current_name}  ->  {c.new_name}  ({c.location}: {c.target_path.name})")
-                    ans = input(f"\nRelabel all {len(cands)} shortcut(s) with FPAK / AIMG? [y/N/r=restore]: ").strip().lower()
+                    ans = input(f"\nRelabel all {len(cands)} shortcut(s) by type (FPAK / AIMG / PWA / NIX / SNAP)? [y/N/r=restore]: ").strip().lower()
                     if ans in ("y", "yes"):
                         res = apply_shortcut_labels(cands, cfg=self.cfg, log_cb=print)
                         print(f"[+] Labeled {res['updated']} shortcut(s) ({res['errors']} error(s)).")
@@ -609,7 +621,7 @@ class ChameleonTUI:
                     else:
                         print("Cancelled — no shortcuts were modified.")
 
-                self._run_in_console("Label Flatpak (FPAK) & AppImage (AIMG) Shortcuts", _tui_label_shortcuts)
+                self._run_in_console("Deduplicate & Label Shortcuts (FPAK / AIMG / PWA / NIX / SNAP)", _tui_label_shortcuts)
             elif ch == ord("a"):
                 self._run_in_console(
                     "Auto-Discovering System AppImages & Upstream Repos",
@@ -726,6 +738,29 @@ def main(argv: list[str] | None = None) -> int:
         ok, msg, _ = apply_selected_updates("nix_setup", target_ref=method, log_cb=print)
         print(f"[{'+' if ok else '!'}] {msg}")
         return 0 if ok else 1
+    if "--dedupe-shortcuts" in args:
+        groups = scan_duplicate_shortcuts()
+        if not groups:
+            print("[+] No duplicate shortcuts found in App Menu or Desktop!")
+            return 0
+        total_dupes = sum(len(g.duplicates) for g in groups)
+        print(f"[*] Found {total_dupes} duplicate shortcut(s) across {len(groups)} app(s):")
+        for g in groups:
+            print(f"  [{g.kind.upper():8s}] {g.base_name} ({g.location}) -> KEEP {g.keep.path.name} ({g.labeled_keep_name})")
+            for d in g.duplicates:
+                print(f"      REMOVE: {d.path.name} ({'OK' if d.target_exists else 'missing target'})")
+        if "--apply" in args:
+            res = cleanup_duplicate_shortcuts(
+                groups,
+                label_kept=("--no-label" not in args),
+                also_label_all_unlabeled=("--label-all" in args),
+                permanent_delete=("--permanent" in args),
+                log_cb=print,
+            )
+            print(f"[+] Removed {res['removed']} duplicate shortcut(s), labeled {res['labeled']} shortcut(s) ({res['errors']} error(s)).")
+        else:
+            print("\nDry-run preview only. Re-run with '--dedupe-shortcuts --apply' to remove duplicates (moves to Trash by default).")
+        return 0
     if "--label-shortcuts" in args:
         if "--restore" in args:
             res = restore_shortcut_labels(log_cb=print)

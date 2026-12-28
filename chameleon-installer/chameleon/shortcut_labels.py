@@ -21,11 +21,14 @@ from __future__ import annotations
 
 import os
 import re
+import shlex
 import shutil
 import subprocess
-from dataclasses import dataclass
+import time
+import urllib.parse
+from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Callable
+from typing import Any, Callable
 
 from .models import USER_DESKTOP_DIR, detect_distro_family, load_config
 
@@ -33,6 +36,7 @@ DEFAULT_FPAK_SUFFIX = "FPAK"
 DEFAULT_AIMG_SUFFIX = "AIMG"
 DEFAULT_NIX_SUFFIX = "NIX"
 DEFAULT_SNAP_SUFFIX = "SNAP"
+DEFAULT_PWA_SUFFIX = "PWA"
 
 SYSTEM_FLATPAK_APPS_DIR = Path("/var/lib/flatpak/exports/share/applications")
 USER_FLATPAK_APPS_DIR = Path(os.path.expanduser("~/.local/share/flatpak/exports/share/applications"))
@@ -55,6 +59,7 @@ _EXISTING_FPAK_RE = re.compile(r"\s*(?:\(Flatpak\)|\[Flatpak\]|\(FPAK\)|\[FPAK\]
 _EXISTING_AIMG_RE = re.compile(r"\s*(?:\(AppImage\)|\[AppImage\]|\(AIMG\)|\[AIMG\]|AIMG)\s*$", re.IGNORECASE)
 _EXISTING_NIX_RE = re.compile(r"\s*(?:\(Nix\)|\[Nix\]|NIX)\s*$", re.IGNORECASE)
 _EXISTING_SNAP_RE = re.compile(r"\s*(?:\(Snap\)|\[Snap\]|SNAP)\s*$", re.IGNORECASE)
+_EXISTING_PWA_RE = re.compile(r"\s*(?:\(PWA\)|\[PWA\]|PWA)\s*$", re.IGNORECASE)
 
 
 @dataclass
@@ -88,6 +93,11 @@ def get_snap_suffix(cfg: dict | None = None) -> str:
     return str(c.get("shortcut_label_snap", DEFAULT_SNAP_SUFFIX) or DEFAULT_SNAP_SUFFIX).strip()
 
 
+def get_pwa_suffix(cfg: dict | None = None) -> str:
+    c = cfg if cfg is not None else load_config()
+    return str(c.get("shortcut_label_pwa", DEFAULT_PWA_SUFFIX) or DEFAULT_PWA_SUFFIX).strip()
+
+
 def format_labeled_name(
     name: str,
     kind: str,
@@ -95,10 +105,13 @@ def format_labeled_name(
     aimg_suffix: str = DEFAULT_AIMG_SUFFIX,
     nix_suffix: str = DEFAULT_NIX_SUFFIX,
     snap_suffix: str = DEFAULT_SNAP_SUFFIX,
+    pwa_suffix: str = DEFAULT_PWA_SUFFIX,
 ) -> str:
-    """Append ' FPAK', ' AIMG', ' NIX', or ' SNAP' cleanly without ever double-tagging."""
+    """Append ' FPAK', ' AIMG', ' NIX', ' SNAP', or ' PWA' cleanly without ever double-tagging."""
     raw = (name or "").strip()
     if not raw:
+        return raw
+    if kind in ("native", "steam", ""):
         return raw
     if kind == "flatpak":
         suffix = fpak_suffix
@@ -109,6 +122,9 @@ def format_labeled_name(
     elif kind == "snap":
         suffix = snap_suffix
         base = _EXISTING_SNAP_RE.sub("", raw).strip()
+    elif kind == "pwa":
+        suffix = pwa_suffix
+        base = _EXISTING_PWA_RE.sub("", raw).strip()
     else:
         suffix = aimg_suffix
         base = _EXISTING_AIMG_RE.sub("", raw).strip()
@@ -120,7 +136,7 @@ def format_labeled_name(
 
 
 def strip_format_suffix(name: str, kind: str = "", orig_name: str = "") -> str:
-    """Return original clean app name without FPAK / AIMG / NIX / SNAP suffix."""
+    """Return original clean app name without FPAK / AIMG / NIX / SNAP / PWA suffix."""
     if orig_name.strip():
         return orig_name.strip()
     raw = (name or "").strip()
@@ -132,10 +148,13 @@ def strip_format_suffix(name: str, kind: str = "", orig_name: str = "") -> str:
         return _EXISTING_NIX_RE.sub("", raw).strip() or raw
     if kind == "snap":
         return _EXISTING_SNAP_RE.sub("", raw).strip() or raw
+    if kind == "pwa":
+        return _EXISTING_PWA_RE.sub("", raw).strip() or raw
     out = _EXISTING_FPAK_RE.sub("", raw).strip()
     out = _EXISTING_AIMG_RE.sub("", out).strip()
     out = _EXISTING_NIX_RE.sub("", out).strip()
     out = _EXISTING_SNAP_RE.sub("", out).strip()
+    out = _EXISTING_PWA_RE.sub("", out).strip()
     return out or raw
 
 
@@ -154,7 +173,7 @@ def _parse_desktop_entry_meta(text: str) -> dict[str, str]:
             continue
         k, v = line.split("=", 1)
         k = k.strip()
-        if k in ("Name", "Exec", "TryExec", "Type", "NoDisplay", "Hidden", "X-Flatpak", "Comment", _TAG_MARKER_KEY, _ORIG_NAME_KEY):
+        if k in ("Name", "Exec", "TryExec", "Icon", "Type", "NoDisplay", "Hidden", "X-Flatpak", "Comment", _TAG_MARKER_KEY, _ORIG_NAME_KEY):
             meta[k] = v.strip()
     return meta
 
@@ -166,6 +185,7 @@ def rewrite_desktop_content(
     aimg_suffix: str = DEFAULT_AIMG_SUFFIX,
     nix_suffix: str = DEFAULT_NIX_SUFFIX,
     snap_suffix: str = DEFAULT_SNAP_SUFFIX,
+    pwa_suffix: str = DEFAULT_PWA_SUFFIX,
 ) -> tuple[str, str, str, bool]:
     """Rewrite Name= and Name[locale]= strictly inside [Desktop Entry].
 
@@ -181,7 +201,10 @@ def rewrite_desktop_content(
     orig_recorded = ""
     marker_val = (
         fpak_suffix if kind == "flatpak"
-        else (nix_suffix if kind == "nix" else (snap_suffix if kind == "snap" else aimg_suffix))
+        else (
+            nix_suffix if kind == "nix"
+            else (snap_suffix if kind == "snap" else (pwa_suffix if kind == "pwa" else aimg_suffix))
+        )
     )
     has_marker = False
     has_orig = False
@@ -207,13 +230,25 @@ def rewrite_desktop_content(
             if ks == "Name":
                 old_name = vs
                 new_name = format_labeled_name(
-                    vs, kind, fpak_suffix=fpak_suffix, aimg_suffix=aimg_suffix, nix_suffix=nix_suffix, snap_suffix=snap_suffix
+                    vs,
+                    kind,
+                    fpak_suffix=fpak_suffix,
+                    aimg_suffix=aimg_suffix,
+                    nix_suffix=nix_suffix,
+                    snap_suffix=snap_suffix,
+                    pwa_suffix=pwa_suffix,
                 )
                 out.append(f"Name={new_name}")
                 continue
             if ks.startswith("Name[") and ks.endswith("]"):
                 loc_new = format_labeled_name(
-                    vs, kind, fpak_suffix=fpak_suffix, aimg_suffix=aimg_suffix, nix_suffix=nix_suffix, snap_suffix=snap_suffix
+                    vs,
+                    kind,
+                    fpak_suffix=fpak_suffix,
+                    aimg_suffix=aimg_suffix,
+                    nix_suffix=nix_suffix,
+                    snap_suffix=snap_suffix,
+                    pwa_suffix=pwa_suffix,
                 )
                 out.append(f"{ks}={loc_new}")
                 continue
@@ -252,7 +287,13 @@ def restore_desktop_content(text: str, kind: str = "") -> tuple[str, bool]:
     tag_val = meta.get(_TAG_MARKER_KEY, "")
     eff_kind = kind or (
         "flatpak" if tag_val.upper() == "FPAK"
-        else ("nix" if tag_val.upper() == "NIX" else ("snap" if tag_val.upper() == "SNAP" else ("appimage" if tag_val.upper() == "AIMG" else "")))
+        else (
+            "nix" if tag_val.upper() == "NIX"
+            else (
+                "snap" if tag_val.upper() == "SNAP"
+                else ("pwa" if tag_val.upper() == "PWA" else ("appimage" if tag_val.upper() == "AIMG" else ""))
+            )
+        )
     )
 
     lines = text.splitlines()
@@ -305,11 +346,24 @@ def _is_appimage_desktop(meta: dict[str, str], filename: str) -> bool:
     return False
 
 
+def _is_pwa_desktop(meta: dict[str, str], filename: str) -> bool:
+    ex = (meta.get("Exec") or "").lower()
+    fn = filename.lower()
+    nm = (meta.get("Name") or "").strip()
+    if fn.startswith("chameleon-pwa-") or "chameleon-pwas" in ex:
+        return True
+    if ".flextop." in fn or "--app-id=" in ex or "--app=http" in ex or "--app='http" in ex or '--app="http' in ex:
+        return True
+    if _EXISTING_PWA_RE.search(nm):
+        return True
+    return False
+
+
 def _is_flatpak_desktop(meta: dict[str, str]) -> bool:
     if meta.get("X-Flatpak"):
         return True
     ex = (meta.get("Exec") or "").lower()
-    return "flatpak run " in ex or "/usr/bin/flatpak run " in ex or "/usr/bin/imagineos-aerion" in ex
+    return bool(re.search(r"(?:^|/|\s)flatpak\s+['\"]?run['\"]?\s", ex)) or "/usr/bin/imagineos-aerion" in ex
 
 
 def _is_nix_desktop(meta: dict[str, str]) -> bool:
@@ -322,6 +376,24 @@ def _is_snap_desktop(meta: dict[str, str]) -> bool:
     ex = (meta.get("Exec") or "").lower()
     tex = (meta.get("TryExec") or "").lower()
     return "/snap/bin/" in ex or "bamf_desktop_file_hint=/var/lib/snapd/" in ex or "/snap/bin/" in tex
+
+
+def classify_shortcut_kind(meta: dict[str, str], filename: str, is_nixos: bool = False) -> str:
+    """Classify a .desktop entry as pwa, appimage, flatpak, nix, snap, steam, or native."""
+    if _is_pwa_desktop(meta, filename):
+        return "pwa"
+    if _is_appimage_desktop(meta, filename):
+        return "appimage"
+    if _is_flatpak_desktop(meta):
+        return "flatpak"
+    if not is_nixos and _is_nix_desktop(meta):
+        return "nix"
+    if _is_snap_desktop(meta):
+        return "snap"
+    ex = (meta.get("Exec") or "").lower()
+    if "steam://rungameid/" in ex:
+        return "steam"
+    return "native"
 
 
 def _refresh_desktop_caches(user_apps_dir: Path) -> None:
@@ -368,6 +440,7 @@ def scan_shortcuts_for_labeling(
     _, fpak_s, aimg_s = get_label_settings(cfg)
     nix_s = get_nix_suffix(cfg)
     snap_s = get_snap_suffix(cfg)
+    pwa_s = get_pwa_suffix(cfg)
     is_nixos = is_nixos_override if is_nixos_override is not None else (detect_distro_family() == "nixos")
     u_apps = user_apps_dir if user_apps_dir is not None else USER_DESKTOP_DIR
     u_desk = desktop_dir if desktop_dir is not None else USER_DESKTOP_SHORTCUTS_DIR
@@ -526,18 +599,12 @@ def scan_shortcuts_for_labeling(
             cur_name = meta.get("Name", "")
             if not cur_name:
                 continue
-            kind = ""
-            if _is_appimage_desktop(meta, df.name):
-                kind = "appimage"
-            elif _is_flatpak_desktop(meta):
-                kind = "flatpak"
-            elif not is_nixos and _is_nix_desktop(meta):
-                kind = "nix"
-            elif _is_snap_desktop(meta):
-                kind = "snap"
-            if not kind:
+            kind = classify_shortcut_kind(meta, df.name, is_nixos=is_nixos)
+            if kind not in ("appimage", "flatpak", "nix", "snap", "pwa"):
                 continue
-            new_name = format_labeled_name(cur_name, kind, fpak_suffix=fpak_s, aimg_suffix=aimg_s, nix_suffix=nix_s, snap_suffix=snap_s)
+            new_name = format_labeled_name(
+                cur_name, kind, fpak_suffix=fpak_s, aimg_suffix=aimg_s, nix_suffix=nix_s, snap_suffix=snap_s, pwa_suffix=pwa_s
+            )
             already = (cur_name == new_name)
             seen_targets.add(df)
             if already and not include_already_tagged:
@@ -572,18 +639,12 @@ def scan_shortcuts_for_labeling(
             cur_name = meta.get("Name", "")
             if not cur_name:
                 continue
-            kind = ""
-            if _is_appimage_desktop(meta, df.name):
-                kind = "appimage"
-            elif _is_flatpak_desktop(meta):
-                kind = "flatpak"
-            elif not is_nixos and _is_nix_desktop(meta):
-                kind = "nix"
-            elif _is_snap_desktop(meta):
-                kind = "snap"
-            if not kind:
+            kind = classify_shortcut_kind(meta, df.name, is_nixos=is_nixos)
+            if kind not in ("appimage", "flatpak", "nix", "snap", "pwa"):
                 continue
-            new_name = format_labeled_name(cur_name, kind, fpak_suffix=fpak_s, aimg_suffix=aimg_s, nix_suffix=nix_s, snap_suffix=snap_s)
+            new_name = format_labeled_name(
+                cur_name, kind, fpak_suffix=fpak_s, aimg_suffix=aimg_s, nix_suffix=nix_s, snap_suffix=snap_s, pwa_suffix=pwa_s
+            )
             already = (cur_name == new_name)
             seen_targets.add(target)
             if already and not include_already_tagged:
@@ -617,18 +678,12 @@ def scan_shortcuts_for_labeling(
             cur_name = meta.get("Name", "")
             if not cur_name:
                 continue
-            kind = ""
-            if _is_appimage_desktop(meta, df.name):
-                kind = "appimage"
-            elif _is_flatpak_desktop(meta):
-                kind = "flatpak"
-            elif not is_nixos and _is_nix_desktop(meta):
-                kind = "nix"
-            elif _is_snap_desktop(meta):
-                kind = "snap"
-            if not kind:
+            kind = classify_shortcut_kind(meta, df.name, is_nixos=is_nixos)
+            if kind not in ("appimage", "flatpak", "nix", "snap", "pwa"):
                 continue
-            new_name = format_labeled_name(cur_name, kind, fpak_suffix=fpak_s, aimg_suffix=aimg_s, nix_suffix=nix_s, snap_suffix=snap_s)
+            new_name = format_labeled_name(
+                cur_name, kind, fpak_suffix=fpak_s, aimg_suffix=aimg_s, nix_suffix=nix_s, snap_suffix=snap_s, pwa_suffix=pwa_s
+            )
             already = (cur_name == new_name)
             seen_targets.add(df)
             if already and not include_already_tagged:
@@ -647,7 +702,7 @@ def scan_shortcuts_for_labeling(
                 )
             )
 
-    order = {"flatpak": 0, "appimage": 1, "nix": 2, "snap": 3}
+    order = {"flatpak": 0, "appimage": 1, "pwa": 2, "nix": 3, "snap": 4}
     candidates.sort(key=lambda c: (order.get(c.kind, 9), c.current_name.lower()))
     return candidates
 
@@ -658,10 +713,11 @@ def apply_shortcut_labels(
     user_apps_dir: Path | None = None,
     log_cb: Callable[[str], None] | None = None,
 ) -> dict[str, int]:
-    """Apply FPAK / AIMG / NIX / SNAP labels to the selected ShortcutCandidate entries."""
+    """Apply FPAK / AIMG / PWA / NIX / SNAP labels to the selected ShortcutCandidate entries."""
     _, fpak_s, aimg_s = get_label_settings(cfg)
     nix_s = get_nix_suffix(cfg)
     snap_s = get_snap_suffix(cfg)
+    pwa_s = get_pwa_suffix(cfg)
     u_apps = user_apps_dir if user_apps_dir is not None else USER_DESKTOP_DIR
     updated = 0
     errors = 0
@@ -670,7 +726,13 @@ def apply_shortcut_labels(
         try:
             src_txt = c.source_path.read_text(encoding="utf-8", errors="ignore")
             new_txt, old_n, new_n, changed = rewrite_desktop_content(
-                src_txt, c.kind, fpak_suffix=fpak_s, aimg_suffix=aimg_s, nix_suffix=nix_s, snap_suffix=snap_s
+                src_txt,
+                c.kind,
+                fpak_suffix=fpak_s,
+                aimg_suffix=aimg_s,
+                nix_suffix=nix_s,
+                snap_suffix=snap_s,
+                pwa_suffix=pwa_s,
             )
             if not changed and c.target_path.exists():
                 continue
@@ -954,3 +1016,348 @@ def prune_orphaned_flatpak_overrides(
         flatpak_export_dirs=flatpak_export_dirs,
         system_apps_dir=system_apps_dir,
     )
+
+
+# ==============================================================================
+# Universal Duplicate Shortcut Detector, Cleaner & Type Labeler
+# ==============================================================================
+_NUMBERED_COPY_RE = re.compile(r"(?:-\d+)+$|\(\d+\)$")
+_VER_IN_STR_RE = re.compile(r"(?<![A-Za-z0-9])v?(\d+(?:\.\d+){1,3})(?:[-_.](\d+))?(?![A-Za-z0-9])")
+
+
+@dataclass
+class ShortcutEntryInfo:
+    path: Path
+    location: str  # "App Menu" | "Desktop"
+    kind: str  # "appimage" | "flatpak" | "pwa" | "nix" | "snap" | "steam" | "native"
+    current_name: str
+    base_name: str
+    norm_key: str
+    exec_line: str
+    target_path: str
+    target_exists: bool
+    file_mtime: float
+    target_mtime: float
+    effective_mtime: float
+    version_tuple: tuple[int, ...] = ()
+    is_numbered_copy: bool = False
+    has_icon: bool = False
+
+
+@dataclass
+class DuplicateShortcutGroup:
+    location: str
+    kind: str
+    base_name: str
+    norm_key: str
+    keep: ShortcutEntryInfo
+    duplicates: list[ShortcutEntryInfo] = field(default_factory=list)
+    labeled_keep_name: str = ""
+
+
+def _extract_exec_target(exec_line: str, try_exec: str = "") -> tuple[str, bool, float]:
+    """Parse Exec=/TryExec= to find the real executable/AppImage target, whether it exists, and its mtime."""
+    raw = (exec_line or "").strip()
+    if not raw and try_exec:
+        raw = try_exec.strip()
+    if not raw:
+        return "", False, 0.0
+
+    try:
+        tokens = shlex.split(raw)
+    except ValueError:
+        tokens = raw.split()
+
+    # Strip leading `env KEY=VAL ...` wrapper tokens
+    i = 0
+    if tokens and os.path.basename(tokens[0]) == "env":
+        i = 1
+        while i < len(tokens) and ("=" in tokens[i] or tokens[i].startswith("-")):
+            i += 1
+    cmd_tokens = tokens[i:] if i < len(tokens) else tokens
+    if not cmd_tokens:
+        return "", False, 0.0
+
+    # Prefer explicit .AppImage path anywhere in command tokens
+    for tok in cmd_tokens:
+        t_exp = os.path.expanduser(tok)
+        if ".appimage" in t_exp.lower() and not t_exp.startswith("-"):
+            p = Path(t_exp)
+            if p.is_file():
+                try:
+                    return str(p), True, p.stat().st_mtime
+                except OSError:
+                    return str(p), True, 0.0
+            return str(p), False, 0.0
+
+    first = os.path.expanduser(cmd_tokens[0])
+    if first.startswith("/"):
+        p = Path(first)
+        if p.exists():
+            try:
+                return str(p), True, p.stat().st_mtime
+            except OSError:
+                return str(p), True, 0.0
+        return str(p), False, 0.0
+
+    resolved = shutil.which(first)
+    if resolved:
+        try:
+            return resolved, True, Path(resolved).stat().st_mtime
+        except OSError:
+            return resolved, True, 0.0
+    return first, False, 0.0
+
+
+def _extract_version_tuple(*texts: str) -> tuple[int, ...]:
+    best: tuple[int, ...] = ()
+    for t in texts:
+        if not t:
+            continue
+        for m in _VER_IN_STR_RE.finditer(t):
+            parts = [int(x) for x in m.group(1).split(".")]
+            if m.group(2):
+                parts.append(int(m.group(2)))
+            vt = tuple(parts)
+            # Ignore absurdly huge timestamps/years like 20261228 when comparing semvers unless only match
+            if vt > best:
+                best = vt
+    return best
+
+
+def _move_file_to_trash(path: Path) -> bool:
+    """Safely move a file to XDG Trash (~/.local/share/Trash), falling back to backup folder if needed."""
+    trash_files = Path(os.path.expanduser("~/.local/share/Trash/files"))
+    trash_info = Path(os.path.expanduser("~/.local/share/Trash/info"))
+    try:
+        trash_files.mkdir(parents=True, exist_ok=True)
+        trash_info.mkdir(parents=True, exist_ok=True)
+        dest_name = path.name
+        n = 1
+        while (trash_files / dest_name).exists() or (trash_info / f"{dest_name}.trashinfo").exists():
+            dest_name = f"{path.stem}.{n}{path.suffix}"
+            n += 1
+        info_txt = (
+            "[Trash Info]\n"
+            f"Path={urllib.parse.quote(str(path.resolve()))}\n"
+            f"DeletionDate={time.strftime('%Y-%m-%dT%H:%M:%S')}\n"
+        )
+        (trash_info / f"{dest_name}.trashinfo").write_text(info_txt, encoding="utf-8")
+        shutil.move(str(path), str(trash_files / dest_name))
+        return True
+    except OSError:
+        return False
+
+
+def scan_duplicate_shortcuts(
+    cfg: dict | None = None,
+    user_apps_dir: Path | None = None,
+    desktop_dir: Path | None = None,
+    is_nixos_override: bool | None = None,
+) -> list[DuplicateShortcutGroup]:
+    """Detect duplicate .desktop shortcuts in App Menu & Desktop, ranking the most recent working one to KEEP.
+
+    Groups strictly by (location, shortcut_type, normalized_app_name) so legitimate
+    parallel installs of DIFFERENT types (e.g. Native + Flatpak + AppImage) are NEVER
+    treated as duplicates — instead each keeps its own type label (FPAK / AIMG / PWA / NIX / SNAP).
+    """
+    _, fpak_s, aimg_s = get_label_settings(cfg)
+    nix_s = get_nix_suffix(cfg)
+    snap_s = get_snap_suffix(cfg)
+    pwa_s = get_pwa_suffix(cfg)
+    is_nixos = is_nixos_override if is_nixos_override is not None else (detect_distro_family() == "nixos")
+    u_apps = user_apps_dir if user_apps_dir is not None else USER_DESKTOP_DIR
+    u_desk = desktop_dir if desktop_dir is not None else USER_DESKTOP_SHORTCUTS_DIR
+
+    buckets: dict[tuple[str, str, str], list[ShortcutEntryInfo]] = {}
+
+    for loc_label, folder in (("App Menu", u_apps), ("Desktop", u_desk)):
+        if not folder.is_dir():
+            continue
+        for df in sorted(folder.glob("*.desktop")):
+            if not df.is_file():
+                continue
+            try:
+                txt = df.read_text(encoding="utf-8", errors="ignore")
+                st = df.stat()
+            except OSError:
+                continue
+            meta = _parse_desktop_entry_meta(txt)
+            if meta.get("Type") != "Application":
+                continue
+            if meta.get("NoDisplay", "").lower() == "true" or meta.get("Hidden", "").lower() == "true":
+                continue
+            cur_name = meta.get("Name", "").strip()
+            if not cur_name:
+                continue
+            kind = classify_shortcut_kind(meta, df.name, is_nixos=is_nixos)
+            base_name = strip_format_suffix(cur_name, kind=kind, orig_name=meta.get(_ORIG_NAME_KEY, ""))
+            norm_key = re.sub(r"[^a-z0-9]+", "", base_name.lower())
+            if not norm_key:
+                continue
+            ex = meta.get("Exec", "")
+            tgt_path, tgt_exists, tgt_mtime = _extract_exec_target(ex, meta.get("TryExec", ""))
+            # For AppImages/local binaries, use max(shortcut mtime, binary mtime) when target exists
+            eff_mtime = max(st.st_mtime, tgt_mtime) if (tgt_exists and kind == "appimage") else st.st_mtime
+            vt = _extract_version_tuple(tgt_path, df.stem)
+            entry = ShortcutEntryInfo(
+                path=df,
+                location=loc_label,
+                kind=kind,
+                current_name=cur_name,
+                base_name=base_name,
+                norm_key=norm_key,
+                exec_line=ex,
+                target_path=tgt_path,
+                target_exists=tgt_exists,
+                file_mtime=st.st_mtime,
+                target_mtime=tgt_mtime,
+                effective_mtime=eff_mtime,
+                version_tuple=vt,
+                is_numbered_copy=bool(_NUMBERED_COPY_RE.search(df.stem)),
+                has_icon=bool(meta.get("Icon", "").strip()),
+            )
+            buckets.setdefault((loc_label, kind, norm_key), []).append(entry)
+
+    groups: list[DuplicateShortcutGroup] = []
+    for (loc_label, kind, norm_key), entries in buckets.items():
+        if len(entries) < 2:
+            continue
+        # Rank descending: working target -> newest mtime -> highest version -> non-numbered filename -> has icon -> shorter clean filename
+        ranked = sorted(
+            entries,
+            key=lambda e: (
+                1 if e.target_exists else 0,
+                round(e.effective_mtime, 2),
+                round(e.file_mtime, 2),
+                e.version_tuple,
+                0 if e.is_numbered_copy else 1,
+                1 if e.has_icon else 0,
+                -len(e.path.name),
+            ),
+            reverse=True,
+        )
+        keep = ranked[0]
+        dupes = ranked[1:]
+        labeled_keep = (
+            format_labeled_name(
+                keep.base_name,
+                kind,
+                fpak_suffix=fpak_s,
+                aimg_suffix=aimg_s,
+                nix_suffix=nix_s,
+                snap_suffix=snap_s,
+                pwa_suffix=pwa_s,
+            )
+            if kind in ("flatpak", "appimage", "pwa", "snap") or (kind == "nix" and not is_nixos)
+            else keep.current_name
+        )
+        groups.append(
+            DuplicateShortcutGroup(
+                location=loc_label,
+                kind=kind,
+                base_name=keep.base_name,
+                norm_key=norm_key,
+                keep=keep,
+                duplicates=dupes,
+                labeled_keep_name=labeled_keep,
+            )
+        )
+
+    order = {"appimage": 0, "flatpak": 1, "pwa": 2, "nix": 3, "snap": 4, "steam": 5, "native": 6}
+    groups.sort(key=lambda g: (order.get(g.kind, 9), g.base_name.lower(), g.location))
+    return groups
+
+
+def cleanup_duplicate_shortcuts(
+    groups: list[DuplicateShortcutGroup],
+    selected_duplicate_paths: set[Path] | None = None,
+    *,
+    label_kept: bool = True,
+    also_label_all_unlabeled: bool = False,
+    permanent_delete: bool = False,
+    cfg: dict | None = None,
+    user_apps_dir: Path | None = None,
+    desktop_dir: Path | None = None,
+    is_nixos_override: bool | None = None,
+    log_cb: Callable[[str], None] | None = None,
+) -> dict[str, int]:
+    """Remove duplicate shortcuts (moving safely to Trash by default) and label kept shortcuts by type."""
+    _, fpak_s, aimg_s = get_label_settings(cfg)
+    nix_s = get_nix_suffix(cfg)
+    snap_s = get_snap_suffix(cfg)
+    pwa_s = get_pwa_suffix(cfg)
+    is_nixos = is_nixos_override if is_nixos_override is not None else (detect_distro_family() == "nixos")
+    u_apps = user_apps_dir if user_apps_dir is not None else USER_DESKTOP_DIR
+
+    removed = 0
+    labeled = 0
+    errors = 0
+
+    for grp in groups:
+        for dup in grp.duplicates:
+            if selected_duplicate_paths is not None and dup.path not in selected_duplicate_paths:
+                continue
+            if not dup.path.exists():
+                continue
+            try:
+                if permanent_delete:
+                    dup.path.unlink()
+                    removed += 1
+                    if log_cb:
+                        log_cb(f"[-] Deleted duplicate [{grp.kind.upper()}]: {dup.path.name} (kept {grp.keep.path.name})")
+                else:
+                    if _move_file_to_trash(dup.path):
+                        removed += 1
+                        if log_cb:
+                            log_cb(f"[-] Moved duplicate to Trash [{grp.kind.upper()}]: {dup.path.name} (kept {grp.keep.path.name})")
+                    else:
+                        dup.path.unlink()
+                        removed += 1
+                        if log_cb:
+                            log_cb(f"[-] Removed duplicate [{grp.kind.upper()}]: {dup.path.name}")
+            except OSError as exc:
+                errors += 1
+                if log_cb:
+                    log_cb(f"[!] Failed removing duplicate {dup.path}: {exc}")
+
+        # Ensure the KEPT shortcut is cleanly labeled according to its type
+        if label_kept and grp.keep.path.is_file():
+            if grp.kind in ("flatpak", "appimage", "pwa", "snap") or (grp.kind == "nix" and not is_nixos):
+                try:
+                    txt = grp.keep.path.read_text(encoding="utf-8", errors="ignore")
+                    new_txt, old_n, new_n, changed = rewrite_desktop_content(
+                        txt,
+                        grp.kind,
+                        fpak_suffix=fpak_s,
+                        aimg_suffix=aimg_s,
+                        nix_suffix=nix_s,
+                        snap_suffix=snap_s,
+                        pwa_suffix=pwa_s,
+                    )
+                    if changed:
+                        grp.keep.path.write_text(new_txt, encoding="utf-8")
+                        labeled += 1
+                        if log_cb:
+                            log_cb(f"[+] Labeled kept shortcut [{grp.kind.upper()}]: {old_n} -> {new_n} ({grp.keep.path.name})")
+                except OSError as exc:
+                    errors += 1
+                    if log_cb:
+                        log_cb(f"[!] Could not label kept shortcut {grp.keep.path}: {exc}")
+
+    if also_label_all_unlabeled:
+        extra_cands = scan_shortcuts_for_labeling(
+            cfg=cfg,
+            user_apps_dir=u_apps,
+            desktop_dir=desktop_dir,
+            is_nixos_override=is_nixos,
+        )
+        if extra_cands:
+            res = apply_shortcut_labels(extra_cands, cfg=cfg, user_apps_dir=u_apps, log_cb=log_cb)
+            labeled += res.get("updated", 0)
+            errors += res.get("errors", 0)
+
+    if removed > 0 or labeled > 0:
+        _refresh_desktop_caches(u_apps)
+
+    return {"removed": removed, "labeled": labeled, "errors": errors}

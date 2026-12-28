@@ -7,7 +7,7 @@ set -euo pipefail
 
 APP_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 DIST_DIR="${APP_DIR}/dist"
-SLACK_VER="0.9.10_beta20261227"
+SLACK_VER="0.9.11_beta20261228"
 OUT_TXZ="${DIST_DIR}/chameleon-installer-${SLACK_VER}-noarch-1_imos.txz"
 
 WORK="$(mktemp -d /tmp/chameleon-slack.XXXXXX)"
