@@ -46,6 +46,7 @@ from .shortcut_labels import (
     cleanup_duplicate_shortcuts,
     prune_orphaned_flatpak_overrides,
     restore_shortcut_labels,
+    scan_broken_shortcuts,
     scan_duplicate_shortcuts,
     scan_shortcuts_for_labeling,
 )
@@ -591,15 +592,19 @@ class ChameleonTUI:
                 def _tui_label_shortcuts():
                     prune_orphaned_flatpak_overrides()
                     dupes = scan_duplicate_shortcuts(cfg=self.cfg)
-                    if dupes:
+                    dupe_paths = {d.path for g in dupes for d in g.duplicates}
+                    broken = scan_broken_shortcuts(exclude_paths=dupe_paths)
+                    if dupes or broken:
                         tot = sum(len(g.duplicates) for g in dupes)
-                        print(f"[*] Found {tot} duplicate shortcut(s) across {len(dupes)} app(s):")
+                        print(f"[*] Found {tot} duplicate shortcut(s) across {len(dupes)} app(s) + {len(broken)} broken shortcut(s):")
                         for g in dupes:
                             print(f"  [{g.kind.upper():8s}] {g.base_name}: KEEP {g.keep.path.name} -> {g.labeled_keep_name} (remove {len(g.duplicates)} older)")
-                        d_ans = input(f"\nMove {tot} older duplicate shortcut(s) to Trash and label kept ones by type? [Y/n]: ").strip().lower()
+                        for b in broken:
+                            print(f"  [BROKEN  ] {b.name}: REMOVE {b.path.name} ({b.reason})")
+                        d_ans = input(f"\nMove {tot + len(broken)} duplicate/broken shortcut(s) to Trash and label kept ones by type? [Y/n]: ").strip().lower()
                         if d_ans not in ("n", "no"):
-                            dres = cleanup_duplicate_shortcuts(dupes, label_kept=True, cfg=self.cfg, log_cb=print)
-                            print(f"[+] Removed {dres['removed']} duplicate shortcut(s), labeled {dres['labeled']} kept shortcut(s).")
+                            dres = cleanup_duplicate_shortcuts(dupes, broken_shortcuts=broken, label_kept=True, cfg=self.cfg, log_cb=print)
+                            print(f"[+] Removed {dres['removed']} duplicate + {dres['broken_removed']} broken shortcut(s), labeled {dres['labeled']} kept shortcut(s).")
                     cands = scan_shortcuts_for_labeling(cfg=self.cfg)
                     if not cands:
                         print("[+] All detected Flatpak, AppImage, PWA, Nix & Snap shortcuts are already labeled.")
@@ -740,26 +745,31 @@ def main(argv: list[str] | None = None) -> int:
         return 0 if ok else 1
     if "--dedupe-shortcuts" in args:
         groups = scan_duplicate_shortcuts()
-        if not groups:
-            print("[+] No duplicate shortcuts found in App Menu or Desktop!")
+        dupe_paths = {d.path for g in groups for d in g.duplicates}
+        broken = [] if "--no-broken" in args else scan_broken_shortcuts(exclude_paths=dupe_paths)
+        if not groups and not broken:
+            print("[+] No duplicate or broken shortcuts found in App Menu or Desktop!")
             return 0
         total_dupes = sum(len(g.duplicates) for g in groups)
-        print(f"[*] Found {total_dupes} duplicate shortcut(s) across {len(groups)} app(s):")
+        print(f"[*] Found {total_dupes} duplicate shortcut(s) across {len(groups)} app(s) + {len(broken)} broken shortcut(s):")
         for g in groups:
             print(f"  [{g.kind.upper():8s}] {g.base_name} ({g.location}) -> KEEP {g.keep.path.name} ({g.labeled_keep_name})")
             for d in g.duplicates:
                 print(f"      REMOVE: {d.path.name} ({'OK' if d.target_exists else 'missing target'})")
+        for b in broken:
+            print(f"  [BROKEN  ] {b.name} ({b.location}) -> REMOVE: {b.path.name} ({b.reason})")
         if "--apply" in args:
             res = cleanup_duplicate_shortcuts(
                 groups,
+                broken_shortcuts=broken,
                 label_kept=("--no-label" not in args),
                 also_label_all_unlabeled=("--label-all" in args),
                 permanent_delete=("--permanent" in args),
                 log_cb=print,
             )
-            print(f"[+] Removed {res['removed']} duplicate shortcut(s), labeled {res['labeled']} shortcut(s) ({res['errors']} error(s)).")
+            print(f"[+] Removed {res['removed']} duplicate + {res['broken_removed']} broken shortcut(s), labeled {res['labeled']} shortcut(s) ({res['errors']} error(s)).")
         else:
-            print("\nDry-run preview only. Re-run with '--dedupe-shortcuts --apply' to remove duplicates (moves to Trash by default).")
+            print("\nDry-run preview only. Re-run with '--dedupe-shortcuts --apply --label-all' to remove duplicates & broken shortcuts (moves to Trash by default).")
         return 0
     if "--label-shortcuts" in args:
         if "--restore" in args:

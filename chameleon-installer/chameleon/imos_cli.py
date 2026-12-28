@@ -58,6 +58,7 @@ from .shortcut_labels import (
     cleanup_duplicate_shortcuts,
     prune_orphaned_shortcut_overrides,
     restore_shortcut_labels,
+    scan_broken_shortcuts,
     scan_duplicate_shortcuts,
     scan_shortcuts_for_labeling,
 )
@@ -372,26 +373,31 @@ def main(argv: list[str] | None = None) -> int:
         return 0 if rep.ok else 1
     if cmd in ("dedupe-shortcuts", "clean-shortcuts"):
         groups = scan_duplicate_shortcuts()
-        if not groups:
-            print("[+] No duplicate shortcuts found in App Menu or Desktop!")
+        dupe_paths = {d.path for g in groups for d in g.duplicates}
+        broken = [] if "--no-broken" in rest else scan_broken_shortcuts(exclude_paths=dupe_paths)
+        if not groups and not broken:
+            print("[+] No duplicate or broken shortcuts found in App Menu or Desktop!")
             return 0
         total_dupes = sum(len(g.duplicates) for g in groups)
-        print(f"[*] Found {total_dupes} duplicate shortcut(s) across {len(groups)} app(s):")
+        print(f"[*] Found {total_dupes} duplicate shortcut(s) across {len(groups)} app(s) + {len(broken)} broken shortcut(s):")
         for g in groups:
             print(f"  [{g.kind.upper():8s}] {g.base_name} ({g.location}) -> KEEP {g.keep.path.name} ({g.labeled_keep_name})")
             for d in g.duplicates:
                 print(f"      REMOVE: {d.path.name} ({'OK' if d.target_exists else 'missing target'})")
+        for b in broken:
+            print(f"  [BROKEN  ] {b.name} ({b.location}) -> REMOVE: {b.path.name} ({b.reason})")
         if "--apply" in rest:
             res = cleanup_duplicate_shortcuts(
                 groups,
+                broken_shortcuts=broken,
                 label_kept=("--no-label" not in rest),
                 also_label_all_unlabeled=("--label-all" in rest),
                 permanent_delete=("--permanent" in rest),
                 log_cb=print,
             )
-            print(f"[+] Removed {res['removed']} duplicate shortcut(s), labeled {res['labeled']} shortcut(s) ({res['errors']} error(s)).")
+            print(f"[+] Removed {res['removed']} duplicate + {res['broken_removed']} broken shortcut(s), labeled {res['labeled']} shortcut(s) ({res['errors']} error(s)).")
         else:
-            print("\nDry-run only. Re-run with 'imos dedupe-shortcuts --apply' to clean duplicates (moves safely to Trash by default).")
+            print("\nDry-run only. Re-run with 'imos dedupe-shortcuts --apply --label-all' to clean duplicates & broken shortcuts (moves safely to Trash by default).")
         return 0
     if cmd == "label-shortcuts":
         if "--restore" in rest:

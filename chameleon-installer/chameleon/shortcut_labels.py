@@ -366,10 +366,22 @@ def _is_flatpak_desktop(meta: dict[str, str]) -> bool:
     return bool(re.search(r"(?:^|/|\s)flatpak\s+['\"]?run['\"]?\s", ex)) or "/usr/bin/imagineos-aerion" in ex
 
 
-def _is_nix_desktop(meta: dict[str, str]) -> bool:
+def _is_nix_desktop(meta: dict[str, str], filename: str = "", nix_export_dirs: list[Path] | None = None) -> bool:
+    if meta.get(_TAG_MARKER_KEY, "").upper() == "NIX":
+        return True
     ex = (meta.get("Exec") or "").lower()
     tex = (meta.get("TryExec") or "").lower()
-    return "/nix/store/" in ex or ".nix-profile/" in ex or "/nix/var/nix/" in ex or "/nix/store/" in tex
+    if "/nix/store/" in ex or ".nix-profile/" in ex or "/nix/var/nix/" in ex or "/nix/store/" in tex:
+        return True
+    if filename:
+        dirs = nix_export_dirs if nix_export_dirs is not None else USER_NIX_APPS_DIRS
+        for d in dirs:
+            try:
+                if (d / filename).is_file():
+                    return True
+            except OSError:
+                continue
+    return False
 
 
 def _is_snap_desktop(meta: dict[str, str]) -> bool:
@@ -378,15 +390,24 @@ def _is_snap_desktop(meta: dict[str, str]) -> bool:
     return "/snap/bin/" in ex or "bamf_desktop_file_hint=/var/lib/snapd/" in ex or "/snap/bin/" in tex
 
 
-def classify_shortcut_kind(meta: dict[str, str], filename: str, is_nixos: bool = False) -> str:
-    """Classify a .desktop entry as pwa, appimage, flatpak, nix, snap, steam, or native."""
+def classify_shortcut_kind(
+    meta: dict[str, str],
+    filename: str,
+    is_nixos: bool = False,
+    nix_export_dirs: list[Path] | None = None,
+) -> str:
+    """Classify a .desktop entry as pwa, flatpak, appimage, nix, snap, steam, or native.
+
+    Note: Flatpak MUST be checked before AppImage so Flatpak-packaged AppImage managers
+    (such as AppImagePool and Gear Lever) are classified accurately as Flatpak!
+    """
     if _is_pwa_desktop(meta, filename):
         return "pwa"
-    if _is_appimage_desktop(meta, filename):
-        return "appimage"
     if _is_flatpak_desktop(meta):
         return "flatpak"
-    if not is_nixos and _is_nix_desktop(meta):
+    if _is_appimage_desktop(meta, filename):
+        return "appimage"
+    if not is_nixos and _is_nix_desktop(meta, filename=filename, nix_export_dirs=nix_export_dirs):
         return "nix"
     if _is_snap_desktop(meta):
         return "snap"
@@ -1019,16 +1040,20 @@ def prune_orphaned_flatpak_overrides(
 
 
 # ==============================================================================
-# Universal Duplicate Shortcut Detector, Cleaner & Type Labeler
+# Universal Duplicate Shortcut Detector, Broken-Shortcut Cleaner & Type Labeler
 # ==============================================================================
 _NUMBERED_COPY_RE = re.compile(r"(?:-\d+)+$|\(\d+\)$")
 _VER_IN_STR_RE = re.compile(r"(?<![A-Za-z0-9])v?(\d+(?:\.\d+){1,3})(?:[-_.](\d+))?(?![A-Za-z0-9])")
+_RAW_NAME_NOISE_RE = re.compile(
+    r"(?:[-_](?:linux|x86_64|x86-64|amd64|x64|arm64|aarch64)|[-_]v?\d+\.\d+|(?:-\d+)+$)",
+    re.IGNORECASE,
+)
 
 
 @dataclass
 class ShortcutEntryInfo:
     path: Path
-    location: str  # "App Menu" | "Desktop"
+    location: str  # "App Menu" | "Desktop" | "System Menu"
     kind: str  # "appimage" | "flatpak" | "pwa" | "nix" | "snap" | "steam" | "native"
     current_name: str
     base_name: str
@@ -1042,6 +1067,9 @@ class ShortcutEntryInfo:
     version_tuple: tuple[int, ...] = ()
     is_numbered_copy: bool = False
     has_icon: bool = False
+    has_clean_name: bool = True
+    exec_identity: str = ""
+    is_system_readonly: bool = False
 
 
 @dataclass
@@ -1053,6 +1081,107 @@ class DuplicateShortcutGroup:
     keep: ShortcutEntryInfo
     duplicates: list[ShortcutEntryInfo] = field(default_factory=list)
     labeled_keep_name: str = ""
+
+
+@dataclass
+class BrokenShortcutInfo:
+    path: Path
+    location: str  # "App Menu" | "Desktop"
+    kind: str  # "symlink" | "appimage"
+    name: str
+    reason: str
+    target: str = ""
+
+
+def _canonical_app_norm_key(base_name: str, kind: str) -> str:
+    """Normalize an app's base name for duplicate grouping.
+
+    For AppImages, strips version numbers, OS/arch tags (`-linux`, `-x86_64`, `-amd64`),
+    and numbered copy suffixes (`-2`, `-2-2`) so `CodeMeYo_2.1.4_amd64`, `dusklight-2`,
+    and `ElyOffice-0.1.21-linux-x86_64` group cleanly with `CodeMeYo`, `Dusklight`, and `Ely Office`.
+    """
+    s = (base_name or "").strip()
+    if kind == "appimage":
+        # Iteratively strip trailing numbered copies, arch/OS tags, and version numbers
+        for _ in range(4):
+            prev = s
+            s = re.sub(r"(?:-\d+)+$", "", s).strip()
+            s = re.sub(
+                r"(?:[-_\s]+(?:linux\d*|x86_64|x86-64|amd64|x64|arm64|aarch64|appimage|portable))+$",
+                "",
+                s,
+                flags=re.IGNORECASE,
+            ).strip()
+            s = re.sub(
+                r"(?:[-_\s]+v?\d+(?:\.\d+){1,3}(?:[-_.](?:beta|alpha|rc|pre|linux)?\d*)*)+$",
+                "",
+                s,
+                flags=re.IGNORECASE,
+            ).strip()
+            if s == prev:
+                break
+    elif kind == "native":
+        s = re.sub(r"\s+native\s*$", "", s, flags=re.IGNORECASE).strip()
+    norm = re.sub(r"[^a-z0-9]+", "", s.lower())
+    return norm or re.sub(r"[^a-z0-9]+", "", (base_name or "").lower())
+
+
+def _extract_exec_identity(exec_line: str, kind: str, target_path: str) -> str:
+    """Return a stable exec identity string for same-target duplicate matching (empty if ambiguous)."""
+    raw = (exec_line or "").strip()
+    if not raw:
+        return ""
+    try:
+        tokens = shlex.split(raw)
+    except ValueError:
+        tokens = raw.split()
+    # Filter out desktop field codes like %U, %F, %u, %f
+    clean_toks = [t for t in tokens if not re.match(r"^%[a-zA-Z]$", t)]
+
+    if kind == "appimage" and target_path:
+        # Preserve any subcommand token after the .AppImage path (e.g. ElyOffice ely-doc vs ely-pdf)
+        subcmd = ""
+        for idx, tok in enumerate(clean_toks):
+            if ".appimage" in tok.lower():
+                if idx + 1 < len(clean_toks) and not clean_toks[idx + 1].startswith("-"):
+                    subcmd = clean_toks[idx + 1].lower()
+                break
+        # Normalize path cleanly (resolve symlinks if file exists)
+        try:
+            p = Path(target_path)
+            canon = str(p.resolve()).lower() if p.exists() else target_path.lower()
+        except OSError:
+            canon = target_path.lower()
+        return f"appimage:{canon}|{subcmd}"
+
+    if kind == "pwa":
+        m_id = re.search(r"--app-id=([A-Za-z0-9_-]+)", raw)
+        if m_id:
+            return f"pwa-appid:{m_id.group(1).lower()}"
+        m_url = re.search(r"--app=(['\"]?)(https?://[^\s'\"]+)\1", raw)
+        if m_url:
+            return f"pwa-url:{m_url.group(2).rstrip('/').lower()}"
+        return ""
+
+    if kind == "flatpak":
+        cmd_arg = ""
+        app_id = ""
+        for t in clean_toks:
+            if t.startswith("--command="):
+                cmd_arg = t.split("=", 1)[1].lower()
+            elif re.match(r"^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_.-]+$", t):
+                app_id = t.lower()
+        if app_id:
+            return f"flatpak:{app_id}|{cmd_arg}"
+        return ""
+
+    if kind == "steam":
+        m = re.search(r"steam://rungameid/(\d+)", raw, re.IGNORECASE)
+        if m:
+            return f"steam:{m.group(1)}"
+        return ""
+
+    return ""
 
 
 def _extract_exec_target(exec_line: str, try_exec: str = "") -> tuple[str, bool, float]:
@@ -1153,13 +1282,21 @@ def scan_duplicate_shortcuts(
     cfg: dict | None = None,
     user_apps_dir: Path | None = None,
     desktop_dir: Path | None = None,
+    system_apps_dir: Path | None = None,
+    nix_export_dirs: list[Path] | None = None,
     is_nixos_override: bool | None = None,
 ) -> list[DuplicateShortcutGroup]:
     """Detect duplicate .desktop shortcuts in App Menu & Desktop, ranking the most recent working one to KEEP.
 
-    Groups strictly by (location, shortcut_type, normalized_app_name) so legitimate
-    parallel installs of DIFFERENT types (e.g. Native + Flatpak + AppImage) are NEVER
-    treated as duplicates — instead each keeps its own type label (FPAK / AIMG / PWA / NIX / SNAP).
+    Uses union-find grouping within (location, shortcut_type) by BOTH:
+      1. Canonical app name (stripping format suffixes, versions, OS/arch tags & `-2` copies), AND
+      2. Exact executable target identity (same .AppImage + subcommand, same Flatpak ID + command,
+         same PWA --app-id/--app URL, or same Steam rungameid).
+    Also detects user native shortcuts in ~/.local/share/applications/ that duplicate a different-filename
+    system launcher in /usr/share/applications/ pointing to the exact same binary.
+
+    Legitimate parallel installs of DIFFERENT types (e.g. Native + Flatpak + AppImage + Nix)
+    are NEVER merged or deleted — instead each keeps its own type label (FPAK / AIMG / PWA / NIX / SNAP).
     """
     _, fpak_s, aimg_s = get_label_settings(cfg)
     nix_s = get_nix_suffix(cfg)
@@ -1168,8 +1305,10 @@ def scan_duplicate_shortcuts(
     is_nixos = is_nixos_override if is_nixos_override is not None else (detect_distro_family() == "nixos")
     u_apps = user_apps_dir if user_apps_dir is not None else USER_DESKTOP_DIR
     u_desk = desktop_dir if desktop_dir is not None else USER_DESKTOP_SHORTCUTS_DIR
+    sys_apps = system_apps_dir if system_apps_dir is not None else SYSTEM_APPS_DIR
+    nx_dirs = nix_export_dirs if nix_export_dirs is not None else list(USER_NIX_APPS_DIRS)
 
-    buckets: dict[tuple[str, str, str], list[ShortcutEntryInfo]] = {}
+    entries_by_scope: dict[tuple[str, str], list[ShortcutEntryInfo]] = {}
 
     for loc_label, folder in (("App Menu", u_apps), ("Desktop", u_desk)):
         if not folder.is_dir():
@@ -1190,16 +1329,16 @@ def scan_duplicate_shortcuts(
             cur_name = meta.get("Name", "").strip()
             if not cur_name:
                 continue
-            kind = classify_shortcut_kind(meta, df.name, is_nixos=is_nixos)
+            kind = classify_shortcut_kind(meta, df.name, is_nixos=is_nixos, nix_export_dirs=nx_dirs)
             base_name = strip_format_suffix(cur_name, kind=kind, orig_name=meta.get(_ORIG_NAME_KEY, ""))
-            norm_key = re.sub(r"[^a-z0-9]+", "", base_name.lower())
+            norm_key = _canonical_app_norm_key(base_name, kind)
             if not norm_key:
                 continue
             ex = meta.get("Exec", "")
             tgt_path, tgt_exists, tgt_mtime = _extract_exec_target(ex, meta.get("TryExec", ""))
-            # For AppImages/local binaries, use max(shortcut mtime, binary mtime) when target exists
             eff_mtime = max(st.st_mtime, tgt_mtime) if (tgt_exists and kind == "appimage") else st.st_mtime
             vt = _extract_version_tuple(tgt_path, df.stem)
+            exec_id = _extract_exec_identity(ex, kind, tgt_path)
             entry = ShortcutEntryInfo(
                 path=df,
                 location=loc_label,
@@ -1216,63 +1355,244 @@ def scan_duplicate_shortcuts(
                 version_tuple=vt,
                 is_numbered_copy=bool(_NUMBERED_COPY_RE.search(df.stem)),
                 has_icon=bool(meta.get("Icon", "").strip()),
+                has_clean_name=not bool(_RAW_NAME_NOISE_RE.search(base_name)),
+                exec_identity=exec_id,
             )
-            buckets.setdefault((loc_label, kind, norm_key), []).append(entry)
+            entries_by_scope.setdefault((loc_label, kind), []).append(entry)
 
     groups: list[DuplicateShortcutGroup] = []
-    for (loc_label, kind, norm_key), entries in buckets.items():
+    grouped_paths: set[Path] = set()
+
+    for (loc_label, kind), entries in entries_by_scope.items():
         if len(entries) < 2:
             continue
-        # Rank descending: working target -> newest mtime -> highest version -> non-numbered filename -> has icon -> shorter clean filename
-        ranked = sorted(
-            entries,
-            key=lambda e: (
-                1 if e.target_exists else 0,
-                round(e.effective_mtime, 2),
-                round(e.file_mtime, 2),
-                e.version_tuple,
-                0 if e.is_numbered_copy else 1,
-                1 if e.has_icon else 0,
-                -len(e.path.name),
-            ),
-            reverse=True,
-        )
-        keep = ranked[0]
-        dupes = ranked[1:]
-        labeled_keep = (
-            format_labeled_name(
-                keep.base_name,
-                kind,
-                fpak_suffix=fpak_s,
-                aimg_suffix=aimg_s,
-                nix_suffix=nix_s,
-                snap_suffix=snap_s,
-                pwa_suffix=pwa_s,
+        parent = list(range(len(entries)))
+
+        def _find(x: int) -> int:
+            while parent[x] != x:
+                parent[x] = parent[parent[x]]
+                x = parent[x]
+            return x
+
+        def _union(a: int, b: int) -> None:
+            ra, rb = _find(a), _find(b)
+            if ra != rb:
+                parent[rb] = ra
+
+        by_norm: dict[str, int] = {}
+        by_exec_id: dict[str, int] = {}
+        for idx, e in enumerate(entries):
+            if e.norm_key in by_norm:
+                _union(by_norm[e.norm_key], idx)
+            else:
+                by_norm[e.norm_key] = idx
+            if e.exec_identity:
+                if e.exec_identity in by_exec_id:
+                    _union(by_exec_id[e.exec_identity], idx)
+                else:
+                    by_exec_id[e.exec_identity] = idx
+
+        clusters: dict[int, list[ShortcutEntryInfo]] = {}
+        for idx, e in enumerate(entries):
+            clusters.setdefault(_find(idx), []).append(e)
+
+        for cluster in clusters.values():
+            if len(cluster) < 2:
+                continue
+            # Rank descending: working target -> newest mtime -> highest version -> clean human name -> non-numbered filename -> has icon -> shorter clean filename
+            ranked = sorted(
+                cluster,
+                key=lambda e: (
+                    1 if e.target_exists else 0,
+                    round(e.effective_mtime, 2),
+                    e.version_tuple,
+                    1 if e.has_clean_name else 0,
+                    0 if e.is_numbered_copy else 1,
+                    round(e.file_mtime, 2),
+                    1 if e.has_icon else 0,
+                    -len(e.path.name),
+                ),
+                reverse=True,
             )
-            if kind in ("flatpak", "appimage", "pwa", "snap") or (kind == "nix" and not is_nixos)
-            else keep.current_name
-        )
-        groups.append(
-            DuplicateShortcutGroup(
-                location=loc_label,
-                kind=kind,
-                base_name=keep.base_name,
-                norm_key=norm_key,
-                keep=keep,
-                duplicates=dupes,
-                labeled_keep_name=labeled_keep,
+            keep = ranked[0]
+            dupes = ranked[1:]
+            # If every copy in an AppImage cluster points to a deleted file, let scan_broken_shortcuts()
+            # handle all of them cleanly instead of marking a dead launcher as KEEP!
+            if kind == "appimage" and not keep.target_exists:
+                continue
+            for x in ranked:
+                grouped_paths.add(x.path)
+            # Pick cleanest base name among cluster if keep's display name is raw filename noise
+            display_base = keep.base_name
+            if not keep.has_clean_name:
+                for alt in ranked[1:]:
+                    if alt.has_clean_name and alt.base_name:
+                        display_base = alt.base_name
+                        break
+            labeled_keep = (
+                format_labeled_name(
+                    display_base,
+                    kind,
+                    fpak_suffix=fpak_s,
+                    aimg_suffix=aimg_s,
+                    nix_suffix=nix_s,
+                    snap_suffix=snap_s,
+                    pwa_suffix=pwa_s,
+                )
+                if kind in ("flatpak", "appimage", "pwa", "snap") or (kind == "nix" and not is_nixos)
+                else keep.current_name
             )
-        )
+            groups.append(
+                DuplicateShortcutGroup(
+                    location=loc_label,
+                    kind=kind,
+                    base_name=display_base,
+                    norm_key=keep.norm_key,
+                    keep=keep,
+                    duplicates=dupes,
+                    labeled_keep_name=labeled_keep,
+                )
+            )
+
+    # Cross-directory check: user native shortcuts in ~/.local/share/applications/ duplicating
+    # a DIFFERENT-filename system launcher in /usr/share/applications/ (same binary + same base name,
+    # e.g. Goverlay_Native.desktop duplicating /usr/share/applications/io.github.benjamimgois.goverlay.desktop).
+    user_natives = [
+        e for e in entries_by_scope.get(("App Menu", "native"), [])
+        if e.path not in grouped_paths and e.target_path
+    ]
+    if user_natives and sys_apps.is_dir():
+        sys_by_bin_and_norm: dict[tuple[str, str], ShortcutEntryInfo] = {}
+        for sf in sorted(sys_apps.glob("*.desktop")):
+            if not sf.is_file():
+                continue
+            try:
+                stxt = sf.read_text(encoding="utf-8", errors="ignore")
+                sst = sf.stat()
+            except OSError:
+                continue
+            smeta = _parse_desktop_entry_meta(stxt)
+            if smeta.get("Type") != "Application" or smeta.get("NoDisplay", "").lower() == "true":
+                continue
+            snm = smeta.get("Name", "").strip()
+            sex = smeta.get("Exec", "").strip()
+            if not snm or not sex:
+                continue
+            stgt, sexists, smt = _extract_exec_target(sex, smeta.get("TryExec", ""))
+            sbin = os.path.basename(stgt).lower() if stgt else ""
+            snorm = _canonical_app_norm_key(snm, "native")
+            if sbin and snorm and (sbin, snorm) not in sys_by_bin_and_norm:
+                sys_by_bin_and_norm[(sbin, snorm)] = ShortcutEntryInfo(
+                    path=sf,
+                    location="System Menu",
+                    kind="native",
+                    current_name=snm,
+                    base_name=snm,
+                    norm_key=snorm,
+                    exec_line=sex,
+                    target_path=stgt,
+                    target_exists=sexists,
+                    file_mtime=sst.st_mtime,
+                    target_mtime=smt,
+                    effective_mtime=sst.st_mtime,
+                    has_icon=bool(smeta.get("Icon", "").strip()),
+                    is_system_readonly=True,
+                )
+        for ue in user_natives:
+            exl = ue.exec_line.lower()
+            if any(w in exl for w in ("distrobox", "wine", "lutris", "bottles", "steam")):
+                continue
+            ubin = os.path.basename(ue.target_path).lower()
+            sys_match = sys_by_bin_and_norm.get((ubin, ue.norm_key))
+            if sys_match and sys_match.path.name != ue.path.name:
+                groups.append(
+                    DuplicateShortcutGroup(
+                        location="App Menu",
+                        kind="native",
+                        base_name=sys_match.base_name,
+                        norm_key=ue.norm_key,
+                        keep=sys_match,
+                        duplicates=[ue],
+                        labeled_keep_name=sys_match.current_name,
+                    )
+                )
 
     order = {"appimage": 0, "flatpak": 1, "pwa": 2, "nix": 3, "snap": 4, "steam": 5, "native": 6}
     groups.sort(key=lambda g: (order.get(g.kind, 9), g.base_name.lower(), g.location))
     return groups
 
 
+def scan_broken_shortcuts(
+    user_apps_dir: Path | None = None,
+    desktop_dir: Path | None = None,
+    exclude_paths: set[Path] | None = None,
+    is_nixos_override: bool | None = None,
+) -> list[BrokenShortcutInfo]:
+    """Find broken symlink .desktop files and dangling AppImage shortcuts pointing to deleted files."""
+    u_apps = user_apps_dir if user_apps_dir is not None else USER_DESKTOP_DIR
+    u_desk = desktop_dir if desktop_dir is not None else USER_DESKTOP_SHORTCUTS_DIR
+    is_nixos = is_nixos_override if is_nixos_override is not None else (detect_distro_family() == "nixos")
+    excl = exclude_paths or set()
+    broken: list[BrokenShortcutInfo] = []
+
+    for loc_label, folder in (("App Menu", u_apps), ("Desktop", u_desk)):
+        if not folder.is_dir():
+            continue
+        for df in sorted(folder.glob("*.desktop")):
+            if df in excl:
+                continue
+            if df.is_symlink() and not df.exists():
+                try:
+                    raw_tgt = os.readlink(df)
+                except OSError:
+                    raw_tgt = ""
+                broken.append(
+                    BrokenShortcutInfo(
+                        path=df,
+                        location=loc_label,
+                        kind="symlink",
+                        name=df.stem,
+                        reason="Broken symlink (target deleted)",
+                        target=raw_tgt,
+                    )
+                )
+                continue
+            if not df.is_file():
+                continue
+            try:
+                txt = df.read_text(encoding="utf-8", errors="ignore")
+            except OSError:
+                continue
+            meta = _parse_desktop_entry_meta(txt)
+            if meta.get("Type") != "Application":
+                continue
+            if meta.get("NoDisplay", "").lower() == "true" or meta.get("Hidden", "").lower() == "true":
+                continue
+            kind = classify_shortcut_kind(meta, df.name, is_nixos=is_nixos)
+            if kind != "appimage":
+                continue
+            tgt, exists, _ = _extract_exec_target(meta.get("Exec", ""), meta.get("TryExec", ""))
+            if tgt and not exists:
+                broken.append(
+                    BrokenShortcutInfo(
+                        path=df,
+                        location=loc_label,
+                        kind="appimage",
+                        name=meta.get("Name", df.stem).strip() or df.stem,
+                        reason="Missing AppImage file on disk",
+                        target=tgt,
+                    )
+                )
+
+    return broken
+
+
 def cleanup_duplicate_shortcuts(
     groups: list[DuplicateShortcutGroup],
     selected_duplicate_paths: set[Path] | None = None,
     *,
+    broken_shortcuts: list[BrokenShortcutInfo] | None = None,
+    selected_broken_paths: set[Path] | None = None,
     label_kept: bool = True,
     also_label_all_unlabeled: bool = False,
     permanent_delete: bool = False,
@@ -1282,7 +1602,7 @@ def cleanup_duplicate_shortcuts(
     is_nixos_override: bool | None = None,
     log_cb: Callable[[str], None] | None = None,
 ) -> dict[str, int]:
-    """Remove duplicate shortcuts (moving safely to Trash by default) and label kept shortcuts by type."""
+    """Remove duplicate & broken shortcuts (moving safely to Trash by default) and label kept shortcuts by type."""
     _, fpak_s, aimg_s = get_label_settings(cfg)
     nix_s = get_nix_suffix(cfg)
     snap_s = get_snap_suffix(cfg)
@@ -1291,6 +1611,7 @@ def cleanup_duplicate_shortcuts(
     u_apps = user_apps_dir if user_apps_dir is not None else USER_DESKTOP_DIR
 
     removed = 0
+    broken_removed = 0
     labeled = 0
     errors = 0
 
@@ -1298,10 +1619,10 @@ def cleanup_duplicate_shortcuts(
         for dup in grp.duplicates:
             if selected_duplicate_paths is not None and dup.path not in selected_duplicate_paths:
                 continue
-            if not dup.path.exists():
+            if not dup.path.exists() and not dup.path.is_symlink():
                 continue
             try:
-                if permanent_delete:
+                if permanent_delete or dup.path.is_symlink():
                     dup.path.unlink()
                     removed += 1
                     if log_cb:
@@ -1321,8 +1642,8 @@ def cleanup_duplicate_shortcuts(
                 if log_cb:
                     log_cb(f"[!] Failed removing duplicate {dup.path}: {exc}")
 
-        # Ensure the KEPT shortcut is cleanly labeled according to its type
-        if label_kept and grp.keep.path.is_file():
+        # Ensure the KEPT user-space shortcut is cleanly labeled according to its type
+        if label_kept and not grp.keep.is_system_readonly and grp.keep.path.is_file():
             if grp.kind in ("flatpak", "appimage", "pwa", "snap") or (grp.kind == "nix" and not is_nixos):
                 try:
                     txt = grp.keep.path.read_text(encoding="utf-8", errors="ignore")
@@ -1345,6 +1666,31 @@ def cleanup_duplicate_shortcuts(
                     if log_cb:
                         log_cb(f"[!] Could not label kept shortcut {grp.keep.path}: {exc}")
 
+    # Clean up selected broken symlinks / dangling AppImage launchers
+    for b in (broken_shortcuts or []):
+        if selected_broken_paths is not None and b.path not in selected_broken_paths:
+            continue
+        if not b.path.exists() and not b.path.is_symlink():
+            continue
+        try:
+            if permanent_delete or b.path.is_symlink():
+                b.path.unlink()
+                broken_removed += 1
+                if log_cb:
+                    log_cb(f"[-] Removed broken shortcut [{b.kind.upper()}]: {b.path.name} ({b.reason})")
+            else:
+                if _move_file_to_trash(b.path):
+                    broken_removed += 1
+                    if log_cb:
+                        log_cb(f"[-] Moved broken shortcut to Trash [{b.kind.upper()}]: {b.path.name} ({b.reason})")
+                else:
+                    b.path.unlink()
+                    broken_removed += 1
+        except OSError as exc:
+            errors += 1
+            if log_cb:
+                log_cb(f"[!] Failed removing broken shortcut {b.path}: {exc}")
+
     if also_label_all_unlabeled:
         extra_cands = scan_shortcuts_for_labeling(
             cfg=cfg,
@@ -1357,7 +1703,7 @@ def cleanup_duplicate_shortcuts(
             labeled += res.get("updated", 0)
             errors += res.get("errors", 0)
 
-    if removed > 0 or labeled > 0:
+    if removed > 0 or broken_removed > 0 or labeled > 0:
         _refresh_desktop_caches(u_apps)
 
-    return {"removed": removed, "labeled": labeled, "errors": errors}
+    return {"removed": removed, "broken_removed": broken_removed, "labeled": labeled, "errors": errors}

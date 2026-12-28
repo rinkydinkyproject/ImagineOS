@@ -108,12 +108,14 @@ from .self_update import (
 )
 from .single_instance import SingleInstanceGuard
 from .shortcut_labels import (
+    BrokenShortcutInfo,
     DuplicateShortcutGroup,
     ShortcutCandidate,
     apply_shortcut_labels,
     cleanup_duplicate_shortcuts,
     prune_orphaned_flatpak_overrides,
     restore_shortcut_labels,
+    scan_broken_shortcuts,
     scan_duplicate_shortcuts,
     scan_shortcuts_for_labeling,
 )
@@ -1410,42 +1412,58 @@ class ShortcutLabelDialog(QDialog):
 
 
 class DuplicateShortcutCleanupDialog(QDialog):
-    """Detect & remove duplicate App Menu / Desktop shortcuts, keeping the most recent and labeling by type."""
+    """Detect & remove duplicate and broken App Menu / Desktop shortcuts, keeping the most recent and labeling by type."""
 
-    def __init__(self, groups: list[DuplicateShortcutGroup], parent: QWidget | None = None):
+    def __init__(
+        self,
+        groups: list[DuplicateShortcutGroup],
+        broken: list[BrokenShortcutInfo] | None = None,
+        parent: QWidget | None = None,
+    ):
         super().__init__(parent)
         self.groups = list(groups)
+        self.broken = list(broken or [])
         self.selected_duplicate_paths: set[Path] = set()
+        self.selected_broken_paths: set[Path] = set()
         self.label_kept: bool = True
         self.also_label_all: bool = True
         self.permanent_delete: bool = False
 
         total_dupes = sum(len(g.duplicates) for g in self.groups)
-        self.setWindowTitle("Clean Duplicate Shortcuts & Label by Type")
-        _clamp_dialog_size(self, 860, 560, min_w=540, min_h=380)
+        total_broken = len(self.broken)
+        total_rm = total_dupes + total_broken
+        self.setWindowTitle("Clean Duplicate & Broken Shortcuts & Label by Type")
+        _clamp_dialog_size(self, 900, 580, min_w=540, min_h=380)
 
         lay = QVBoxLayout(self)
         lay.setContentsMargins(18, 16, 18, 16)
         lay.setSpacing(10)
 
-        hdr = QLabel(f"Clean Duplicate Shortcuts ({total_dupes} duplicate(s) across {len(self.groups)} app(s))")
+        hdr_parts = []
+        if total_dupes:
+            hdr_parts.append(f"{total_dupes} duplicate(s) across {len(self.groups)} app(s)")
+        if total_broken:
+            hdr_parts.append(f"{total_broken} broken/dangling shortcut(s)")
+        hdr = QLabel(f"Clean Shortcuts ({' + '.join(hdr_parts) if hdr_parts else '0 items'})")
         hdr.setStyleSheet("font-size: 13.5pt; font-weight: 800; color: #f5f3ff;")
         lay.addWidget(hdr)
 
         desc = QLabel(
-            "Chameleon groups duplicate launchers by application and package type (AppImage, Flatpak, PWA, Nix, Snap, Native), "
-            "automatically keeping the most recent working shortcut and selecting older duplicates for safe removal to Trash. "
-            "Parallel installs of different types (e.g. Native + Flatpak + AppImage) are never merged and are labeled clearly by type."
+            "Chameleon matches duplicates by BOTH app name (stripping version/arch/-2 suffixes) and target executable "
+            "(AppImage, Flatpak, PWA, Nix, Snap, Native), keeping the most recent working launcher and moving older copies "
+            "and broken/dangling shortcuts safely to Trash. Parallel installs of different types are never merged and are clearly labeled by type."
         )
         desc.setWordWrap(True)
         desc.setStyleSheet("color: #cbd5e1; font-size: 9pt;")
         lay.addWidget(desc)
 
-        rows: list[tuple[DuplicateShortcutGroup, Any, bool]] = []
+        rows: list[tuple[str, Any, Any, bool]] = []
         for g in self.groups:
-            rows.append((g, g.keep, True))
+            rows.append(("keep", g, g.keep, True))
             for d in g.duplicates:
-                rows.append((g, d, False))
+                rows.append(("dupe", g, d, False))
+        for b in self.broken:
+            rows.append(("broken", None, b, False))
 
         self.tbl = QTableWidget(len(rows), 6)
         self.tbl.setHorizontalHeaderLabels(["Action", "Type", "App / Final Label", "Shortcut File", "Target Status", "Modified"])
@@ -1461,12 +1479,35 @@ class DuplicateShortcutCleanupDialog(QDialog):
         hh.setSectionResizeMode(5, QHeaderView.ResizeMode.ResizeToContents)
 
         self._dup_checks: list[tuple[Path, QCheckBox]] = []
-        for r_idx, (grp, entry, is_keep) in enumerate(rows):
+        self._broken_checks: list[tuple[Path, QCheckBox]] = []
+        for r_idx, (row_type, grp, entry, is_keep) in enumerate(rows):
+            if row_type == "broken":
+                b: BrokenShortcutInfo = entry
+                pill_kind = "appimage" if b.kind == "appimage" else "rpm"
+                self.tbl.setCellWidget(r_idx, 1, make_source_pill(pill_kind))
+                chk = QCheckBox("Remove")
+                chk.setChecked(True)
+                chk.stateChanged.connect(self._update_apply_label)
+                self._broken_checks.append((b.path, chk))
+                self.tbl.setCellWidget(r_idx, 0, chk)
+                it_nm = QTableWidgetItem(f"{b.name} (Broken)")
+                it_nm.setForeground(QColor("#fbbf24"))
+                self.tbl.setItem(r_idx, 2, it_nm)
+                it_fn = QTableWidgetItem(f"{b.path.name} ({b.location})")
+                it_fn.setToolTip(str(b.path))
+                self.tbl.setItem(r_idx, 3, it_fn)
+                it_tgt = QTableWidgetItem(b.reason)
+                it_tgt.setForeground(QColor("#f87171"))
+                it_tgt.setToolTip(b.target)
+                self.tbl.setItem(r_idx, 4, it_tgt)
+                self.tbl.setItem(r_idx, 5, QTableWidgetItem("—"))
+                continue
+
             pill_kind = grp.kind if grp.kind in ("flatpak", "appimage", "pwa", "nix", "snap") else "rpm"
             self.tbl.setCellWidget(r_idx, 1, make_source_pill(pill_kind))
 
             if is_keep:
-                keep_lbl = QLabel("✓ KEEP (Newest)")
+                keep_lbl = QLabel("✓ KEEP (System)" if entry.is_system_readonly else "✓ KEEP (Newest)")
                 keep_lbl.setStyleSheet("color: #4ade80; font-weight: 800; padding: 2px 6px;")
                 self.tbl.setCellWidget(r_idx, 0, keep_lbl)
                 name_txt = (
@@ -1512,22 +1553,22 @@ class DuplicateShortcutCleanupDialog(QDialog):
         self.chk_label_all.setChecked(True)
         opt_box.addWidget(self.chk_label_all)
 
-        self.chk_trash = QCheckBox("Move removed duplicates safely to Trash (recoverable — uncheck to permanently delete)")
+        self.chk_trash = QCheckBox("Move removed shortcuts safely to Trash (recoverable — uncheck to permanently delete)")
         self.chk_trash.setChecked(True)
         opt_box.addWidget(self.chk_trash)
         lay.addLayout(opt_box)
 
         sel_row = QHBoxLayout()
-        btn_all = QPushButton("Select All Duplicates")
-        btn_all.clicked.connect(lambda: [ch.setChecked(True) for _, ch in self._dup_checks])
+        btn_all = QPushButton("Select All")
+        btn_all.clicked.connect(lambda: [ch.setChecked(True) for _, ch in (self._dup_checks + self._broken_checks)])
         btn_none = QPushButton("Select None")
-        btn_none.clicked.connect(lambda: [ch.setChecked(False) for _, ch in self._dup_checks])
+        btn_none.clicked.connect(lambda: [ch.setChecked(False) for _, ch in (self._dup_checks + self._broken_checks)])
         sel_row.addWidget(btn_all)
         sel_row.addWidget(btn_none)
         sel_row.addStretch()
         btn_cancel = QPushButton("Cancel")
         btn_cancel.clicked.connect(self.reject)
-        self.btn_apply = QPushButton(f"Clean {total_dupes} Duplicate Shortcut(s)")
+        self.btn_apply = QPushButton(f"Clean {total_rm} Shortcut(s)")
         self.btn_apply.setProperty("primary", "true")
         self.btn_apply.clicked.connect(self._on_apply)
         sel_row.addWidget(btn_cancel)
@@ -1535,11 +1576,12 @@ class DuplicateShortcutCleanupDialog(QDialog):
         lay.addLayout(sel_row)
 
     def _update_apply_label(self):
-        n = sum(1 for _, ch in self._dup_checks if ch.isChecked())
-        self.btn_apply.setText(f"Clean {n} Duplicate Shortcut(s)")
+        n = sum(1 for _, ch in (self._dup_checks + self._broken_checks) if ch.isChecked())
+        self.btn_apply.setText(f"Clean {n} Shortcut(s)")
 
     def _on_apply(self):
         self.selected_duplicate_paths = {p for p, ch in self._dup_checks if ch.isChecked()}
+        self.selected_broken_paths = {p for p, ch in self._broken_checks if ch.isChecked()}
         self.label_kept = self.chk_label_kept.isChecked()
         self.also_label_all = self.chk_label_all.isChecked()
         self.permanent_delete = not self.chk_trash.isChecked()
@@ -5478,11 +5520,13 @@ class ChameleonMainWindow(QMainWindow):
 
     def _open_duplicate_shortcut_cleaner(self):
         groups = scan_duplicate_shortcuts(cfg=self.cfg)
-        if not groups:
+        dupe_paths = {d.path for g in groups for d in g.duplicates}
+        broken = scan_broken_shortcuts(exclude_paths=dupe_paths)
+        if not groups and not broken:
             ans = QMessageBox.question(
                 self,
-                "Clean Duplicate Shortcuts",
-                "No duplicate shortcuts were found in your Application Menu or Desktop!\n\n"
+                "Clean Duplicate & Broken Shortcuts",
+                "No duplicate or broken shortcuts were found in your Application Menu or Desktop!\n\n"
                 "Would you like to scan for any unlabeled Flatpak / AppImage / PWA / Nix / Snap shortcuts instead?",
                 QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
                 QMessageBox.StandardButton.No,
@@ -5490,13 +5534,15 @@ class ChameleonMainWindow(QMainWindow):
             if ans == QMessageBox.StandardButton.Yes:
                 self._open_shortcut_labeler()
             return
-        dlg = DuplicateShortcutCleanupDialog(groups, parent=self)
+        dlg = DuplicateShortcutCleanupDialog(groups, broken=broken, parent=self)
         if dlg.exec() != QDialog.DialogCode.Accepted:
             self._set_status("Duplicate shortcut cleanup cancelled — no files were modified.")
             return
         res = cleanup_duplicate_shortcuts(
             groups,
             selected_duplicate_paths=dlg.selected_duplicate_paths,
+            broken_shortcuts=broken,
+            selected_broken_paths=dlg.selected_broken_paths,
             label_kept=dlg.label_kept,
             also_label_all_unlabeled=dlg.also_label_all,
             permanent_delete=dlg.permanent_delete,
@@ -5504,11 +5550,12 @@ class ChameleonMainWindow(QMainWindow):
             log_cb=self._append_log,
         )
         where = "permanently deleted" if dlg.permanent_delete else "moved to Trash"
-        msg = f"Removed {res['removed']} duplicate shortcut(s) ({where}) and labeled {res['labeled']} shortcut(s) by type!"
+        b_part = f", {res.get('broken_removed', 0)} broken removed" if res.get("broken_removed") else ""
+        msg = f"Removed {res['removed']} duplicate shortcut(s){b_part} ({where}) and labeled {res['labeled']} shortcut(s) by type!"
         if res["errors"]:
             msg += f" ({res['errors']} error(s))"
         self._set_status(msg)
-        QMessageBox.information(self, "Duplicate Shortcuts Cleaned", f"{msg}\n\nYour Application Menu cache has been refreshed.")
+        QMessageBox.information(self, "Shortcuts Cleaned", f"{msg}\n\nYour Application Menu cache has been refreshed.")
 
     def _ensure_community_acknowledged(self) -> bool:
         dis_key, _ = self._community_cfg_keys()
@@ -6865,27 +6912,32 @@ def main(argv: list[str] | None = None) -> int:
         return 0 if ok else 1
     if "--dedupe-shortcuts" in args:
         groups = scan_duplicate_shortcuts()
-        if not groups:
-            print("[+] No duplicate shortcuts found in App Menu or Desktop!")
+        dupe_paths = {d.path for g in groups for d in g.duplicates}
+        broken = [] if "--no-broken" in args else scan_broken_shortcuts(exclude_paths=dupe_paths)
+        if not groups and not broken:
+            print("[+] No duplicate or broken shortcuts found in App Menu or Desktop!")
             return 0
         total_dupes = sum(len(g.duplicates) for g in groups)
-        print(f"[*] Found {total_dupes} duplicate shortcut(s) across {len(groups)} app(s):")
+        print(f"[*] Found {total_dupes} duplicate shortcut(s) across {len(groups)} app(s) + {len(broken)} broken shortcut(s):")
         for g in groups:
             print(f"  [{g.kind.upper():8s}] {g.base_name} ({g.location})")
             print(f"     KEEP   : {g.keep.path.name} -> {g.labeled_keep_name}")
             for d in g.duplicates:
                 print(f"     REMOVE : {d.path.name} ({'OK' if d.target_exists else 'missing target'})")
+        for b in broken:
+            print(f"  [BROKEN  ] {b.name} ({b.location}) -> REMOVE: {b.path.name} ({b.reason})")
         if "--apply" in args:
             res = cleanup_duplicate_shortcuts(
                 groups,
+                broken_shortcuts=broken,
                 label_kept=("--no-label" not in args),
                 also_label_all_unlabeled=("--label-all" in args),
                 permanent_delete=("--permanent" in args),
                 log_cb=print,
             )
-            print(f"[+] Removed {res['removed']} duplicate shortcut(s), labeled {res['labeled']} shortcut(s) ({res['errors']} error(s)).")
+            print(f"[+] Removed {res['removed']} duplicate + {res['broken_removed']} broken shortcut(s), labeled {res['labeled']} shortcut(s) ({res['errors']} error(s)).")
         else:
-            print("\nDry-run preview only. Re-run with '--dedupe-shortcuts --apply' to clean duplicates (moves to Trash by default; add '--permanent' to unlink).")
+            print("\nDry-run preview only. Re-run with '--dedupe-shortcuts --apply --label-all' to clean duplicates & broken shortcuts (moves to Trash by default).")
         return 0
     if "--label-shortcuts" in args:
         if "--restore" in args:
