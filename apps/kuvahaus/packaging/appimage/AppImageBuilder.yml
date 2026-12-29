@@ -1,0 +1,24 @@
+version: 1
+AppDir:
+  path: ./AppDir
+  app_info:
+    id: org.kuvahaus.KuvaHaus
+    name: KuvaHaus
+    icon: org.kuvahaus.KuvaHaus
+    version: 0.4.0
+    exec: usr/bin/kuvahaus
+    exec_args: "$@"
+  runtime:
+    env:
+      QT_QPA_PLATFORM: "wayland;xcb"
+      QML_IMPORT_PATH: "${APPDIR}/usr/lib/qt6/qml"
+  files:
+    include:
+      - /usr/share/lensfun
+    exclude:
+      - usr/share/man
+      - usr/share/doc/*/README.*
+AppImage:
+  arch: x86_64
+  update-information: guess
+  sign-key: None

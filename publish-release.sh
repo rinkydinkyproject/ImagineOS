@@ -158,6 +158,15 @@ IMM_DVD_ISO=""
 IMM_LIVE_ISO=""
 
 if [[ "$FROM_EXISTING" -eq 0 ]]; then
+    # Always roll latest KuvaHaus & upstream RPM updates into imagineos-repo before building ISOs
+    if [[ -x "${PROJECT_DIR}/tools/build-kuvahaus-rpm.sh" ]]; then
+        echo "[*] Checking KuvaHaus source freshness before ISO builds..."
+        "${PROJECT_DIR}/tools/build-kuvahaus-rpm.sh" --if-changed --publish
+    fi
+    if [[ -x "${PROJECT_DIR}/tools/sync-upstream-rpms.sh" ]]; then
+        echo "[*] Syncing latest upstream GitHub RPMs before ISO builds..."
+        "${PROJECT_DIR}/tools/sync-upstream-rpms.sh" --publish || true
+    fi
     if [[ "$WANT_DVD" -eq 1 ]]; then
         echo "[*] Building Rolling DVD-USB Installer ISO (${DISTRO_VERSION})..."
         IMAGINEOS_IMMUTABLE=0 "${PROJECT_DIR}/build-dvd-remaster.sh"
@@ -616,11 +625,11 @@ ${ISO_TABLE}
 - **Browsers (Pre-installed Extensions, Zero Setup)**:
   - **LibreWolf** (default) with **uBlock Origin**, **Bitwarden**, and **SponsorBlock** pre-installed offline & auto-updating.
   - **Helium Browser** with built-in Manifest V2 **uBlock Origin** plus pre-installed **Bitwarden** and **SponsorBlock**.
-- **Productivity & Creative**: **Aerion** (lightweight default email client via Flatpak), **Euro-Office**, **BentoPDF** (100% offline local desktop app), **ArtCraft Launcher** (AppImage), **Strawberry** (audio), **VLC** (video + Packman codecs), and **DaVinci Resolve Flatpak** meta-installer *(note: DaVinci Resolve menu icons appear as placeholders ONLY until DaVinci Resolve is installed via the bundled Flatpak installer)*.
+- **Productivity & Creative**: **KuvaHaus** (clean-room unified 32-bit RAW, Develop, Analog Film, Geometry, FX & ArtsyIntel photography workstation + \`kuvahaus-cli\`), **Aerion** (lightweight default email client via Flatpak), **Euro-Office**, **BentoPDF** (100% offline local desktop app), **ArtCraft Launcher** (AppImage), **Strawberry** (audio), **VLC** (video + Packman codecs), and **DaVinci Resolve Flatpak** meta-installer *(note: DaVinci Resolve menu icons appear as placeholders ONLY until DaVinci Resolve is installed via the bundled Flatpak installer)*.
 - **Gaming Stack**: **Steam**, **Lutris (\`0.5.23+\`)**, **MangoHud** (32/64-bit), **Goverlay**, **GameMode**, **Wine-Staging**, **Winetricks**, **ProtonUp-Qt** + native **\`protonup-rs\`**, 32/64-bit Mesa Vulkan.
 - **Performance & Hardware-Aware Tuning**: \`zstd\` ZRAM swap, gaming/desktop sysctls (\`vm.swappiness=10\`, \`vm.max_map_count=2147483642\`, \`kernel.split_lock_mitigate=0\`, BBR+FQ), NVMe/SSD/HDD I/O schedulers, \`irqbalance\`, \`fstrim.timer\`, and automatic hardware-conditional AMD/NVIDIA/bare-metal kernel tuning.
 - **Retroactive Hardware Support**: Broad support for older but still usable/serviceable desktops and laptops—portable legacy SATA/USB/Apple HID initramfs drivers, automatic low-RAM (\`< 6 GiB\`) tuning, bundled \`alsa-firmware\`, and opt-in Broadcom (\`wl\`) Wi-Fi support.
-- **System, Apps & Security**: **Native Qt6 System Updater** (RPMs & Flatpaks), **Cockpit Web Console** (Progressive Web App, also accessible at \`https://localhost:9090\`), **Myrlyn** (RPM GUI), **Bazaar** (Flatpak Store), **AppImagePool** (taskbar AppImage store), **Gear Lever** + **AM / AppMan + AM-GUI** + native FUSE2/FUSE3 AppImage support, official **Proton VPN** + OpenVPN/WireGuard, **Tailscale** (+ **Trayscale** GUI), **RustDesk** remote desktop, **RTTX Terminal** + **Konsole**.
+- **System, Apps & Security**: **Chameleon App Store & TUI** (unified installer, system updater, CVE advisories, cross-machine backup/migration & duplicate shortcut cleaner), **ImagineOS Sound Configurator (Experimental)** (Stereo / 2.1 / 5.1 / 7.1 PipeWire surround profiles + \`imos sound\`), **Cockpit Web Console** (System Settings PWA, also accessible at \`https://localhost:9090\`), **AppImagePool** + **Gear Lever** + **AM / AppMan + AM-GUI** + native FUSE2/FUSE3 AppImage support, official **Proton VPN** + OpenVPN/WireGuard, **Tailscale** (+ **Trayscale** GUI), **RustDesk** remote desktop, **RTTX Terminal** + **Konsole**.
 - **Software Ecosystem**: **43 3rd party RPM repositories** (Slowroll, Packman Full, Tiers 1–3 with conflict-free priorities) and **10 verified Flatpak remotes**.
 
 ## Changelog

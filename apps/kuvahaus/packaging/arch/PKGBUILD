@@ -1,0 +1,50 @@
+# Maintainer: KuvaHaus Contributors <maintainers@kuvahaus.org>
+pkgname=kuvahaus
+pkgver=0.4.0
+pkgrel=1
+
+pkgver() {
+  printf "0.4.%s" "$(date +%Y%m%d.%H%M)"
+}
+pkgdesc="Clean-room unified RAW, film emulation, geometry, and creative FX photography suite"
+arch=('x86_64' 'aarch64')
+url="https://kuvahaus.org"
+license=('GPL-3.0-or-later')
+depends=(
+  'qt6-base'
+  'qt6-declarative'
+  'qt6-svg'
+  'qt6-webengine'
+  'libraw'
+  'lensfun'
+  'exiv2'
+  'lcms2'
+  'fftw'
+  'libtiff'
+  'libpng'
+  'libjpeg-turbo'
+  'libwebp'
+  'libjxl'
+  'libheif'
+  'libavif'
+  'sqlite'
+)
+makedepends=('cmake' 'ninja' 'pkgconf')
+optdepends=(
+  'qt6-webengine: embedded Web Drop-In browser inside ArtsyIntel studio'
+  'onnxruntime: optional open neural denoiser model support'
+)
+
+build() {
+  local src_dir="${KUVAHAUS_SRC:-$startdir/../..}"
+  cmake -S "$src_dir" -B "$srcdir/build" -G Ninja \
+    -DCMAKE_BUILD_TYPE=Release \
+    -DCMAKE_INSTALL_PREFIX=/usr \
+    -DKUVAHAUS_VERSION_OVERRIDE="$pkgver" \
+    -DPH_BUILD_TESTS=OFF
+  cmake --build "$srcdir/build" -j"$(nproc)"
+}
+
+package() {
+  DESTDIR="$pkgdir" cmake --install "$srcdir/build"
+}

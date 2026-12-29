@@ -335,6 +335,11 @@ if [[ -f "${PROJECT_DIR}/website/sync-chameleon-release.py" ]]; then
     python3 "${PROJECT_DIR}/website/sync-chameleon-release.py" >/dev/null 2>&1 || true
 fi
 
+# Auto-rebuild & sign KuvaHaus RPM whenever apps/kuvahaus source changes
+if [[ -x "${PROJECT_DIR}/tools/build-kuvahaus-rpm.sh" ]]; then
+    "${PROJECT_DIR}/tools/build-kuvahaus-rpm.sh" --if-changed
+fi
+
 BUILT_RPMS=("${WORK}"/RPMS/noarch/*.rpm)
 echo "[*] Signing ${#BUILT_RPMS[@]} RPM(s) with ImagineOS Release GPG Key..."
 for r in "${BUILT_RPMS[@]}"; do

@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=KuvaHaus
+GenericName=Unified RAW & Creative Photo Suite
+Comment=Clean-room unified RAW pre-processor, non-destructive developer, film studio, geometry corrector, and creative FX suite
+Exec=kuvahaus %F
+Icon=org.kuvahaus.KuvaHaus
+Terminal=false
+Categories=Graphics;Photography;2DGraphics;RasterGraphics;
+MimeType=image/jpeg;image/png;image/tiff;image/webp;image/jxl;image/avif;image/heif;image/x-adobe-dng;image/x-canon-cr2;image/x-nikon-nef;image/x-sony-arw;image/x-fuji-raf;image/x-olympus-orf;image/x-panasonic-rw2;
+StartupNotify=true
+Keywords=RAW;Photography;Film;Geometry;HDR;Denoise;Darkroom;

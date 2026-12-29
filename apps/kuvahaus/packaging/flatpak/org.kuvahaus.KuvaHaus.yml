@@ -1,0 +1,38 @@
+app-id: org.kuvahaus.KuvaHaus
+runtime: org.kde.Platform
+runtime-version: '6.8'
+sdk: org.kde.Sdk
+command: kuvahaus
+finish-args:
+  - --share=ipc
+  - --socket=wayland
+  - --socket=fallback-x11
+  - --device=dri
+  - --filesystem=xdg-pictures
+  - --filesystem=host:ro
+  - --filesystem=xdg-data/kuvahaus:create
+modules:
+  - name: libraw
+    buildsystem: autotools
+    sources:
+      - type: archive
+        url: https://www.libraw.org/data/LibRaw-0.21.3.tar.gz
+        sha256: 0000000000000000000000000000000000000000000000000000000000000000
+  - name: lensfun
+    buildsystem: cmake-ninja
+    config-opts:
+      - -DCMAKE_BUILD_TYPE=Release
+      - -DBUILD_DOC=OFF
+      - -DBUILD_TESTS=OFF
+    sources:
+      - type: archive
+        url: https://github.com/lensfun/lensfun/archive/refs/tags/v0.3.4.tar.gz
+        sha256: 0000000000000000000000000000000000000000000000000000000000000000
+  - name: kuvahaus
+    buildsystem: cmake-ninja
+    config-opts:
+      - -DCMAKE_BUILD_TYPE=Release
+      - -DPH_BUILD_TESTS=OFF
+    sources:
+      - type: dir
+        path: ../..

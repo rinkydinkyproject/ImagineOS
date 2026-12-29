@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       packages:
-        description: "Comma-separated subset (default: all) — ananicy-cpp,schbench,rttx,box64,fex-emu,appimagepool"
+        description: "Comma-separated subset (default: all) — ananicy-cpp,schbench,rttx,box64,fex-emu,kuvahaus,appimagepool"
         required: false
         default: "all"
 
@@ -20,8 +20,10 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        pkg: [ananicy-cpp, schbench, rttx, box64, fex-emu]
+        pkg: [ananicy-cpp, schbench, rttx, box64, fex-emu, kuvahaus]
     steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
       - name: Check package filter
         id: filter
         shell: bash
@@ -197,6 +199,55 @@ jobs:
           %files -f /tmp/work/box64.files
           SPEC
           rpmbuild --define "_topdir /tmp/work" --define "_debugsource_packages %{nil}" --define "debug_package %{nil}" -bb /tmp/work/SPECS/box64.spec
+          mkdir -p "$GITHUB_WORKSPACE/out-rpms"
+          cp -v /tmp/work/RPMS/aarch64/*.rpm "$GITHUB_WORKSPACE/out-rpms/"
+
+      - name: Build KuvaHaus (aarch64)
+        if: steps.filter.outputs.run == 'true' && matrix.pkg == 'kuvahaus'
+        run: |
+          set -euo pipefail
+          zypper --non-interactive install --no-recommends \
+            "pkgconfig(Qt6Core)" "pkgconfig(Qt6Gui)" "pkgconfig(Qt6Network)" \
+            "pkgconfig(Qt6Qml)" "pkgconfig(Qt6Quick)" "pkgconfig(Qt6QuickControls2)" \
+            "pkgconfig(Qt6Concurrent)" "pkgconfig(Qt6Svg)" \
+            "pkgconfig(libraw_r)" "pkgconfig(lensfun)" "pkgconfig(exiv2)" \
+            "pkgconfig(lcms2)" "pkgconfig(fftw3f)" "pkgconfig(libtiff-4)" \
+            "pkgconfig(libpng)" "pkgconfig(libjpeg)" "pkgconfig(libwebp)" "pkgconfig(sqlite3)"
+          for opt in "pkgconfig(Qt6WebEngineQuick)" "pkgconfig(libjxl)" "pkgconfig(libheif)" "pkgconfig(libavif)"; do
+            zypper --non-interactive install --no-recommends "$opt" || true
+          done
+          mkdir -p /tmp/work/{BUILD,RPMS,SOURCES,SPECS,SRPMS} /tmp/stage-kuvahaus /tmp/build-kuvahaus
+          SRC="$GITHUB_WORKSPACE/apps/kuvahaus"
+          BASE_VER="$(sed -n 's/^set(KUVAHAUS_VERSION_BASE[[:space:]]*"\([^"]*\)").*/\1/p' "$SRC/CMakeLists.txt" | head -n1)"
+          VER="${BASE_VER:-0.4}.$(date +%Y%m%d.%H%M)"
+          cmake -S "$SRC" -B /tmp/build-kuvahaus -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_INSTALL_PREFIX=/usr \
+            -DKUVAHAUS_VERSION_OVERRIDE="${VER}" \
+            -DPH_BUILD_GUI=ON -DPH_BUILD_CLI=ON -DPH_BUILD_TESTS=OFF -DPH_ENABLE_OPENMP=ON -DPH_ENABLE_WEBENGINE=ON
+          cmake --build /tmp/build-kuvahaus -j"$(nproc)"
+          DESTDIR=/tmp/stage-kuvahaus cmake --install /tmp/build-kuvahaus
+          install -Dm0644 "$SRC/LICENSE" /tmp/stage-kuvahaus/usr/share/licenses/kuvahaus/LICENSE
+          EXTRA_REQS=""
+          grep -q "PH_HAVE_WEBENGINE=1" /tmp/build-kuvahaus/build.ninja 2>/dev/null && EXTRA_REQS="Requires:       qt6-webengine-imports"
+          (cd /tmp/stage-kuvahaus && find . -type f -o -type l | sed 's|^\.|"|;s|$|"|') > /tmp/work/kuvahaus.files
+          cat <<SPEC > /tmp/work/SPECS/kuvahaus.spec
+          Name:           kuvahaus
+          Version:        ${VER}
+          Release:        1
+          Summary:        Unified clean-room RAW, film, geometry, and creative FX photography suite
+          License:        GPL-3.0-or-later
+          URL:            https://kuvahaus.org
+          Requires:       qt6-declarative-imports
+          Requires:       lensfun-data
+          ${EXTRA_REQS}
+          %description
+          KuvaHaus is a clean-room unified photography workstation built on Qt6 Quick and 32-bit linear Rec.2020 processing.
+          %install
+          cp -a /tmp/stage-kuvahaus/. %{buildroot}/
+          %files -f /tmp/work/kuvahaus.files
+          SPEC
+          rpmbuild --define "_topdir /tmp/work" --define "_debugsource_packages %{nil}" --define "debug_package %{nil}" -bb /tmp/work/SPECS/kuvahaus.spec
           mkdir -p "$GITHUB_WORKSPACE/out-rpms"
           cp -v /tmp/work/RPMS/aarch64/*.rpm "$GITHUB_WORKSPACE/out-rpms/"
 

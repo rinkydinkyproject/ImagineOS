@@ -32,6 +32,7 @@
 						<li><a href="#download">Download</a></li>
 						<li><a href="#chameleon">Chameleon App Store</a></li>
 						<li><a href="#imos-cli">imos CLI</a></li>
+						<li><a href="#in-the-works">In the Works</a></li>
 						<li><a href="changelog.html">Changelog</a></li>
 						<li><a href="#about">About</a></li>
 						<li><a href="#credits">Credits</a></li>
@@ -943,6 +944,65 @@ imos bench --compare     # Side-by-side % delta report</code></pre>
 				</div>
 			</section>
 
+			<!-- Three-C: Other Software in the Works (KuvaHaus) -->
+			<section id="in-the-works" class="wrapper style1 fade-up">
+				<div class="inner">
+					<h2>Other Software in the Works</h2>
+					<p>
+						Alongside ImagineOS and the Chameleon App Store, we&rsquo;re also building independent open-source Linux creative tools designed to fill long-standing workflow gaps on Linux. These projects are currently in early active development and internal testing before broader public release and planned integration into the <strong>Chameleon App Store</strong>.
+					</p>
+
+					<div class="chameleon-head" style="margin-top: 1.5rem;">
+						<img src="images/kuvahaus.svg" alt="KuvaHaus Logo" class="chameleon-logo" />
+						<div>
+							<span class="dl-badge immutable" style="margin-bottom:0.45rem;">v0.4 · In Active Development · Clean-Room Open-Source Photography Suite</span>
+							<h3 style="margin:0; font-size: clamp(1.25rem, 1.4vw + 0.8rem, 1.6rem) !important; color: #f3e8ff;">KuvaHaus &mdash; Unified Photography Workstation</h3>
+							<p class="chameleon-sub">A single clean-room C++20 + Qt 6 photography suite uniting <strong>8 non-destructive studios</strong> — Library, RawLab, Develop, Analog, Geometry, FX Studio, ArtsyIntel, and Export — on a unified 32-bit floating-point Linear Rec.2020 pipeline.</p>
+						</div>
+					</div>
+
+					<div class="chameleon-pair">
+						<div class="dl-card">
+							<span class="dl-badge">8 Unified Non-Destructive Studios</span>
+							<h3>What KuvaHaus Brings Together</h3>
+							<ul class="chameleon-list">
+								<li><strong>Library DAM &amp; RawLab:</strong> Fast non-blocking directory scanning with embedded RAW/JPEG previews, SQLite search &amp; ratings, adaptive noise-gated RAW demosaicing &amp; denoising, Lensfun optical corrections, and Richardson-Lucy optical sharpness.</li>
+								<li><strong>Develop &amp; Custom Workflow Presets:</strong> Wide-gamut exposure, Adaptive Lighting, Dehaze, 8-band HSL, RGB Tone Curves, <strong>ChromaPoint / Control Line / Luma</strong> local adjustments, and reusable user-saved workflow presets.</li>
+								<li><strong>Analog, Geometry &amp; FX Studio:</strong> 19 analog film emulations with organic silver grain &amp; darkroom frames; Auto-Horizon, keystone homography, wide-angle Edge Projection Fix &amp; 5&times;5 FlexGrid warp; plus stackable FilterRack, MonoLab (Zone System 0&ndash;X), RetroLab, PointGrade, NoiseLab, FocusLab, and HDRLab.</li>
+								<li><strong>ArtsyIntel AI Workbench &amp; 16-Bit Export:</strong> Optional AI photo editing for cloud providers (OpenAI, Gemini, Claude, OpenRouter) and auto-detected Local LLMs (Ollama, LM Studio, llama.cpp, vLLM, Magnitude, ComfyUI) with live token/cost estimation, embedded Web Drop-In, and 16-bit Linear DNG / TIFF / JXL / AVIF / HEIF / WebP export.</li>
+							</ul>
+						</div>
+
+						<div class="dl-card immutable-card">
+							<span class="dl-badge immutable">Cross-Distro Linux · Adaptive Desktop, Tablet &amp; Mobile</span>
+							<h3>Packaging, Platforms &amp; Early Testing Status</h3>
+							<ul class="chameleon-list">
+								<li><strong>Native Linux Formats First:</strong> Built with automated multi-distro packaging for <strong>openSUSE / ImagineOS &amp; Fedora</strong> (<code>.rpm</code>), <strong>Arch / CachyOS</strong> (<code>.pkg.tar.zst</code>), <strong>Debian / Ubuntu</strong> (<code>.deb</code>), <strong>Flatpak</strong>, <strong>AppImage</strong>, and <strong>Nix / NixOS Flake</strong>.</li>
+								<li><strong>One Adaptive Codebase:</strong> Responsive Qt Quick interface designed for full Linux workstations while scaling smoothly down to tablets and mobile devices (Android &amp; iOS targets in progress).</li>
+								<li><strong>Current Status (<code>v0.4</code> Pre-Release Testing):</strong> Actively iterating on imaging defaults, UI polish, and multi-format packaging with date-stamped <code>0.4.YYYYMMDD.HHMM</code> test builds prior to opening broader public testing.</li>
+								<li><strong>Coming to Chameleon &amp; ImagineOS:</strong> Once KuvaHaus hits broader beta, it will be available directly inside the <a href="#chameleon"><strong>Chameleon App Store</strong></a> alongside standalone packages and releases.</li>
+							</ul>
+						</div>
+					</div>
+
+					<div class="shot-grid" style="margin-top: 1.25rem;">
+						<figure class="shot-card" data-index="8" tabindex="0" role="button" aria-label="View KuvaHaus Develop Studio and ChromaPoint Masks full size">
+							<div class="shot-thumb"><img src="images/screenshots/kuvahaus-develop.png" alt="KuvaHaus Develop Studio showing live histogram, ChromaPoint and Control Line local masks, and workflow presets" loading="lazy" /></div>
+							<figcaption><strong>KuvaHaus &mdash; Develop Studio &amp; ChromaPoints</strong><span>Unified single-window darkroom with live RGB histogram, custom workflow presets, and non-destructive ChromaPoint &amp; Control Line local masks.</span></figcaption>
+						</figure>
+						<figure class="shot-card" data-index="9" tabindex="0" role="button" aria-label="View KuvaHaus ArtsyIntel AI Workbench full size">
+							<div class="shot-thumb"><img src="images/screenshots/kuvahaus-artsyintel.png" alt="KuvaHaus ArtsyIntel studio showing cloud and local LLM provider selector, live token cost estimator, and prompt workbench" loading="lazy" /></div>
+							<figcaption><strong>KuvaHaus &mdash; ArtsyIntel AI Workbench</strong><span>Connect OpenAI, Gemini, Claude, OpenRouter, auto-detected Local LLMs, or the embedded Web Drop-In browser with live pre-flight usage &amp; cost estimates.</span></figcaption>
+						</figure>
+					</div>
+
+					<div style="margin-top: 1.35rem; display: flex; gap: 0.8rem; flex-wrap: wrap; align-items: center;">
+						<a href="https://github.com/rinkydinkyproject/ImagineOS/discussions" class="button primary small icon brands fa-github" target="_blank" rel="noopener">Follow Updates on Discussions &rarr;</a>
+						<a href="https://discord.gg/eJbbEEWKE" class="button small icon brands fa-discord" target="_blank" rel="noopener">Chat &amp; Share Feedback on Discord &rarr;</a>
+					</div>
+				</div>
+			</section>
+
 			<!-- Four: About -->
 			<section id="about" class="wrapper style2 fade-up">
 				<div class="inner about-copy">
@@ -1034,6 +1094,7 @@ imos bench --compare     # Side-by-side % delta report</code></pre>
 						<li><a href="https://www.strawberrymusicplayer.org/" target="_blank" rel="noopener">Strawberry</a> — Audio Player</li>
 						<li><a href="https://www.videolan.org/vlc/" target="_blank" rel="noopener">VLC</a> — Video Player</li>
 						<li><a href="https://github.com/alam00000/bentopdf" target="_blank" rel="noopener">BentoPDF</a> — Offline PDF Toolkit</li>
+						<li><strong>KuvaHaus</strong> — Unified 32-bit RAW, Film, Geometry &amp; Creative Photography Suite</li>
 						<li><a href="https://github.com/storytold/craft-launcher" target="_blank" rel="noopener">ArtCraft Launcher</a> &amp; Suite — Creative Apps</li>
 						<li><a href="https://github.com/night199uk/resolve-flatpak" target="_blank" rel="noopener">DaVinci Resolve Flatpak</a> — Video Editor</li>
 						<li><a href="#chameleon">Chameleon App Store</a> &amp; <a href="https://github.com/openSUSE/opi" target="_blank" rel="noopener">OPI</a> — Unified Package Store &amp; OBS Manager</li>

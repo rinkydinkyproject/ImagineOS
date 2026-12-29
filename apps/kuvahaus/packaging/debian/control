@@ -1,0 +1,20 @@
+Source: kuvahaus
+Section: graphics
+Priority: optional
+Maintainer: KuvaHaus Contributors <maintainers@kuvahaus.org>
+Build-Depends: debhelper-compat (= 13), cmake (>= 3.24), ninja-build, pkg-config,
+ qt6-base-dev, qt6-declarative-dev, qt6-svg-dev, libraw-dev, liblensfun-dev,
+ libexiv2-dev, liblcms2-dev, libfftw3-dev, libtiff-dev, libpng-dev,
+ libjpeg-dev, libwebp-dev, libsqlite3-dev
+Standards-Version: 4.6.2
+Homepage: https://kuvahaus.org
+
+Package: kuvahaus
+Architecture: any
+Depends: ${shlibs:Depends}, ${misc:Depends}, qml6-module-qtquick,
+ qml6-module-qtquick-controls, qml6-module-qtquick-layouts,
+ qml6-module-qtquick-dialogs
+Description: Unified clean-room RAW, film, geometry, and creative FX suite
+ KuvaHaus is a single unified photography workstation combining RAW
+ pre-processing, non-destructive development, analog film emulation,
+ perspective and volume geometry correction, and modular creative FX.

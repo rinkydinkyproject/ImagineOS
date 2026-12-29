@@ -1,0 +1,37 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>org.kuvahaus.KuvaHaus</id>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>GPL-3.0-or-later</project_license>
+  <name>KuvaHaus</name>
+  <summary>Unified clean-room RAW, film emulation, perspective geometry, and creative FX studio</summary>
+  <description>
+    <p>
+      KuvaHaus brings together RAW sensor pre-processing, non-destructive photo development,
+      analog film emulation, perspective and volume geometry correction, and modular creative filters
+      into one unified 32-bit floating-point wide-gamut application.
+    </p>
+    <ul>
+      <li>Library DAM with SQLite indexing, star ratings, flags, projects, and non-destructive sidecars</li>
+      <li>RawLab Studio with deep hybrid wavelet+NLM denoising, Lensfun optical modules, and deconvolution</li>
+      <li>Develop Studio with Adaptive Lighting, Atmospheric Dehaze, 8-band HSL, tone curves, and ChromaPoint masks</li>
+      <li>Analog Studio with 19 film emulations, luminance-modulated grain, filters, chemical toning, and frames</li>
+      <li>Geometry Studio with auto-horizon, keystone homography, edge projection fix, FlexGrid mesh, and tilt-shift</li>
+      <li>FX Studio unifying FilterRack, MonoLab, RetroLab, PointGrade, NoiseLab, FocusLab, and HDRLab</li>
+      <li>ArtsyIntel AI Studio with ChatGPT, Gemini, Claude, OpenRouter, auto-detected Local LLMs, usage estimator, and Web Drop-In workspace</li>
+    </ul>
+  </description>
+  <launchable type="desktop-id">org.kuvahaus.KuvaHaus.desktop</launchable>
+  <url type="homepage">https://kuvahaus.org</url>
+  <developer id="org.kuvahaus">
+    <name>KuvaHaus Contributors</name>
+  </developer>
+  <content_rating type="oars-1.1" />
+  <releases>
+    <release version="0.4.0" date="2026-12-28">
+      <description>
+        <p>Pre-release 0.4 development builds with unified studio personas, adaptive RawLab denoising, custom presets, and ArtsyIntel AI integration.</p>
+      </description>
+    </release>
+  </releases>
+</component>
