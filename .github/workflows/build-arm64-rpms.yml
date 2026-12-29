@@ -235,14 +235,14 @@ jobs:
           Name:           kuvahaus
           Version:        ${VER}
           Release:        1
-          Summary:        Unified clean-room RAW, film, geometry, and creative FX photography suite
+          Summary:        Unified RAW, film, geometry, and creative FX photography suite
           License:        GPL-3.0-or-later
           URL:            https://kuvahaus.org
           Requires:       qt6-declarative-imports
           Requires:       lensfun-data
           ${EXTRA_REQS}
           %description
-          KuvaHaus is a clean-room unified photography workstation built on Qt6 Quick and 32-bit linear Rec.2020 processing.
+          KuvaHaus is an open-source unified photography workstation built on Qt6 Quick and 32-bit linear Rec.2020 processing.
           %install
           cp -a /tmp/stage-kuvahaus/. %{buildroot}/
           %files -f /tmp/work/kuvahaus.files

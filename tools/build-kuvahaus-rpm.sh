@@ -153,7 +153,7 @@ cat <<SPEC > "${RPM_TOP}/SPECS/kuvahaus.spec"
 Name:           kuvahaus
 Version:        ${RPM_VER}
 Release:        1
-Summary:        Unified clean-room RAW, film, geometry, and creative FX photography suite
+Summary:        Unified RAW, film, geometry, and creative FX photography suite
 License:        GPL-3.0-or-later
 URL:            https://kuvahaus.org
 Requires:       qt6-declarative-imports
@@ -161,7 +161,7 @@ Requires:       lensfun-data
 ${EXTRA_REQS}
 
 %description
-KuvaHaus is a clean-room, open-source, unified photography workstation
+KuvaHaus is an open-source, unified photography workstation
 engineered around a 32-bit floating-point linear Rec.2020 non-destructive
 imaging pipeline and an adaptive Qt 6 Quick (QML) interface. Includes Library
 (DAM), RawLab, Develop, Analog Film, Geometry, FX Studio, ArtsyIntel, Export
