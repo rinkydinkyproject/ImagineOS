@@ -1,6 +1,13 @@
-# ImagineOS Licensing & Upstream Source Code
+# ImagineOS Licensing, Artwork Attribution & Upstream Source Code
 
-ImagineOS build scripts, configuration overlays, themes, the Qt6 System Updater, the Adaptive Boot Optimizer, and custom desktop helpers are licensed under the **GNU General Public License v3.0 or later (GPL-3.0-or-later)**.
+## Original Software — Tony Serrata / rinkydinkyproject (GNU GPL v3.0 or later)
+All original software created by **Tony Serrata / rinkydinkyproject** (https://github.com/rinkydinkyproject) — including ImagineOS build scripts, configuration overlays, themes, the `imos` CLI, **Chameleon App Store & Chameleon-TUI**, **KuvaHaus** (`kuvahaus` & `kuvahaus-cli`), the ImagineOS Migration Suite, Storage Onboarding Wizard, Sound Configurator, Adaptive Boot Optimizer, and custom desktop helpers — is licensed under the **GNU General Public License v3.0 or later (GPL-3.0-or-later)** (https://www.gnu.org/licenses/gpl-3.0.html).
+
+## Original Artwork & Visual Assets — Tony Serrata / rinkydinkyproject (CC BY 4.0)
+All original artwork created by **Tony Serrata / rinkydinkyproject** — including ImagineOS, Chameleon App Store, and KuvaHaus logos, icons, desktop wallpapers, Plymouth/GRUB boot splashes, feature montages, and promotional graphics — is licensed under the **Creative Commons Attribution 4.0 International License (CC BY 4.0)** (https://creativecommons.org/licenses/by/4.0/).
+
+## Third-Party & Upstream Software
+All third-party applications, packages, drivers, and libraries not created by Tony Serrata / rinkydinkyproject remain the property of their respective authors and are distributed under their own original upstream licenses.
 
 ## Trademark Notice
 ImagineOS is an independent Linux distribution project based on **openSUSE Slowroll** and is **not affiliated with, sponsored by, or endorsed by SUSE LLC or the openSUSE Project**. All third-party product names, logos, and trademarks are the property of their respective owners.
@@ -13,10 +20,13 @@ In accordance with GPL, LGPL, AGPL, MPL, MIT, Apache-2.0, and CCA-3.0 license re
 
 | Component | License | Upstream Source |
 |---|---|---|
+| **ImagineOS, Chameleon App Store & KuvaHaus** (Tony Serrata / rinkydinkyproject) | GPL-3.0-or-later (Software) · CC BY 4.0 (Artwork) | https://github.com/rinkydinkyproject/ImagineOS |
 | **openSUSE Slowroll & Base Packages** | GPL / LGPL / MIT / Apache-2.0 / MPL | https://build.opensuse.org/ · https://download.opensuse.org/slowroll/ |
 | **KDE Plasma 6 & KDE Gear** | GPL-2.0+ / LGPL-2.1+ | https://invent.kde.org/ |
 | **Cockpit Web Console** | LGPL-2.1-or-later | https://github.com/cockpit-project/cockpit |
 | **Calamares Installer** | GPL-3.0-or-later | https://github.com/calamares/calamares |
+| **Aerion Mail** | MIT / Open-Source | https://github.com/hkdb/aerion |
+| **Fastfetch** | MIT | https://github.com/fastfetch-cli/fastfetch |
 | **Myrlyn** | GPL-2.0-only | https://github.com/shundhammer/myrlyn |
 | **LibreWolf** | MPL-2.0 | https://codeberg.org/librewolf/source |
 | **Helium Browser** | GPL-3.0 + BSD-3-Clause | https://github.com/imputnet/helium-linux |
