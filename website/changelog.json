@@ -1,11 +1,74 @@
 {
-  "updated_at": "2026-12-28",
+  "updated_at": "2026-12-29",
   "releases": [
+    {
+      "version": "0.9-2026.12.28-1836",
+      "date": "2026-12-29",
+      "status": "Latest Published Release",
+      "badge": "latest",
+      "release_url": "https://github.com/rinkydinkyproject/ImagineOS/releases/tag/v0.9-2026.12.28-1836",
+      "archive_url": "",
+      "summary": "Verified ImagineOS 0.9-2026.12.28-1836 DVD-USB and Live + Calamares release.",
+      "highlights": [
+        {
+          "tag": "improved",
+          "text": "Link KuvaHaus GitHub repository in Other Software in the Works section (`65ef2f1`)"
+        },
+        {
+          "tag": "new",
+          "text": "Add CC BY 4.0 artwork & GPL-3.0+ software licensing + Tony Serrata / rinkydinkyproject credits (`83bb611`)"
+        },
+        {
+          "tag": "improved",
+          "text": "Remove clean-room wording from KuvaHaus website copy, release notes, and RPM specs (`b5991be`)"
+        },
+        {
+          "tag": "visual",
+          "text": "Add missing KuvaHaus SVG logo and studio screenshots to website (`e63f7a0`)"
+        },
+        {
+          "tag": "improved",
+          "text": "Include KuvaHaus photography suite in ImagineOS repo, all x86_64 ISOs, ARM64 RPM pipeline, and automatic pre-build updates (`f7d2f1a`)"
+        },
+        {
+          "tag": "improved",
+          "text": "Sync website/chameleon-latest.json for Chameleon 0.9.13-BETA-20261228 (`bbdae81`)"
+        },
+        {
+          "tag": "improved",
+          "text": "Chameleon 0.9.13-BETA-20261228: True zero-interaction silent background self-updates (all distros) + Settings, Tray & CLI disable toggle (`69a2167`)"
+        },
+        {
+          "tag": "improved",
+          "text": "Sync website/chameleon-latest.json for Chameleon 0.9.12-BETA-20261228 (`b636371`)"
+        }
+      ],
+      "details": [
+        "Link KuvaHaus GitHub repository in Other Software in the Works section (`65ef2f1`)",
+        "Add CC BY 4.0 artwork & GPL-3.0+ software licensing + Tony Serrata / rinkydinkyproject credits (`83bb611`)",
+        "Remove clean-room wording from KuvaHaus website copy, release notes, and RPM specs (`b5991be`)",
+        "Add missing KuvaHaus SVG logo and studio screenshots to website (`e63f7a0`)",
+        "Include KuvaHaus photography suite in ImagineOS repo, all x86_64 ISOs, ARM64 RPM pipeline, and automatic pre-build updates (`f7d2f1a`)",
+        "Sync website/chameleon-latest.json for Chameleon 0.9.13-BETA-20261228 (`bbdae81`)",
+        "Chameleon 0.9.13-BETA-20261228: True zero-interaction silent background self-updates (all distros) + Settings, Tray & CLI disable toggle (`69a2167`)",
+        "Sync website/chameleon-latest.json for Chameleon 0.9.12-BETA-20261228 (`b636371`)",
+        "Chameleon 0.9.12-BETA-20261228: Smarter union-find duplicate shortcut detection (version/arch/-2 & same-target), broken-shortcut cleaner, and Flatpak/Nix classifier fix (`2752fc3`)",
+        "Update website release metadata for ImagineOS 0.9-2026.12.27-2256 (`7d5e4c8`)",
+        "Sync website/chameleon-latest.json for Chameleon 0.9.11-BETA-20261228 (`6fd74b1`)",
+        "Chameleon 0.9.11-BETA-20261228: Universal Duplicate Shortcut Cleaner (keeps most recent working launcher) + full FPAK/AIMG/PWA/NIX/SNAP type labeling (`3463504`)",
+        "Add ImagineOS Sound Configurator (Experimental) with Stereo, 2.1, 5.1, and 7.1/7.2 PipeWire upmix profiles + imos sound CLI (`e18894b`)",
+        "Sync website/chameleon-latest.json for Chameleon 0.9.10-BETA-20261227 (`1674fdd`)",
+        "Chameleon 0.9.10-BETA-20261227: Fix Nixpkgs update detection, Arch Update All Nix/Snap sync, and search.nixos.org schema auto-discovery (`c51f753`)",
+        "Add unified search & Nix flakes note to About Chameleon App Store section (`3e9e64a`)",
+        "Publish ImagineOS ARM64 (immutable) 0.9-2026.12.26-arm64 to website (`35a2688`)",
+        "Publish ImagineOS ARM64 (rolling) 0.9-2026.12.26-arm64 to website (`e1dc2dd`)"
+      ]
+    },
     {
       "version": "0.9-2026.12.27-2256",
       "date": "2026-12-28",
-      "status": "Latest Published Release",
-      "badge": "latest",
+      "status": "Published Release",
+      "badge": "archive",
       "release_url": "https://github.com/rinkydinkyproject/ImagineOS/releases/tag/v0.9-2026.12.27-2256",
       "archive_url": "",
       "summary": "Verified ImagineOS 0.9-2026.12.27-2256 DVD-USB and Live + Calamares release.",
