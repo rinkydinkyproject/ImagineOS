@@ -84,7 +84,7 @@ static void guidedFilter(const std::vector<float>& guide, const std::vector<floa
     }
 }
 
-// Clean-Room Atmospheric Dehaze (Dark Channel Prior + Guided Filter transmission)
+// Atmospheric Dehaze (Dark Channel Prior + Guided Filter transmission)
 static void applyAtmosphericDehaze(ImageBuffer& img, float strength, bool previewMode) {
     if (strength <= 0.5f) return;
     int w = img.width(), h = img.height();
@@ -189,7 +189,7 @@ static void applyAtmosphericDehaze(ImageBuffer& img, float strength, bool previe
     }
 }
 
-// Clean-Room Adaptive Lighting (Edge-Preserving Dynamic Range Optimizer) + Micro/Fine Contrast
+// Adaptive Lighting (Edge-Preserving Dynamic Range Optimizer) + Micro/Fine Contrast
 static void applySmartToneAndMicrocontrast(ImageBuffer& img, const DevelopParams& params, bool previewMode) {
     bool needSmart = std::fabs(params.adaptiveLighting) > 0.5f;
     bool needMicro = std::fabs(params.microcontrast) > 0.5f;
@@ -259,7 +259,7 @@ static void applySmartToneAndMicrocontrast(ImageBuffer& img, const DevelopParams
     }
 }
 
-// Clean-Room Retouch (Frequency-Separated Healing / Direct Cloning Stamps)
+// Retouch (Frequency-Separated Healing / Direct Cloning Stamps)
 static void applyRetouchStamps(ImageBuffer& img, const std::vector<RetouchStamp>& stamps) {
     if (stamps.empty()) return;
     int w = img.width(), h = img.height();

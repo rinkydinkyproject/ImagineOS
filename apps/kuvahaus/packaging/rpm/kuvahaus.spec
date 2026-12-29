@@ -1,7 +1,7 @@
 Name:           kuvahaus
 Version:        0.4.%(date +%Y%m%d.%H%M)
 Release:        1%{?dist}
-Summary:        Unified clean-room RAW, film, geometry, and creative FX photography suite
+Summary:        Unified RAW, film, geometry, and creative FX photography suite
 
 License:        GPL-3.0-or-later
 URL:            https://kuvahaus.org
@@ -25,7 +25,7 @@ BuildRequires:  pkgconfig(libwebp)
 BuildRequires:  pkgconfig(sqlite3)
 
 %description
-KuvaHaus is a clean-room unified photography suite combining RAW sensor
+KuvaHaus is a unified photography suite combining RAW sensor
 pre-processing, non-destructive photo development, analog film emulation,
 perspective and volume geometry correction, and modular creative FX in a single
 adaptive application.

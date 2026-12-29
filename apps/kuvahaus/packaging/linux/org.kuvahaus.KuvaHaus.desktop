@@ -2,7 +2,7 @@
 Type=Application
 Name=KuvaHaus
 GenericName=Unified RAW & Creative Photo Suite
-Comment=Clean-room unified RAW pre-processor, non-destructive developer, film studio, geometry corrector, and creative FX suite
+Comment=Unified RAW pre-processor, non-destructive developer, film studio, geometry corrector, and creative FX suite
 Exec=kuvahaus %F
 Icon=org.kuvahaus.KuvaHaus
 Terminal=false

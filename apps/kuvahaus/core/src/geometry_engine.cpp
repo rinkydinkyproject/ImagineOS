@@ -134,7 +134,7 @@ static std::pair<float, float> sampleFlexGridOffset(const FlexGridMesh& mesh, fl
     return {dx, dy};
 }
 
-// Clean-room Edge Projection Fix (Cylindrical/Panini/Stereographic wide-angle edge proportion recovery)
+// Edge Projection Fix (Cylindrical/Panini/Stereographic wide-angle edge proportion recovery)
 static std::pair<double, double> mapEdgeProjection(double nx, double ny, double aspect,
                                                       EdgeProjectionMode mode,
                                                       double strength, double fovDeg) {

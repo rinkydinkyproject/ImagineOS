@@ -9,7 +9,7 @@ endif()
 
 project(KuvaHaus
     VERSION 0.4.0
-    DESCRIPTION "KuvaHaus — Clean-Room Unified RAW, Film, Geometry & Creative Photography Suite"
+    DESCRIPTION "KuvaHaus — Unified RAW, Film, Geometry & Creative Photography Suite"
     LANGUAGES CXX C
 )
 message(STATUS "KuvaHaus: Version ${KUVAHAUS_VERSION_FULL}")
@@ -54,7 +54,7 @@ macro(ph_find_pkg VAR PKG DEFINE)
             list(APPEND PH_CORE_COMPILE_DEFS ${DEFINE}=1)
             message(STATUS "KuvaHaus: Found ${PKG} (${${VAR}_VERSION})")
         else()
-            message(STATUS "KuvaHaus: ${PKG} not found — using built-in clean-room fallback")
+            message(STATUS "KuvaHaus: ${PKG} not found — using built-in fallback")
         endif()
     endif()
 endmacro()
@@ -277,7 +277,7 @@ endif()
 set(CPACK_PACKAGE_NAME "kuvahaus")
 set(CPACK_PACKAGE_VENDOR "KuvaHaus Project")
 set(CPACK_PACKAGE_CONTACT "KuvaHaus Maintainers <maintainers@kuvahaus.org>")
-set(CPACK_PACKAGE_DESCRIPTION_SUMMARY "Unified clean-room RAW, film, geometry, and creative photography suite")
+set(CPACK_PACKAGE_DESCRIPTION_SUMMARY "Unified RAW, film, geometry, and creative photography suite")
 set(CPACK_PACKAGE_VERSION "${KUVAHAUS_VERSION_FULL}")
 set(CPACK_RESOURCE_FILE_LICENSE "${CMAKE_CURRENT_SOURCE_DIR}/LICENSE")
 

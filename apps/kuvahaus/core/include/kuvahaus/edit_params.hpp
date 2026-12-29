@@ -22,7 +22,7 @@ enum class DemosaicAlgorithm {
 enum class DenoiseMode {
     Off = 0,
     StandardWavelet = 1,
-    DeepHybridNLM = 2,      // Clean-room multi-scale wavelet + Non-Local Means
+    DeepHybridNLM = 2,      // Multi-scale wavelet + Non-Local Means
     DeepExtraDetail = 3,    // High-detail preservation bilateral/wavelet hybrid
     NeuralOnnxPlugin = 4    // User-supplied ONNX model (e.g. NAFNet/Restormer)
 };
@@ -38,7 +38,7 @@ struct RawLabParams {
     float deadPixelRemoval = 0.0f;       // 0..100 (off by default to protect specular glints)
     std::string onnxModelPath;           // Optional open neural denoiser weights
 
-    // Lensfun & Clean-Room Optical Corrections
+    // Lensfun & Built-In Optical Corrections
     bool autoLensProfile = true;
     std::string overrideCamera;
     std::string overrideLens;
@@ -93,7 +93,7 @@ struct RetouchStamp {
 struct DevelopParams {
     // Light & Tone
     float exposureEV = 0.0f;             // -5..+5 EV
-    float adaptiveLighting = 0.0f;          // 0..100 (clean-room dynamic range optimizer)
+    float adaptiveLighting = 0.0f;          // 0..100 (edge-preserving dynamic range optimizer)
     float highlights = 0.0f;             // -100..+100
     float midtones = 0.0f;               // -100..+100
     float shadows = 0.0f;                // -100..+100
@@ -201,25 +201,25 @@ struct LocalAdjustmentLayer {
 };
 
 // ==============================================================================
-// 4. Analog Studio Parameters (Clean-Room Film Emulation, Grain, Darkroom)
+// 4. Analog Studio Parameters (Film Emulation, Grain, Darkroom)
 // ==============================================================================
 enum class FilmStockId {
     None = 0,
-    // Clean-room mathematical Color Negative profiles
+    // Mathematical Color Negative profiles
     WarmPortrait160 = 1,
     NaturalPortrait400 = 2,
     VibrantDaylight100 = 3,
     CinemaTungsten800 = 4,
     WarmAmber200 = 5,
     CoolStreet400 = 6,
-    // Clean-room Color Slide / Reversal profiles
+    // Color Slide / Reversal profiles
     LandscapeSlide50 = 7,
     RichChroma100 = 8,
     CrossProcessSlide = 9,
-    // Clean-room Instant / Experimental profiles
+    // Instant / Experimental profiles
     InstantMatte = 10,
     BleachSilverColor = 11,
-    // Clean-room B&W Panchromatic / Orthochromatic / Infrared profiles
+    // B&W Panchromatic / Orthochromatic / Infrared profiles
     ClassicPan100 = 12,
     StreetClassic400 = 13,
     HighSpeedGrain3200 = 14,

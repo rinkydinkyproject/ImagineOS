@@ -8,7 +8,7 @@
 
 static void printUsage() {
     std::cout <<
-        "KuvaHaus CLI " KUVAHAUS_VERSION_STRING " — Clean-Room Unified RAW, Film, Geometry & Creative Photography Engine\n\n"
+        "KuvaHaus CLI " KUVAHAUS_VERSION_STRING " — Unified RAW, Film, Geometry & Creative Photography Engine\n\n"
         "Usage:\n"
         "  kuvahaus-cli info                                 Show compiled capabilities & lens database status\n"
         "  kuvahaus-cli rawlab <in> <out.dng|tif|jpg>       Run RawLab optical + deep hybrid denoise pipeline\n"

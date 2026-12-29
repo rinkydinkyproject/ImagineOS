@@ -10,7 +10,7 @@
 namespace ph {
 
 // ==============================================================================
-// Lensfun Optical Database & Clean-Room Optics Engine
+// Lensfun Optical Database & Optics Engine
 // ==============================================================================
 struct LensInfo {
     std::string maker;
@@ -36,7 +36,7 @@ private:
 };
 
 // ==============================================================================
-// Individual Clean-Room Studio Processing Engines
+// Individual Studio Processing Engines
 // ==============================================================================
 
 // 1. RawLab Engine: Hot-pixel removal, Hybrid Wavelet+NLM / ONNX Denoise,
@@ -56,7 +56,7 @@ void applyLocalAdjustments(ImageBuffer& img, const std::vector<LocalAdjustmentLa
 std::vector<float> computeLocalMaskOverlay(const ImageBuffer& img,
                                            const LocalAdjustmentLayer& layer);
 
-// 4. Analog Studio Engine: Clean-Room Film Emulations, Organic Grain,
+// 4. Analog Studio Engine: Film Emulations, Organic Grain,
 //    B&W Filters, Chemical/Split Toning, Vignettes, Light Leaks, Frames
 struct FilmProfileInfo {
     FilmStockId id;

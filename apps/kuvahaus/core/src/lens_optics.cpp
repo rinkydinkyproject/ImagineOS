@@ -90,7 +90,7 @@ std::vector<LensInfo> LensDatabase::searchLenses(const std::string& cameraQuery,
     return results;
 }
 
-// Clean-room Brown-Conrady manual radial distortion & cosine^4 vignetting fallback
+// Brown-Conrady manual radial distortion & cosine^4 vignetting fallback
 static void applyManualOptics(ImageBuffer& img, const RawLabParams& params) {
     int w = img.width();
     int h = img.height();

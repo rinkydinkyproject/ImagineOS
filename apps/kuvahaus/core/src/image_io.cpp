@@ -838,7 +838,7 @@ ExportResult exportImage(const ImageBuffer& processedLinear,
                 TIFFSetField(tif, TIFFTAG_PLANARCONFIG, PLANARCONFIG_CONTIG);
                 TIFFSetField(tif, TIFFTAG_PHOTOMETRIC, PHOTOMETRIC_RGB);
                 TIFFSetField(tif, TIFFTAG_COMPRESSION, COMPRESSION_ADOBE_DEFLATE);
-                TIFFSetField(tif, TIFFTAG_SOFTWARE, "KuvaHaus " KUVAHAUS_VERSION_STRING " (Clean-Room Linear Pipeline)");
+                TIFFSetField(tif, TIFFTAG_SOFTWARE, "KuvaHaus " KUVAHAUS_VERSION_STRING " (32-bit Linear Pipeline)");
                 if (isLinearDng) {
                     // Standard DNG 1.4 linear RGB tags
                     uint8_t dngVer[4] = {1, 4, 0, 0};
@@ -1007,7 +1007,7 @@ ExportResult exportImage(const ImageBuffer& processedLinear,
     return res;
 }
 
-// Clean-Room Multi-Exposure HDR Merge (Debevec linear radiance fusion + Ward MTB translation alignment + ghosting weight)
+// Multi-Exposure HDR Merge (Debevec linear radiance fusion + Ward MTB translation alignment + ghosting weight)
 bool mergeHdrBrackets(const std::vector<ImageBuffer>& brackets,
                       const std::vector<float>& exposureTimesSec,
                       ImageBuffer& outLinearHdr,

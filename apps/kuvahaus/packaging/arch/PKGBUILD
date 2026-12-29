@@ -6,7 +6,7 @@ pkgrel=1
 pkgver() {
   printf "0.4.%s" "$(date +%Y%m%d.%H%M)"
 }
-pkgdesc="Clean-room unified RAW, film emulation, geometry, and creative FX photography suite"
+pkgdesc="Unified RAW, film emulation, geometry, and creative FX photography suite"
 arch=('x86_64' 'aarch64')
 url="https://kuvahaus.org"
 license=('GPL-3.0-or-later')

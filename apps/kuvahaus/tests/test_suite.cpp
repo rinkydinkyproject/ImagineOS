@@ -41,7 +41,7 @@ static double imageLumaDiff(const ph::ImageBuffer& a, const ph::ImageBuffer& b) 
 }
 
 int main() {
-    std::cout << "=== KuvaHaus Comprehensive Clean-Room Core Test Suite ===\n";
+    std::cout << "=== KuvaHaus Comprehensive Core Test Suite ===\n";
 
     // 1. Color Science round-trips (sRGB <-> Linear <-> Rec.2020 <-> CIELAB <-> HSL)
     {
@@ -131,7 +131,7 @@ int main() {
 
     // 5. Analog Studio: 18 Film Profiles, Organic Grain, Toning, Light Leaks, Frames
     {
-        PH_CHECK(ph::listFilmProfiles().size() >= 18, "Analog Studio ships 18+ clean-room film profiles");
+        PH_CHECK(ph::listFilmProfiles().size() >= 18, "Analog Studio ships 18+ film profiles");
         auto film = scene.clone();
         ph::AnalogParams ap;
         ap.enabled = true;

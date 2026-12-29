@@ -43,7 +43,7 @@ int main(int argc, char* argv[]) {
     QQuickStyle::setStyle(QStringLiteral("Material"));
 
     QCommandLineParser parser;
-    parser.setApplicationDescription(QStringLiteral("KuvaHaus Unified Clean-Room Photography Suite"));
+    parser.setApplicationDescription(QStringLiteral("KuvaHaus Unified Photography Suite"));
     parser.addHelpOption();
     parser.addVersionOption();
     QCommandLineOption studioOpt(QStringLiteral("studio"), QStringLiteral("Initial studio persona index (0..7)"), QStringLiteral("index"), QStringLiteral("2"));

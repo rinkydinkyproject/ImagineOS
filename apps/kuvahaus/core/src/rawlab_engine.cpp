@@ -120,7 +120,7 @@ static std::pair<float, float> estimateLabNoiseSigma(const std::vector<float>& L
     return {lapL[qIdx] * 1.4826f, lapC[qIdx] * 1.4826f};
 }
 
-// 2. Clean-Room Adaptive Edge-Preserving Wavelet + Hybrid Denoiser (CIELAB space)
+// 2. Adaptive Edge-Preserving Wavelet + Hybrid Denoiser (CIELAB space)
 static void applyHybridWaveletDenoise(ImageBuffer& img, const RawLabParams& params, bool previewMode) {
     if (params.denoiseMode == DenoiseMode::Off) return;
     if (params.luminanceDenoise < 0.5f && params.chrominanceDenoise < 0.5f) return;
@@ -356,7 +356,7 @@ static void suppressPurpleFringe(ImageBuffer& img, float strength) {
     }
 }
 
-// 4. Clean-Room Optical Sharpness Recovery (Radial Edge-Compensated Richardson-Lucy Deconvolution)
+// 4. Optical Sharpness Recovery (Radial Edge-Compensated Richardson-Lucy Deconvolution)
 static void applyOpticalDeconvolution(ImageBuffer& img, float globalAmt, float edgeBoost, bool previewMode) {
     if (globalAmt < 0.5f && edgeBoost < 0.5f) return;
     int w = img.width(), h = img.height();
@@ -435,7 +435,7 @@ void applyRawLabEngine(ImageBuffer& img, const RawLabParams& params, bool previe
     // 1. Dead/Hot pixel cleanup
     removeImpulsePixels(img, params.deadPixelRemoval);
 
-    // 2. Denoising (Optional ONNX neural model or clean-room Wavelet+NLM hybrid)
+    // 2. Denoising (Optional ONNX neural model or built-in Wavelet+NLM hybrid)
     bool ranNeural = false;
 #ifdef PH_HAVE_ONNXRUNTIME
     if (params.denoiseMode == DenoiseMode::NeuralOnnxPlugin && !params.onnxModelPath.empty()) {

@@ -261,7 +261,7 @@ private:
     bool showShadowClip_ = false;
     bool showMaskOverlay_ = false;
     int previewZone_ = -1;
-    QString statusMessage_ = QStringLiteral("Ready — Clean-Room 32-bit Linear Rec.2020 Pipeline");
+    QString statusMessage_ = QStringLiteral("Ready — 32-bit Linear Rec.2020 Pipeline");
     QString layoutOverride_ = QStringLiteral("auto");
 
     QVariantList histR_, histG_, histB_, histL_;

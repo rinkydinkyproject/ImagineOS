@@ -1,5 +1,5 @@
 {
-  description = "KuvaHaus — Clean-Room Unified RAW, Film, Geometry & Creative Photography Suite";
+  description = "KuvaHaus — Unified RAW, Film, Geometry & Creative Photography Suite";
 
   inputs = {
     nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
@@ -54,7 +54,7 @@
             ];
 
             meta = with pkgs.lib; {
-              description = "Unified clean-room RAW, film emulation, geometry, and creative FX suite";
+              description = "Unified RAW, film emulation, geometry, and creative FX suite";
               homepage = "https://kuvahaus.org";
               license = licenses.gpl3Plus;
               platforms = platforms.linux;
