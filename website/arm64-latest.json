@@ -1,7 +1,7 @@
 {
   "version": "0.9-2026.12.29-arm64",
   "tag": "v0.9-2026.12.29-arm64",
-  "published_at": "2026-12-30T03:42:33Z",
+  "published_at": "2026-12-30T07:24:44Z",
   "github_release_url": "https://github.com/rinkydinkyproject/ImagineOS/releases/tag/v0.9-2026.12.29-arm64",
   "archive_item_url": "https://archive.org/details/imagineos-arm64-0-9-2026-12-29-arm64",
   "editions": {
@@ -45,39 +45,39 @@
     },
     "immutable": {
       "uefi_live": {
-        "filename": "ImagineOS-Immutable-ARM64-0.9-2026.12.26-arm64-UEFI-Live-aarch64.iso",
+        "filename": "ImagineOS-Immutable-ARM64-0.9-2026.12.29-arm64-UEFI-Live-aarch64.iso",
         "size": "4.9G",
-        "sha256": "9bb43c2a4cb33ed50d8c470d5f1680b8ba1312411c86471fe00562c54bbd2d0b",
-        "sourceforge_url": "https://sourceforge.net/projects/imagineos/files/releases-arm64/v0.9-2026.12.26-arm64/ImagineOS-Immutable-ARM64-0.9-2026.12.26-arm64-UEFI-Live-aarch64.iso/download",
+        "sha256": "4ebebfd06b9392742b35c0eb9ca8a7b99fb71f5e1632749cab7c45665109e52d",
+        "sourceforge_url": "",
         "archive_url": "",
-        "torrent_url": "https://github.com/rinkydinkyproject/ImagineOS/releases/download/v0.9-2026.12.26-arm64/ImagineOS-Immutable-ARM64-0.9-2026.12.26-arm64-UEFI-Live-aarch64.iso.torrent",
+        "torrent_url": "",
         "magnet_url": ""
       },
       "chromebook_gru": {
-        "filename": "ImagineOS-Immutable-ARM64-0.9-2026.12.26-arm64-Chromebook-RK3399-gru.img.xz",
+        "filename": "ImagineOS-Immutable-ARM64-0.9-2026.12.29-arm64-Chromebook-RK3399-gru.img.xz",
         "size": "4.8G",
-        "sha256": "df10b160b704252ede9e9529a65737b73384ef392d8c856923cbe3b1c9c5052e",
-        "sourceforge_url": "https://sourceforge.net/projects/imagineos/files/releases-arm64/v0.9-2026.12.26-arm64/ImagineOS-Immutable-ARM64-0.9-2026.12.26-arm64-Chromebook-RK3399-gru.img.xz/download",
+        "sha256": "91f881a55ff5bc84dee1cc987b378e2e1b7799b6f26f4979a9f41fd32bb3b701",
+        "sourceforge_url": "",
         "archive_url": "",
-        "torrent_url": "https://github.com/rinkydinkyproject/ImagineOS/releases/download/v0.9-2026.12.26-arm64/ImagineOS-Immutable-ARM64-0.9-2026.12.26-arm64-Chromebook-RK3399-gru.img.xz.torrent",
+        "torrent_url": "",
         "magnet_url": ""
       },
       "chromebook_mediatek": {
-        "filename": "ImagineOS-Immutable-ARM64-0.9-2026.12.26-arm64-Chromebook-MediaTek-kukui-oak-asurada.img.xz",
-        "size": "4.7G",
-        "sha256": "f5d09a6243229719d773026fc0ebe3f8d16c062b3f09b41e21c688aff6d62d3d",
-        "sourceforge_url": "https://sourceforge.net/projects/imagineos/files/releases-arm64/v0.9-2026.12.26-arm64/ImagineOS-Immutable-ARM64-0.9-2026.12.26-arm64-Chromebook-MediaTek-kukui-oak-asurada.img.xz/download",
+        "filename": "ImagineOS-Immutable-ARM64-0.9-2026.12.29-arm64-Chromebook-MediaTek-kukui-oak-asurada.img.xz",
+        "size": "4.8G",
+        "sha256": "f9dbb256a6a56976fe15bae4d09f8a73a7ed77cc22dcc96846fbaafd8d93b373",
+        "sourceforge_url": "",
         "archive_url": "",
-        "torrent_url": "https://github.com/rinkydinkyproject/ImagineOS/releases/download/v0.9-2026.12.26-arm64/ImagineOS-Immutable-ARM64-0.9-2026.12.26-arm64-Chromebook-MediaTek-kukui-oak-asurada.img.xz.torrent",
+        "torrent_url": "",
         "magnet_url": ""
       },
       "chromebook_trogdor": {
-        "filename": "ImagineOS-Immutable-ARM64-0.9-2026.12.26-arm64-Chromebook-Snapdragon7c-trogdor.img.xz",
-        "size": "4.7G",
-        "sha256": "f78e2d669b64c2924bec5387ca4c2140f55ee5144a3bbe0435fa332e8acf7a10",
-        "sourceforge_url": "https://sourceforge.net/projects/imagineos/files/releases-arm64/v0.9-2026.12.26-arm64/ImagineOS-Immutable-ARM64-0.9-2026.12.26-arm64-Chromebook-Snapdragon7c-trogdor.img.xz/download",
+        "filename": "ImagineOS-Immutable-ARM64-0.9-2026.12.29-arm64-Chromebook-Snapdragon7c-trogdor.img.xz",
+        "size": "4.8G",
+        "sha256": "cf5464a5389f4b05e534c20d7bfa5b5d96f7f8f76330d0adefe39c6a8b437e19",
+        "sourceforge_url": "",
         "archive_url": "",
-        "torrent_url": "https://github.com/rinkydinkyproject/ImagineOS/releases/download/v0.9-2026.12.26-arm64/ImagineOS-Immutable-ARM64-0.9-2026.12.26-arm64-Chromebook-Snapdragon7c-trogdor.img.xz.torrent",
+        "torrent_url": "",
         "magnet_url": ""
       }
     }
