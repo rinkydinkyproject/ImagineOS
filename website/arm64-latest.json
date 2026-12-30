@@ -1,45 +1,45 @@
 {
-  "version": "0.9-2026.12.26-arm64",
-  "tag": "v0.9-2026.12.26-arm64",
-  "published_at": "2026-12-27T22:49:13Z",
-  "github_release_url": "https://github.com/rinkydinkyproject/ImagineOS/releases/tag/v0.9-2026.12.26-arm64",
-  "archive_item_url": "https://archive.org/details/imagineos-arm64-0-9-2026-12-26-arm64",
+  "version": "0.9-2026.12.29-arm64",
+  "tag": "v0.9-2026.12.29-arm64",
+  "published_at": "2026-12-30T03:42:33Z",
+  "github_release_url": "https://github.com/rinkydinkyproject/ImagineOS/releases/tag/v0.9-2026.12.29-arm64",
+  "archive_item_url": "https://archive.org/details/imagineos-arm64-0-9-2026-12-29-arm64",
   "editions": {
     "rolling": {
       "uefi_live": {
-        "filename": "ImagineOS-ARM64-0.9-2026.12.26-arm64-UEFI-Live-aarch64.iso",
+        "filename": "ImagineOS-ARM64-0.9-2026.12.29-arm64-UEFI-Live-aarch64.iso",
         "size": "4.9G",
-        "sha256": "ba1ef2816a69b0041f705c581831fc618f816fe120ea076387f734c16b312d33",
-        "sourceforge_url": "https://sourceforge.net/projects/imagineos/files/releases-arm64/v0.9-2026.12.26-arm64/ImagineOS-ARM64-0.9-2026.12.26-arm64-UEFI-Live-aarch64.iso/download",
+        "sha256": "ad15233e72a29d10ccdfc797886cb310d98a3db08725b732578165081b383124",
+        "sourceforge_url": "https://sourceforge.net/projects/imagineos/files/releases-arm64/v0.9-2026.12.29-arm64/ImagineOS-ARM64-0.9-2026.12.29-arm64-UEFI-Live-aarch64.iso/download",
         "archive_url": "",
-        "torrent_url": "https://github.com/rinkydinkyproject/ImagineOS/releases/download/v0.9-2026.12.26-arm64/ImagineOS-ARM64-0.9-2026.12.26-arm64-UEFI-Live-aarch64.iso.torrent",
+        "torrent_url": "https://github.com/rinkydinkyproject/ImagineOS/releases/download/v0.9-2026.12.29-arm64/ImagineOS-ARM64-0.9-2026.12.29-arm64-UEFI-Live-aarch64.iso.torrent",
         "magnet_url": ""
       },
       "chromebook_gru": {
-        "filename": "ImagineOS-ARM64-0.9-2026.12.26-arm64-Chromebook-RK3399-gru.img.xz",
+        "filename": "ImagineOS-ARM64-0.9-2026.12.29-arm64-Chromebook-RK3399-gru.img.xz",
         "size": "4.7G",
-        "sha256": "4a9bb65d23584b48478242b8d265da58f39c76c81395afc01969889d19ca4191",
-        "sourceforge_url": "https://sourceforge.net/projects/imagineos/files/releases-arm64/v0.9-2026.12.26-arm64/ImagineOS-ARM64-0.9-2026.12.26-arm64-Chromebook-RK3399-gru.img.xz/download",
+        "sha256": "12181afe3ff2e715868c701572c6028862c3992e0fee1ce6c3952bda5fe0f8d0",
+        "sourceforge_url": "https://sourceforge.net/projects/imagineos/files/releases-arm64/v0.9-2026.12.29-arm64/ImagineOS-ARM64-0.9-2026.12.29-arm64-Chromebook-RK3399-gru.img.xz/download",
         "archive_url": "",
-        "torrent_url": "https://github.com/rinkydinkyproject/ImagineOS/releases/download/v0.9-2026.12.26-arm64/ImagineOS-ARM64-0.9-2026.12.26-arm64-Chromebook-RK3399-gru.img.xz.torrent",
+        "torrent_url": "https://github.com/rinkydinkyproject/ImagineOS/releases/download/v0.9-2026.12.29-arm64/ImagineOS-ARM64-0.9-2026.12.29-arm64-Chromebook-RK3399-gru.img.xz.torrent",
         "magnet_url": ""
       },
       "chromebook_mediatek": {
-        "filename": "ImagineOS-ARM64-0.9-2026.12.26-arm64-Chromebook-MediaTek-kukui-oak-asurada.img.xz",
-        "size": "4.7G",
-        "sha256": "9eca1f1b084ff777f0d05ddcc82167d2bd61ab0c5f347bdb0619538318dde5fd",
-        "sourceforge_url": "https://sourceforge.net/projects/imagineos/files/releases-arm64/v0.9-2026.12.26-arm64/ImagineOS-ARM64-0.9-2026.12.26-arm64-Chromebook-MediaTek-kukui-oak-asurada.img.xz/download",
+        "filename": "ImagineOS-ARM64-0.9-2026.12.29-arm64-Chromebook-MediaTek-kukui-oak-asurada.img.xz",
+        "size": "4.8G",
+        "sha256": "b7a8c31155c445d7cced58e19eb08f2a113ed0c0839d51403d4977847f203cec",
+        "sourceforge_url": "https://sourceforge.net/projects/imagineos/files/releases-arm64/v0.9-2026.12.29-arm64/ImagineOS-ARM64-0.9-2026.12.29-arm64-Chromebook-MediaTek-kukui-oak-asurada.img.xz/download",
         "archive_url": "",
-        "torrent_url": "https://github.com/rinkydinkyproject/ImagineOS/releases/download/v0.9-2026.12.26-arm64/ImagineOS-ARM64-0.9-2026.12.26-arm64-Chromebook-MediaTek-kukui-oak-asurada.img.xz.torrent",
+        "torrent_url": "https://github.com/rinkydinkyproject/ImagineOS/releases/download/v0.9-2026.12.29-arm64/ImagineOS-ARM64-0.9-2026.12.29-arm64-Chromebook-MediaTek-kukui-oak-asurada.img.xz.torrent",
         "magnet_url": ""
       },
       "chromebook_trogdor": {
-        "filename": "ImagineOS-ARM64-0.9-2026.12.26-arm64-Chromebook-Snapdragon7c-trogdor.img.xz",
-        "size": "4.8G",
-        "sha256": "10fbeeb10c4d4ab847023ef6a3c11adaa115836a732680db98b57fa7fd555d5b",
-        "sourceforge_url": "https://sourceforge.net/projects/imagineos/files/releases-arm64/v0.9-2026.12.26-arm64/ImagineOS-ARM64-0.9-2026.12.26-arm64-Chromebook-Snapdragon7c-trogdor.img.xz/download",
+        "filename": "ImagineOS-ARM64-0.9-2026.12.29-arm64-Chromebook-Snapdragon7c-trogdor.img.xz",
+        "size": "4.7G",
+        "sha256": "d876d6795ed2a9feac1890667da6a94ea4beb1517939782fac8cc43b8949b415",
+        "sourceforge_url": "https://sourceforge.net/projects/imagineos/files/releases-arm64/v0.9-2026.12.29-arm64/ImagineOS-ARM64-0.9-2026.12.29-arm64-Chromebook-Snapdragon7c-trogdor.img.xz/download",
         "archive_url": "",
-        "torrent_url": "https://github.com/rinkydinkyproject/ImagineOS/releases/download/v0.9-2026.12.26-arm64/ImagineOS-ARM64-0.9-2026.12.26-arm64-Chromebook-Snapdragon7c-trogdor.img.xz.torrent",
+        "torrent_url": "https://github.com/rinkydinkyproject/ImagineOS/releases/download/v0.9-2026.12.29-arm64/ImagineOS-ARM64-0.9-2026.12.29-arm64-Chromebook-Snapdragon7c-trogdor.img.xz.torrent",
         "magnet_url": ""
       }
     },
@@ -82,5 +82,5 @@
       }
     }
   },
-  "sourceforge_project_url": "https://sourceforge.net/projects/imagineos/files/releases-arm64/v0.9-2026.12.26-arm64/"
+  "sourceforge_project_url": "https://sourceforge.net/projects/imagineos/files/releases-arm64/v0.9-2026.12.29-arm64/"
 }
