@@ -1,57 +1,67 @@
 {
-  "version": "0.9.13-BETA-20261228",
-  "short_version": "0.9.13-BETA",
-  "date": "2026-12-28",
-  "tag": "chameleon-v0.9.13-BETA-20261228",
-  "release_url": "https://github.com/rinkydinkyproject/ImagineOS/releases/tag/chameleon-v0.9.13-BETA-20261228",
+  "version": "0.9.14-BETA-20261231",
+  "short_version": "0.9.14-BETA",
+  "date": "2026-12-31",
+  "tag": "chameleon-v0.9.14-BETA-20261231",
+  "release_url": "https://github.com/rinkydinkyproject/ImagineOS/releases/tag/chameleon-v0.9.14-BETA-20261231",
   "assets": {
     "opensuse_rpm": {
-      "filename": "imagineos-chameleon-0.9.13.20261228-1.noarch.rpm",
-      "url": "https://github.com/rinkydinkyproject/ImagineOS/releases/download/chameleon-v0.9.13-BETA-20261228/imagineos-chameleon-0.9.13.20261228-1.noarch.rpm",
-      "size": "245 KB"
+      "filename": "imagineos-chameleon-0.9.14.20261231-1.noarch.rpm",
+      "url": "https://github.com/rinkydinkyproject/ImagineOS/releases/download/chameleon-v0.9.14-BETA-20261231/imagineos-chameleon-0.9.14.20261231-1.noarch.rpm",
+      "size": "247 KB"
     },
     "fedora_rpm": {
-      "filename": "chameleon-installer-fedora-0.9.13.20261228-1.noarch.rpm",
-      "url": "https://github.com/rinkydinkyproject/ImagineOS/releases/download/chameleon-v0.9.13-BETA-20261228/chameleon-installer-fedora-0.9.13.20261228-1.noarch.rpm",
-      "size": "245 KB"
+      "filename": "chameleon-installer-fedora-0.9.14.20261231-1.noarch.rpm",
+      "url": "https://github.com/rinkydinkyproject/ImagineOS/releases/download/chameleon-v0.9.14-BETA-20261231/chameleon-installer-fedora-0.9.14.20261231-1.noarch.rpm",
+      "size": "247 KB"
     },
     "arch_pkg": {
-      "filename": "chameleon-installer-0.9.13.20261228-1-any.pkg.tar.zst",
-      "url": "https://github.com/rinkydinkyproject/ImagineOS/releases/download/chameleon-v0.9.13-BETA-20261228/chameleon-installer-0.9.13.20261228-1-any.pkg.tar.zst",
-      "size": "286 KB"
+      "filename": "chameleon-installer-0.9.14.20261231-1-any.pkg.tar.zst",
+      "url": "https://github.com/rinkydinkyproject/ImagineOS/releases/download/chameleon-v0.9.14-BETA-20261231/chameleon-installer-0.9.14.20261231-1-any.pkg.tar.zst",
+      "size": "287 KB"
     },
     "debian_deb": {
-      "filename": "chameleon-installer_0.9.13.beta.20261228-1_all.deb",
-      "url": "https://github.com/rinkydinkyproject/ImagineOS/releases/download/chameleon-v0.9.13-BETA-20261228/chameleon-installer_0.9.13.beta.20261228-1_all.deb",
-      "size": "232 KB"
+      "filename": "chameleon-installer_0.9.14.beta.20261231-1_all.deb",
+      "url": "https://github.com/rinkydinkyproject/ImagineOS/releases/download/chameleon-v0.9.14-BETA-20261231/chameleon-installer_0.9.14.beta.20261231-1_all.deb",
+      "size": "233 KB"
     },
     "slackware_txz": {
-      "filename": "chameleon-installer-0.9.13_beta20261228-noarch-1_imos.txz",
-      "url": "https://github.com/rinkydinkyproject/ImagineOS/releases/download/chameleon-v0.9.13-BETA-20261228/chameleon-installer-0.9.13_beta20261228-noarch-1_imos.txz",
-      "size": "231 KB"
+      "filename": "chameleon-installer-0.9.14_beta20261231-noarch-1_imos.txz",
+      "url": "https://github.com/rinkydinkyproject/ImagineOS/releases/download/chameleon-v0.9.14-BETA-20261231/chameleon-installer-0.9.14_beta20261231-noarch-1_imos.txz",
+      "size": "233 KB"
     },
     "gentoo_ebuild": {
-      "filename": "chameleon-installer-0.9.13_beta20261228.ebuild",
-      "url": "https://github.com/rinkydinkyproject/ImagineOS/releases/download/chameleon-v0.9.13-BETA-20261228/chameleon-installer-0.9.13_beta20261228.ebuild",
+      "filename": "chameleon-installer-0.9.14_beta20261231.ebuild",
+      "url": "https://github.com/rinkydinkyproject/ImagineOS/releases/download/chameleon-v0.9.14-BETA-20261231/chameleon-installer-0.9.14_beta20261231.ebuild",
       "size": "1 KB"
     },
     "nixos_flake": {
-      "filename": "chameleon-installer-nixos-flake-0.9.13-BETA-20261228.tar.gz",
-      "url": "https://github.com/rinkydinkyproject/ImagineOS/releases/download/chameleon-v0.9.13-BETA-20261228/chameleon-installer-nixos-flake-0.9.13-BETA-20261228.tar.gz",
-      "size": "310 KB"
+      "filename": "chameleon-installer-nixos-flake-0.9.14-BETA-20261231.tar.gz",
+      "url": "https://github.com/rinkydinkyproject/ImagineOS/releases/download/chameleon-v0.9.14-BETA-20261231/chameleon-installer-nixos-flake-0.9.14-BETA-20261231.tar.gz",
+      "size": "312 KB"
     },
     "universal_tar": {
-      "filename": "chameleon-installer-0.9.13_beta20261228.tar.gz",
-      "url": "https://github.com/rinkydinkyproject/ImagineOS/releases/download/chameleon-v0.9.13-BETA-20261228/chameleon-installer-0.9.13_beta20261228.tar.gz",
-      "size": "311 KB"
+      "filename": "chameleon-installer-0.9.14_beta20261231.tar.gz",
+      "url": "https://github.com/rinkydinkyproject/ImagineOS/releases/download/chameleon-v0.9.14-BETA-20261231/chameleon-installer-0.9.14_beta20261231.tar.gz",
+      "size": "313 KB"
     },
     "sha256sums": {
       "filename": "SHA256SUMS.txt",
-      "url": "https://github.com/rinkydinkyproject/ImagineOS/releases/download/chameleon-v0.9.13-BETA-20261228/SHA256SUMS.txt",
+      "url": "https://github.com/rinkydinkyproject/ImagineOS/releases/download/chameleon-v0.9.14-BETA-20261231/SHA256SUMS.txt",
       "size": "1 KB"
     }
   },
   "changelog": [
+    {
+      "version": "0.9.14-BETA",
+      "date": "2026-12-31",
+      "items": [
+        "Chameleon 0.9.14-BETA-20261231: Fix AppImage truncation bug (read-only ELF parser + download integrity checks)",
+        "Chameleon 0.9.13-BETA-20261228: True zero-interaction silent background self-updates (all distros) + Settings, Tray & CLI disable toggle",
+        "Chameleon 0.9.12-BETA-20261228: Smarter union-find duplicate shortcut detection (version/arch/-2 & same-target), broken-shortcut cleaner, and Flatpak/Nix classifier fix",
+        "Chameleon 0.9.11-BETA-20261228: Universal Duplicate Shortcut Cleaner (keeps most recent working launcher) + full FPAK/AIMG/PWA/NIX/SNAP type labeling"
+      ]
+    },
     {
       "version": "0.9.13-BETA",
       "date": "2026-12-28",
