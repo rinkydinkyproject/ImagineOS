@@ -9561,6 +9561,7 @@ import os
 import re
 import shutil
 import stat
+import struct
 import subprocess
 import sys
 import urllib.error
@@ -9634,29 +9635,151 @@ def pick_appimage_asset(assets: list[dict]) -> dict | None:
     return candidates[0][1]
 
 
+def _parse_elf_headers_readonly(app_path: Path) -> tuple[bool, int, int, dict[bytes, tuple[int, int]]]:
+    """Strictly read-only ELF32/ELF64 section & extent parser (never mutates the AppImage)."""
+    sections: dict[bytes, tuple[int, int]] = {}
+    try:
+        with open(app_path, "rb") as fh:
+            fh.seek(0, os.SEEK_END)
+            file_size = fh.tell()
+            if file_size < 52:
+                return False, 0, file_size, sections
+            fh.seek(0)
+            ehdr = fh.read(64)
+            if len(ehdr) < 52 or ehdr[:4] != b"\x7fELF":
+                return False, 0, file_size, sections
+            ei_class, ei_data = ehdr[4], ehdr[5]
+            if ei_class not in (1, 2) or ei_data not in (1, 2):
+                return False, 0, file_size, sections
+            endian = "<" if ei_data == 1 else ">"
+            if ei_class == 2:
+                if len(ehdr) < 64:
+                    return False, 0, file_size, sections
+                e_phoff = struct.unpack_from(f"{endian}Q", ehdr, 32)[0]
+                e_shoff = struct.unpack_from(f"{endian}Q", ehdr, 40)[0]
+                e_phentsize, e_phnum, e_shentsize, e_shnum, e_shstrndx = struct.unpack_from(f"{endian}HHHHH", ehdr, 54)
+                min_shent, min_phent = 64, 56
+            else:
+                e_phoff = struct.unpack_from(f"{endian}I", ehdr, 28)[0]
+                e_shoff = struct.unpack_from(f"{endian}I", ehdr, 32)[0]
+                e_phentsize, e_phnum, e_shentsize, e_shnum, e_shstrndx = struct.unpack_from(f"{endian}HHHHH", ehdr, 42)
+                min_shent, min_phent = 40, 32
+            elf_end = 64 if ei_class == 2 else 52
+            if e_phoff > 0 and e_phnum > 0 and e_phentsize >= min_phent and e_phnum <= 256:
+                ph_end = e_phoff + e_phnum * e_phentsize
+                elf_end = max(elf_end, ph_end)
+                if ph_end <= file_size:
+                    fh.seek(e_phoff)
+                    phtab = fh.read(e_phnum * e_phentsize)
+                    for i in range(e_phnum):
+                        off = i * e_phentsize
+                        if ei_class == 2:
+                            p_off = struct.unpack_from(f"{endian}Q", phtab, off + 8)[0]
+                            p_fsz = struct.unpack_from(f"{endian}Q", phtab, off + 32)[0]
+                        else:
+                            p_off = struct.unpack_from(f"{endian}I", phtab, off + 4)[0]
+                            p_fsz = struct.unpack_from(f"{endian}I", phtab, off + 16)[0]
+                        if p_fsz > 0:
+                            elf_end = max(elf_end, p_off + p_fsz)
+            if e_shoff > 0 and e_shentsize >= min_shent:
+                if e_shoff + e_shentsize <= file_size and (e_shnum == 0 or e_shstrndx == 0xFFFF):
+                    fh.seek(e_shoff)
+                    sh0 = fh.read(e_shentsize)
+                    if len(sh0) >= min_shent:
+                        sh0_sz = struct.unpack_from(f"{endian}Q", sh0, 32)[0] if ei_class == 2 else struct.unpack_from(f"{endian}I", sh0, 20)[0]
+                        sh0_lk = struct.unpack_from(f"{endian}I", sh0, 40)[0] if ei_class == 2 else struct.unpack_from(f"{endian}I", sh0, 24)[0]
+                        if e_shnum == 0:
+                            e_shnum = sh0_sz
+                        if e_shstrndx == 0xFFFF:
+                            e_shstrndx = sh0_lk
+                if 0 < e_shnum <= 4096:
+                    sh_end = e_shoff + e_shnum * e_shentsize
+                    elf_end = max(elf_end, sh_end)
+                    if sh_end <= file_size:
+                        fh.seek(e_shoff)
+                        shtab = fh.read(e_shnum * e_shentsize)
+                        parsed = []
+                        for i in range(e_shnum):
+                            off = i * e_shentsize
+                            sh_name, sh_type = struct.unpack_from(f"{endian}II", shtab, off)
+                            if ei_class == 2:
+                                sh_off, sh_sz = struct.unpack_from(f"{endian}QQ", shtab, off + 24)
+                            else:
+                                sh_off, sh_sz = struct.unpack_from(f"{endian}II", shtab, off + 16)
+                            parsed.append((sh_name, sh_type, sh_off, sh_sz))
+                            if sh_type != 8 and sh_sz > 0:
+                                elf_end = max(elf_end, sh_off + sh_sz)
+                        if e_shstrndx < len(parsed):
+                            _, _, str_off, str_sz = parsed[e_shstrndx]
+                            if str_off > 0 and 0 < str_sz <= 262144 and str_off + str_sz <= file_size:
+                                fh.seek(str_off)
+                                shstrtab = fh.read(str_sz)
+                                for sh_name, _sh_type, sh_off, sh_sz in parsed:
+                                    if sh_name < len(shstrtab):
+                                        nul = shstrtab.find(b"\x00", sh_name)
+                                        name = shstrtab[sh_name:nul] if nul != -1 else shstrtab[sh_name:]
+                                        if name:
+                                            sections[name] = (sh_off, sh_sz)
+            return True, elf_end, file_size, sections
+    except Exception:
+        return False, 0, 0, sections
+
+
+def _read_elf_section_readonly(app_path: Path, section_name: bytes = b".upd_info") -> bytes:
+    is_elf, _elf_end, file_size, sections = _parse_elf_headers_readonly(app_path)
+    if not is_elf:
+        return b""
+    sec = sections.get(section_name)
+    if not sec:
+        return b""
+    sh_off, sh_sz = sec
+    if sh_off <= 0 or sh_sz <= 0 or sh_off + sh_sz > file_size:
+        return b""
+    try:
+        with open(app_path, "rb") as fh:
+            fh.seek(sh_off)
+            return fh.read(min(sh_sz, 65536))
+    except Exception:
+        return b""
+
+
 def download_file(url: str, dest: Path) -> str:
     dest.parent.mkdir(parents=True, exist_ok=True)
     tmp = dest.with_suffix(dest.suffix + ".part")
     req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
     h = hashlib.sha256()
-    with urllib.request.urlopen(req, timeout=180) as resp, open(tmp, "wb") as out:
-        total = int(resp.headers.get("Content-Length") or 0)
-        done = 0
-        while True:
-            chunk = resp.read(262144)
-            if not chunk:
-                break
-            out.write(chunk)
-            h.update(chunk)
-            done += len(chunk)
-            if total > 0 and sys.stdout.isatty():
-                pct = int(done * 100 / total)
-                sys.stdout.write(f"\r  Downloading {dest.name}: {pct}% ({done // 1048576}/{total // 1048576} MiB)")
-                sys.stdout.flush()
-    if sys.stdout.isatty():
-        sys.stdout.write("\n")
-    os.chmod(tmp, os.stat(tmp).st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
-    tmp.replace(dest)
+    total = 0
+    done = 0
+    try:
+        with urllib.request.urlopen(req, timeout=180) as resp, open(tmp, "wb") as out:
+            total = int(resp.headers.get("Content-Length") or 0)
+            while True:
+                chunk = resp.read(262144)
+                if not chunk:
+                    break
+                out.write(chunk)
+                h.update(chunk)
+                done += len(chunk)
+                if total > 0 and sys.stdout.isatty():
+                    pct = int(done * 100 / total)
+                    sys.stdout.write(f"\r  Downloading {dest.name}: {pct}% ({done // 1048576}/{total // 1048576} MiB)")
+                    sys.stdout.flush()
+            out.flush()
+            os.fsync(out.fileno())
+        if sys.stdout.isatty():
+            sys.stdout.write("\n")
+        if done <= 0 or (total > 0 and done != total):
+            raise OSError(f"Incomplete/truncated AppImage download ({done}/{total} bytes).")
+        if done < 65536:
+            raise OSError(f"Downloaded file is too small to be a valid AppImage ({done} bytes).")
+        is_elf, elf_end, fsize, _secs = _parse_elf_headers_readonly(tmp)
+        if not is_elf or elf_end > fsize or (elf_end > 0 and fsize <= elf_end + 4096):
+            raise OSError("Downloaded file is not a complete ELF AppImage (missing payload or truncated).")
+        os.chmod(tmp, os.stat(tmp).st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
+        tmp.replace(dest)
+    except Exception:
+        tmp.unlink(missing_ok=True)
+        raise
     return h.hexdigest()
 
 
@@ -9843,29 +9966,21 @@ def cmd_remove(slug: str) -> int:
 
 
 def read_embedded_upd_info(app_path: Path) -> str:
-    """Extract AppImage Type-2 embedded update information (.upd_info ELF section or gh-releases-zsync marker)."""
-    # 1. Try readelf / objcopy if available (exact ELF .upd_info section)
-    if shutil.which("objcopy"):
-        try:
-            tmp_out = app_path.with_suffix(".updinfo.tmp")
-            r = subprocess.run(
-                ["objcopy", "--dump-section", f".upd_info={tmp_out}", str(app_path)],
-                stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL,
-                timeout=10,
-            )
-            if r.returncode == 0 and tmp_out.is_file():
-                raw = tmp_out.read_bytes().split(b"\x00", 1)[0].decode("utf-8", errors="ignore").strip()
-                tmp_out.unlink(missing_ok=True)
-                if raw:
-                    return raw
-            tmp_out.unlink(missing_ok=True)
-        except Exception:
-            pass
-    # 2. Pure-Python fast scan of ELF header/runtime (first 1 MiB) for gh-releases-zsync / zsync / bintray-zsync
+    """Extract AppImage Type-2 embedded update information (.upd_info ELF section or gh-releases-zsync marker).
+
+    Strictly read-only: parses the ELF .upd_info section in pure Python instead of
+    invoking `objcopy --dump-section` (which truncates AppImages in-place).
+    """
+    # 1. Strictly read-only pure-Python ELF .upd_info section extraction
+    raw_sec = _read_elf_section_readonly(app_path, b".upd_info")
+    if raw_sec:
+        raw = raw_sec.split(b"\x00", 1)[0].decode("utf-8", errors="ignore").strip()
+        if raw:
+            return raw
+    # 2. Pure-Python fast read-only scan of ELF header/runtime (first 2 MiB) for gh-releases-zsync / zsync
     try:
         with open(app_path, "rb") as fh:
-            head = fh.read(1048576)
+            head = fh.read(2097152)
         m = re.search(rb"(gh-releases-zsync\|[^\x00\r\n]{3,240}|zsync\|https?://[^\x00\r\n]{4,240})", head)
         if m:
             return m.group(1).decode("utf-8", errors="ignore").strip()
